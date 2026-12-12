@@ -1,0 +1,267 @@
+import Foundation
+
+public struct WorkWeightOption: Hashable, Identifiable, Sendable {
+    public var id: String { name }
+    public let name: String
+    public let weight: Double
+
+    public init(name: String, weight: Double) {
+        self.name = name
+        self.weight = weight
+    }
+
+    public var coefficientText: String {
+        let formatted = GradeCalculator.formatCoefficient(weight)
+        return "×\(formatted)"
+    }
+
+    public var labelText: String {
+        "\(name) · \(coefficientText)"
+    }
+}
+
+public struct EvaluatedMark: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let numericValue: Int
+    public let weight: Double
+    public let workTypeName: String
+    public let dateText: String
+    public let comment: String
+    public let isHypothetical: Bool
+
+    public init(
+        id: String,
+        numericValue: Int,
+        weight: Double,
+        workTypeName: String,
+        dateText: String = "",
+        comment: String = "",
+        isHypothetical: Bool = false
+    ) {
+        self.id = id
+        self.numericValue = numericValue
+        self.weight = weight
+        self.workTypeName = workTypeName
+        self.dateText = dateText
+        self.comment = comment
+        self.isHypothetical = isHypothetical
+    }
+}
+
+public struct SubjectGradesSummary: Identifiable, Hashable, Sendable {
+    public var id: String { subjectName }
+    public let subjectName: String
+    public let subjectId: Int?
+    public let marks: [MarkItemDTO]
+    public let evaluatedMarks: [EvaluatedMark]
+    public let weightedAverage: Double?
+    public let unweightedAverage: Double?
+
+    public func displayedAverage(useWeights: Bool) -> Double? {
+        useWeights ? weightedAverage : unweightedAverage
+    }
+}
+
+public struct GradeSimulationState: Equatable, Sendable {
+    /// Overrides for existing marks keyed by `EvaluatedMark.id` -> target grade (1...5).
+    public var editedMarks: [String: Int] = [:]
+    /// IDs of existing marks excluded from the forecast.
+    public var excludedMarkIds: Set<String> = []
+    /// Hypothetical added marks (`value`, `workTypeName`, `weight`).
+    public var addedWorks: [EvaluatedMark] = []
+
+    public init() {}
+
+    public var isEmpty: Bool {
+        editedMarks.isEmpty && excludedMarkIds.isEmpty && addedWorks.isEmpty
+    }
+
+    public mutating func reset() {
+        editedMarks.removeAll()
+        excludedMarkIds.removeAll()
+        addedWorks.removeAll()
+    }
+}
+
+/// Exact port of `La5/t0;` (23 official work weights), `GradeInputs` (8 primary picker works),
+/// and `CorrectionMath` (multi-correction + exclusion forecast).
+public enum GradeCalculator {
+
+    /// Full 23 work-type coefficient table from `La5/t0;`.
+    public static let fullWeights: [String: Double] = [
+        "Работа на уроке": 1.0,
+        "Домашнее задание": 1.0,
+        "Тест": 1.0,
+        "Чтение наизусть": 1.0,
+        "Ведение тетради": 1.0,
+        "Дистанционное занятие": 1.0,
+        "Электронное обучение": 1.0,
+        "Самостоятельная работа": 1.2,
+        "Практическая работа": 1.3,
+        "Лабораторная работа": 1.3,
+        "Проверочная работа": 1.3,
+        "Срезовая работа": 1.3,
+        "Словарный диктант": 1.4,
+        "Домашнее сочинение": 1.4,
+        "Аудирование": 1.4,
+        "Изложение": 1.4,
+        "Контрольная работа": 1.5,
+        "Контрольная практическая работа": 1.5,
+        "Административная контрольная работа": 1.5,
+        "Классное сочинение": 1.5,
+        "Контрольный диктант": 1.5,
+        "Зачёт": 1.5,
+        "Зачет": 1.5
+    ]
+
+    /// 8 primary menu works from `GradeInputs.menuWorks()`.
+    public static let menuWorks: [WorkWeightOption] = [
+        WorkWeightOption(name: "Работа на уроке", weight: 1.0),
+        WorkWeightOption(name: "Домашнее задание", weight: 1.0),
+        WorkWeightOption(name: "Тест", weight: 1.0),
+        WorkWeightOption(name: "Самостоятельная работа", weight: 1.2),
+        WorkWeightOption(name: "Проверочная работа", weight: 1.3),
+        WorkWeightOption(name: "Лабораторная работа", weight: 1.3),
+        WorkWeightOption(name: "Словарный диктант", weight: 1.4),
+        WorkWeightOption(name: "Контрольная работа", weight: 1.5)
+    ]
+
+    public static func weight(for workTypeName: String?) -> Double {
+        guard let raw = workTypeName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return 1.0
+        }
+        if let exact = fullWeights[raw] {
+            return exact
+        }
+        let low = raw.lowercased()
+        for (k, v) in fullWeights where k.lowercased() == low {
+            return v
+        }
+        return 1.0
+    }
+
+    public static func formatCoefficient(_ weight: Double) -> String {
+        if abs(weight - weight.rounded()) < 0.001 {
+            return String(Int(weight.rounded()))
+        }
+        return String(format: "%.1f", weight).replacingOccurrences(of: ".", with: ",")
+    }
+
+    public static func formatAverage(_ avg: Double?) -> String {
+        guard let avg, avg.isFinite else { return "—" }
+        return String(format: "%.2f", avg).replacingOccurrences(of: ".", with: ",")
+    }
+
+    public static func groupBySubject(_ marks: [MarkItemDTO]) -> [SubjectGradesSummary] {
+        var grouped: [String: [MarkItemDTO]] = [:]
+        for mark in marks {
+            let name = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            grouped[name, default: []].append(mark)
+        }
+
+        return grouped.keys.sorted().map { subject in
+            let sortedMarks = (grouped[subject] ?? []).sorted { a, b in
+                let da = a.day ?? CalendarDay(year: 1970, month: 1, day: 1)
+                let db = b.day ?? CalendarDay(year: 1970, month: 1, day: 1)
+                if da != db { return da > db }
+                return a.id > b.id
+            }
+            let evaluated: [EvaluatedMark] = sortedMarks.compactMap { m in
+                guard let val = m.numericValue else { return nil }
+                let typeName = (m.estimateTypeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return EvaluatedMark(
+                    id: "\(m.id)|\(m.date)|\(typeName)|\(val)",
+                    numericValue: val,
+                    weight: weight(for: typeName),
+                    workTypeName: typeName.isEmpty ? "Оценка" : typeName,
+                    dateText: m.date,
+                    comment: (m.estimateComment ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                    isHypothetical: false
+                )
+            }
+            let wAvg = computeAverage(evaluated, useWeights: true)
+            let uAvg = computeAverage(evaluated, useWeights: false)
+            return SubjectGradesSummary(
+                subjectName: subject,
+                subjectId: sortedMarks.first?.subjectId,
+                marks: sortedMarks,
+                evaluatedMarks: evaluated,
+                weightedAverage: wAvg,
+                unweightedAverage: uAvg
+            )
+        }
+    }
+
+    public static func computeAverage(_ items: [EvaluatedMark], useWeights: Bool) -> Double? {
+        guard !items.isEmpty else { return nil }
+        var totalWeighted: Double = 0
+        var totalWeight: Double = 0
+        for item in items {
+            let w = useWeights ? max(0.01, item.weight) : 1.0
+            totalWeighted += Double(item.numericValue) * w
+            totalWeight += w
+        }
+        guard totalWeight > 0 else { return nil }
+        return totalWeighted / totalWeight
+    }
+
+    /// Simulates multiple edits, exclusions, and new hypothetical works without mutating original marks.
+    public static func simulate(
+        baseMarks: [EvaluatedMark],
+        state: GradeSimulationState,
+        useWeights: Bool
+    ) -> Double? {
+        var effective: [EvaluatedMark] = []
+        for mark in baseMarks {
+            if state.excludedMarkIds.contains(mark.id) {
+                continue
+            }
+            if let overridden = state.editedMarks[mark.id] {
+                effective.append(EvaluatedMark(
+                    id: mark.id,
+                    numericValue: overridden,
+                    weight: mark.weight,
+                    workTypeName: mark.workTypeName,
+                    dateText: mark.dateText,
+                    comment: mark.comment,
+                    isHypothetical: true
+                ))
+            } else {
+                effective.append(mark)
+            }
+        }
+        effective.append(contentsOf: state.addedWorks)
+        return computeAverage(effective, useWeights: useWeights)
+    }
+
+    /// Computes minimum count of grade `targetGrade` (with given `workWeight`) needed to reach `targetAverage`.
+    public static func countNeeded(
+        currentMarks: [EvaluatedMark],
+        addingGrade: Int,
+        workWeight: Double,
+        targetAverage: Double,
+        useWeights: Bool,
+        maxCount: Int = 25
+    ) -> Int? {
+        guard !currentMarks.isEmpty else { return nil }
+        if let cur = computeAverage(currentMarks, useWeights: useWeights), cur >= targetAverage {
+            return 0
+        }
+        var sumVal = 0.0
+        var sumW = 0.0
+        for m in currentMarks {
+            let w = useWeights ? m.weight : 1.0
+            sumVal += Double(m.numericValue) * w
+            sumW += w
+        }
+        let addW = useWeights ? workWeight : 1.0
+        for count in 1...maxCount {
+            let cand = (sumVal + Double(count * addingGrade) * addW) / (sumW + Double(count) * addW)
+            if cand >= targetAverage - 1e-6 {
+                return count
+            }
+        }
+        return nil
+    }
+}

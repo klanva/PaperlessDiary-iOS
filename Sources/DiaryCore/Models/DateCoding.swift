@@ -1,0 +1,185 @@
+import Foundation
+
+/// Value type representing a calendar day (`yyyy-MM-dd`) independent of wall-clock timezones.
+public struct CalendarDay: Hashable, Comparable, Codable, Sendable, Identifiable {
+    public let year: Int
+    public let month: Int
+    public let day: Int
+
+    public var id: String { isoString }
+
+    public init(year: Int, month: Int, day: Int) {
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
+    public init(date: Date, calendar: Calendar = DiaryDates.moscowCalendar) {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        self.year = comps.year ?? 1970
+        self.month = comps.month ?? 1
+        self.day = comps.day ?? 1
+    }
+
+    public static var today: CalendarDay {
+        CalendarDay(date: Date())
+    }
+
+    public var isoString: String {
+        String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    public var ruShortString: String {
+        String(format: "%02d.%02d.%04d", day, month, year)
+    }
+
+    public func toDate(hour: Int = 12, minute: Int = 0, calendar: Calendar = DiaryDates.moscowCalendar) -> Date {
+        var comps = DateComponents()
+        comps.timeZone = calendar.timeZone
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        comps.hour = hour
+        comps.minute = minute
+        comps.second = 0
+        return calendar.date(from: comps) ?? Date()
+    }
+
+    public func addingDays(_ offset: Int, calendar: Calendar = DiaryDates.moscowCalendar) -> CalendarDay {
+        let base = toDate(calendar: calendar)
+        let moved = calendar.date(byAdding: .day, value: offset, to: base) ?? base
+        return CalendarDay(date: moved, calendar: calendar)
+    }
+
+    /// 1 = Monday ... 7 = Sunday (ISO-8601 weekday).
+    public var isoWeekday: Int {
+        let wd = DiaryDates.moscowCalendar.component(.weekday, from: toDate())
+        return wd == 1 ? 7 : (wd - 1)
+    }
+
+    public var ruWeekdayName: String {
+        switch isoWeekday {
+        case 1: return "Понедельник"
+        case 2: return "Вторник"
+        case 3: return "Среда"
+        case 4: return "Четверг"
+        case 5: return "Пятница"
+        case 6: return "Суббота"
+        default: return "Воскресенье"
+        }
+    }
+
+    public var ruWeekdayShort: String {
+        switch isoWeekday {
+        case 1: return "Пн"
+        case 2: return "Вт"
+        case 3: return "Ср"
+        case 4: return "Чт"
+        case 5: return "Пт"
+        case 6: return "Сб"
+        default: return "Вс"
+        }
+    }
+
+    public var ruShortDateTitle: String {
+        let months = [
+            "января", "февраля", "марта", "апреля", "мая", "июня",
+            "июля", "августа", "сентября", "октября", "ноября", "декабря"
+        ]
+        let mName = (1...12).contains(month) ? months[month - 1] : "\(month)"
+        return "\(day) \(mName)"
+    }
+
+    public static func < (lhs: CalendarDay, rhs: CalendarDay) -> Bool {
+        if lhs.year != rhs.year { return lhs.year < rhs.year }
+        if lhs.month != rhs.month { return lhs.month < rhs.month }
+        return lhs.day < rhs.day
+    }
+
+    public static func parse(_ raw: String?) -> CalendarDay? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        let datePart = String(trimmed.split(separator: " ").first ?? Substring(trimmed))
+        if datePart.contains(".") {
+            let comps = datePart.split(separator: ".").compactMap { Int($0) }
+            if comps.count == 3, comps[2] >= 1900 {
+                return CalendarDay(year: comps[2], month: comps[1], day: comps[0])
+            }
+        }
+        let isoPart = String(datePart.split(separator: "T").first ?? Substring(datePart))
+        if isoPart.contains("-") {
+            let comps = isoPart.split(separator: "-").compactMap { Int($0) }
+            if comps.count == 3, comps[0] >= 1900 {
+                return CalendarDay(year: comps[0], month: comps[1], day: comps[2])
+            }
+        }
+        return nil
+    }
+}
+
+/// Moscow-timezone date utilities matching St. Petersburg Electronic Diary server formats.
+public enum DiaryDates {
+    public static let moscowTimeZone: TimeZone = TimeZone(identifier: "Europe/Moscow") ?? TimeZone(secondsFromGMT: 3 * 3600)!
+
+    public static var moscowCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = moscowTimeZone
+        cal.firstWeekday = 2 // Monday
+        cal.locale = Locale(identifier: "ru_RU")
+        return cal
+    }
+
+    public static func parseServerDateTime(_ raw: String?) -> Date? {
+        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
+            return nil
+        }
+        let formats = [
+            "dd.MM.yyyy HH:mm:ss",
+            "dd.MM.yyyy HH:mm",
+            "dd.MM.yyyy",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ssXXXXX",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd"
+        ]
+        for fmt in formats {
+            let df = DateFormatter()
+            df.calendar = moscowCalendar
+            df.timeZone = moscowTimeZone
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = fmt
+            if let d = df.date(from: s) {
+                return d
+            }
+        }
+        return nil
+    }
+
+    public static func timeString(_ raw: String?) -> String? {
+        guard let date = parseServerDateTime(raw) else {
+            return nil
+        }
+        let df = DateFormatter()
+        df.calendar = moscowCalendar
+        df.timeZone = moscowTimeZone
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "HH:mm"
+        return df.string(from: date)
+    }
+
+    public static func minutesOfDay(_ raw: String?) -> Int? {
+        guard let date = parseServerDateTime(raw) else {
+            return nil
+        }
+        let comps = moscowCalendar.dateComponents([.hour, .minute], from: date)
+        guard let h = comps.hour, let m = comps.minute else { return nil }
+        return h * 60 + m
+    }
+
+    public static func academicYearBounds(for today: CalendarDay = .today) -> (from: String, to: String) {
+        let startYear = today.month >= 9 ? today.year : (today.year - 1)
+        let endYear = startYear + 1
+        return ("01.09.\(startYear)", "01.06.\(endYear)")
+    }
+}

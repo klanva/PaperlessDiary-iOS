@@ -1,0 +1,347 @@
+import SwiftUI
+import DiaryCore
+
+// MARK: - What-If Calculator Sheet
+
+struct GradeCalculatorSheet: View {
+    let subject: SubjectGradesSummary
+    let useWeights: Bool
+    let haptics: HapticsManager
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedWork: WorkWeightOption = GradeCalculator.menuWorks[0]
+    @State private var addedMarks: [EvaluatedMark] = []
+    @State private var targetAverage: Double = 4.5
+
+    private var baseAvg: Double? {
+        GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
+    }
+
+    private var currentMarks: [EvaluatedMark] {
+        subject.evaluatedMarks + addedMarks
+    }
+
+    private var projectedAvg: Double? {
+        GradeCalculator.computeAverage(currentMarks, useWeights: useWeights)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Текущее -> Прогноз")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text(GradeCalculator.formatAverage(baseAvg))
+                                    .font(.title2.bold())
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right")
+                                    .foregroundStyle(.secondary)
+                                Text(GradeCalculator.formatAverage(projectedAvg))
+                                    .font(.title2.bold())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        Spacer()
+                        if !addedMarks.isEmpty {
+                            Button("Сбросить") {
+                                haptics.trigger(.tap)
+                                addedMarks.removeAll()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+
+                Section("Добавить оценку") {
+                    Picker("Тип работы", selection: $selectedWork) {
+                        ForEach(GradeCalculator.menuWorks) { option in
+                            Text(option.labelText).tag(option)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach([5, 4, 3, 2], id: \.self) { val in
+                            Button {
+                                haptics.trigger(.tap)
+                                addedMarks.append(EvaluatedMark(
+                                    id: UUID().uuidString,
+                                    numericValue: val,
+                                    weight: selectedWork.weight,
+                                    workTypeName: selectedWork.name,
+                                    isHypothetical: true
+                                ))
+                            } label: {
+                                Text("\(val)")
+                                    .font(.headline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 44)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    if !addedMarks.isEmpty {
+                        FlowWrapStack(spacing: 6) {
+                            ForEach(addedMarks) { mark in
+                                Button {
+                                    haptics.trigger(.tap)
+                                    addedMarks.removeAll { $0.id == mark.id }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("\(mark.numericValue) (\(GradeCalculator.formatCoefficient(mark.weight)))")
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.caption2)
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                Section("Сколько оценок нужно до цели") {
+                    Picker("Цель", selection: $targetAverage) {
+                        Text("3,50").tag(3.5)
+                        Text("4,00").tag(4.0)
+                        Text("4,50").tag(4.5)
+                        Text("4,60").tag(4.6)
+                        Text("4,75").tag(4.75)
+                    }
+                    .pickerStyle(.segmented)
+
+                    let needed5 = GradeCalculator.countNeeded(
+                        currentMarks: currentMarks,
+                        addingGrade: 5,
+                        workWeight: selectedWork.weight,
+                        targetAverage: targetAverage,
+                        useWeights: useWeights
+                    )
+                    let needed4 = GradeCalculator.countNeeded(
+                        currentMarks: currentMarks,
+                        addingGrade: 4,
+                        workWeight: selectedWork.weight,
+                        targetAverage: targetAverage,
+                        useWeights: useWeights
+                    )
+
+                    HStack {
+                        Text("Пятёрок (\(selectedWork.coefficientText))")
+                        Spacer()
+                        Text(needed5.map { $0 == 0 ? "Уже достигнуто" : "\($0) шт." } ?? "> 25")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(needed5 == 0 ? .green : .primary)
+                    }
+                    HStack {
+                        Text("Четвёрок (\(selectedWork.coefficientText))")
+                        Spacer()
+                        Text(needed4.map { $0 == 0 ? "Уже достигнуто" : "\($0) шт." } ?? "> 25")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(needed4 == 0 ? .green : .primary)
+                    }
+                }
+            }
+            .navigationTitle("Калькулятор · \(subject.subjectName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Multi-Correction & Exclusion Simulator Sheet
+
+struct GradeCorrectionSheet: View {
+    let subject: SubjectGradesSummary
+    let useWeights: Bool
+    let haptics: HapticsManager
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var sim = GradeSimulationState()
+    @State private var newWorkType: WorkWeightOption = GradeCalculator.menuWorks[0]
+
+    private var baseAvg: Double? {
+        GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
+    }
+
+    private var projectedAvg: Double? {
+        GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Среднее в прогнозе")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text(GradeCalculator.formatAverage(baseAvg))
+                                    .font(.title2.bold())
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right")
+                                    .foregroundStyle(.secondary)
+                                Text(GradeCalculator.formatAverage(projectedAvg))
+                                    .font(.title2.bold())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        Spacer()
+                        if !sim.isEmpty {
+                            Button("Сброс") {
+                                haptics.trigger(.tap)
+                                sim.reset()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+
+                Section("Исправить существующие оценки") {
+                    if subject.evaluatedMarks.isEmpty {
+                        Text("Оценок пока нет")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(subject.evaluatedMarks) { mark in
+                            let isExcluded = sim.excludedMarkIds.contains(mark.id)
+                            let override = sim.editedMarks[mark.id]
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(mark.workTypeName)\u{00A0}·\u{00A0}×\(GradeCalculator.formatCoefficient(mark.weight))")
+                                            .font(.subheadline.weight(.medium))
+                                            .strikethrough(isExcluded)
+                                            .foregroundStyle(isExcluded ? .secondary : .primary)
+                                        Text(mark.dateText)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        haptics.trigger(.toggle)
+                                        if isExcluded {
+                                            sim.excludedMarkIds.remove(mark.id)
+                                        } else {
+                                            sim.excludedMarkIds.insert(mark.id)
+                                            sim.editedMarks.removeValue(forKey: mark.id)
+                                        }
+                                    } label: {
+                                        Text(isExcluded ? "Вернуть" : "Исключить")
+                                            .font(.caption.weight(.medium))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(Color(.tertiarySystemFill), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                if !isExcluded {
+                                    HStack(spacing: 6) {
+                                        Text("Было \(mark.numericValue) ->")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        ForEach([5, 4, 3, 2], id: \.self) { targetVal in
+                                            let selected = override == targetVal
+                                            Button {
+                                                haptics.trigger(.tap)
+                                                if selected {
+                                                    sim.editedMarks.removeValue(forKey: mark.id)
+                                                } else {
+                                                    sim.editedMarks[mark.id] = targetVal
+                                                }
+                                            } label: {
+                                                Text("\(targetVal)")
+                                                    .font(.subheadline.bold())
+                                                    .frame(width: 36, height: 32)
+                                                    .foregroundStyle(selected ? .white : .primary)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: 8)
+                                                            .fill(selected ? Color.accentColor : Color(.tertiarySystemFill))
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        Spacer()
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                Section("Добавить новые работы в прогноз") {
+                    Picker("Вид работы", selection: $newWorkType) {
+                        ForEach(GradeCalculator.menuWorks) { option in
+                            Text(option.labelText).tag(option)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach([5, 4, 3, 2], id: \.self) { val in
+                            Button {
+                                haptics.trigger(.tap)
+                                sim.addedWorks.append(EvaluatedMark(
+                                    id: UUID().uuidString,
+                                    numericValue: val,
+                                    weight: newWorkType.weight,
+                                    workTypeName: newWorkType.name,
+                                    isHypothetical: true
+                                ))
+                            } label: {
+                                Text("+\(val)")
+                                    .font(.headline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 40)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if !sim.addedWorks.isEmpty {
+                        ForEach(sim.addedWorks) { item in
+                            HStack {
+                                Text("\(item.workTypeName) · ×\(GradeCalculator.formatCoefficient(item.weight))")
+                                    .font(.subheadline)
+                                Spacer()
+                                Text("\(item.numericValue)")
+                                    .font(.headline.bold())
+                                    .foregroundStyle(Color.accentColor)
+                                Button {
+                                    haptics.trigger(.tap)
+                                    sim.addedWorks.removeAll { $0.id == item.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Исправление · \(subject.subjectName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
+            }
+        }
+    }
+}

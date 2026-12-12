@@ -1,0 +1,587 @@
+import Foundation
+import DiaryCore
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public enum GradesSelectionMode: Hashable, Identifiable, Sendable {
+    case period(PeriodItemDTO)
+    case finalGrades
+
+    public var id: String {
+        switch self {
+        case .period(let p): return "period_\(p.id)"
+        case .finalGrades: return "final"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .period(let p): return p.name
+        case .finalGrades: return "Итоговые"
+        }
+    }
+}
+
+@MainActor
+public final class AppViewModel: ObservableObject {
+    public let preferences: DiaryPreferences
+    public let haptics: HapticsManager
+    public let tokenManager: SessionTokenManager
+    public let api: DiaryAPIClient
+    private let cache: LocalCacheStore
+    private let scopeGuard = StudentScopeGuard()
+
+    // Auth & Root Navigation
+    @Published public var isAuthenticated = false
+    @Published public var isLoadingSession = true
+    @Published public var loginError: String?
+    @Published public var activeTab: DiaryTabID = .diary
+    @Published public var hiddenDestinationTab: DiaryTabID?
+    @Published public var globalBannerError: String?
+    @Published public var isRefreshingAll = false
+
+    // Student Scope
+    @Published public var students: [StudentProfile] = []
+    @Published public var selectedStudent: StudentProfile?
+
+    // Homework & Diary
+    @Published public var diarySections: [HomeworkDaySection] = []
+    @Published public var selectedDiaryDate: CalendarDay = .today
+    @Published public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
+    @Published public var diaryRangeEnd: CalendarDay = CalendarDay.today.addingDays(14)
+    @Published public var isLoadingDiary = false
+    @Published public var rawLessons: [HomeworkLessonDTO] = []
+    @Published public var rawTimetable: [TimetableItem] = []
+
+    // Studied Subjects & History
+    @Published public var studiedSubjects: [StudiedSubject] = []
+    @Published public var subjectHistoryLessons: [HomeworkLessonDTO] = []
+    @Published public var isLoadingSubjectHistory = false
+
+    // Grades & Periods
+    @Published public var periods: [PeriodItemDTO] = []
+    @Published public var selectedGradeMode: GradesSelectionMode?
+    @Published public var marks: [MarkItemDTO] = []
+    @Published public var subjectGrades: [SubjectGradesSummary] = []
+    @Published public var isLoadingMarks = false
+
+    // Schedule
+    @Published public var weeklySchedule: [[ScheduleSlot]] = Array(repeating: [], count: 7)
+
+    // Food & Turnstile
+    @Published public var foodAccounts: [FoodAccountDTO] = []
+    @Published public var foodSales: [FoodSaleDTO] = []
+    @Published public var gatewayEvents: [GatewayItemDTO] = []
+    @Published public var isLoadingFood = false
+    @Published public var foodError: String?
+    @Published public var isTransferring = false
+
+    // Attachment preview & copy toast
+    @Published public var downloadedPreviewURL: URL?
+    @Published public var isDownloadingAttachment = false
+    @Published public var attachmentError: String?
+    @Published public var copyToastText: String?
+
+    private var toastTask: Task<Void, Never>?
+
+    public init() {
+        let prefs = DiaryPreferences()
+        self.preferences = prefs
+        self.haptics = HapticsManager(prefs: prefs)
+#if canImport(Security)
+        let storage = KeychainTokenStorage()
+#else
+        let storage = InMemoryTokenStorage()
+#endif
+        let tm = SessionTokenManager(storage: storage)
+        self.tokenManager = tm
+        self.api = DiaryAPIClient(tokenManager: tm)
+        self.cache = LocalCacheStore()
+    }
+
+    public func bootstrap() async {
+        isLoadingSession = true
+        let hasTok = await tokenManager.hasSession()
+        isAuthenticated = hasTok
+        isLoadingSession = false
+
+        if hasTok {
+            await loadCachedStudentsFirst()
+            await refreshAll(forceNetwork: true)
+        }
+    }
+
+    public func signInWithEmail(email: String, password: String) async {
+        loginError = nil
+        do {
+            _ = try await api.loginWithEmail(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+            haptics.trigger(.success)
+            isAuthenticated = true
+            await refreshAll(forceNetwork: true)
+        } catch {
+            haptics.trigger(.warning)
+            loginError = error.localizedDescription
+        }
+    }
+
+    public func completeWebLogin(jwtToken: String, cookies: [String: String]) async {
+        loginError = nil
+        await tokenManager.saveCredentials(SessionCredentials(
+            jwtToken: jwtToken,
+            ssoKey: cookies["sso-key"],
+            extraCookies: cookies
+        ))
+        haptics.trigger(.success)
+        isAuthenticated = true
+        await refreshAll(forceNetwork: true)
+    }
+
+    public func completeManualTokenLogin(_ rawToken: String) async {
+        let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            loginError = "Вставьте непустой JWT-токен"
+            return
+        }
+        await tokenManager.updateToken(trimmed)
+        haptics.trigger(.success)
+        isAuthenticated = true
+        await refreshAll(forceNetwork: true)
+    }
+
+    public func fetchESIALoginURL() async throws -> URL {
+        try await api.fetchESIALoginURL()
+    }
+
+    public func logout() async {
+        haptics.trigger(.confirm)
+        _ = await scopeGuard.reset()
+        await tokenManager.logout()
+        await cache.clearAll()
+        students = []
+        selectedStudent = nil
+        rawLessons = []
+        rawTimetable = []
+        diarySections = []
+        periods = []
+        marks = []
+        subjectGrades = []
+        studiedSubjects = []
+        foodAccounts = []
+        foodSales = []
+        gatewayEvents = []
+        isAuthenticated = false
+        globalBannerError = nil
+    }
+
+    // MARK: - Data Loading
+
+    private func loadCachedStudentsFirst() async {
+        guard let cached = await cache.loadStudents(), !cached.isEmpty else { return }
+        students = cached
+        let savedId = preferences.selectedEducationId
+        let picked = cached.first(where: { $0.educationId == savedId }) ?? cached[0]
+        await activateStudent(picked, fetchRemote: false)
+    }
+
+    public func refreshAll(forceNetwork: Bool = true) async {
+        guard isAuthenticated else { return }
+        isRefreshingAll = true
+        globalBannerError = nil
+        defer { isRefreshingAll = false }
+
+        do {
+            let fetchedStudents = try await api.fetchStudents()
+            if !fetchedStudents.isEmpty {
+                await cache.saveStudents(fetchedStudents)
+                students = fetchedStudents
+                let desiredId = selectedStudent?.educationId ?? preferences.selectedEducationId
+                let target = fetchedStudents.first(where: { $0.educationId == desiredId }) ?? fetchedStudents[0]
+                await activateStudent(target, fetchRemote: forceNetwork)
+            } else if selectedStudent == nil {
+                globalBannerError = "Сервер не вернул список учеников"
+            }
+        } catch DiaryAPIError.unauthenticated {
+            await handleUnauthenticated()
+        } catch {
+            if students.isEmpty {
+                globalBannerError = error.localizedDescription
+            } else if let cur = selectedStudent, forceNetwork {
+                await activateStudent(cur, fetchRemote: true)
+            }
+        }
+    }
+
+    public func selectStudent(_ profile: StudentProfile) async {
+        haptics.trigger(.navigation)
+        preferences.selectedEducationId = profile.educationId
+        await activateStudent(profile, fetchRemote: true)
+    }
+
+    private func activateStudent(_ profile: StudentProfile, fetchRemote: Bool) async {
+        selectedStudent = profile
+        preferences.selectedEducationId = profile.educationId
+        let ticket = await scopeGuard.selectStudent(educationId: profile.educationId)
+
+        // Reset visible state to cached snapshot of this exact student
+        diaryRangeStart = CalendarDay.today.addingDays(-14)
+        diaryRangeEnd = CalendarDay.today.addingDays(14)
+        selectedDiaryDate = .today
+        rawLessons = await cache.loadLessons(educationId: profile.educationId) ?? []
+        rawTimetable = await cache.loadTimetable(educationId: profile.educationId) ?? []
+        studiedSubjects = await cache.loadSubjects(educationId: profile.educationId) ?? []
+        periods = await cache.loadPeriods(educationId: profile.educationId) ?? []
+        foodAccounts = await cache.loadFoodAccounts(educationId: profile.educationId) ?? []
+        foodSales = await cache.loadFoodSales(educationId: profile.educationId) ?? []
+        gatewayEvents = await cache.loadGateway(educationId: profile.educationId) ?? []
+
+        rebuildHomeworkAndSchedule()
+        pickDefaultPeriodAndLoadCachedMarks(educationId: profile.educationId)
+
+        guard fetchRemote else { return }
+
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.loadDiaryAndSchedule(for: profile, ticket: ticket) }
+            group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket) }
+            group.addTask { await self.loadSubjects(for: profile, ticket: ticket) }
+            group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
+        }
+    }
+
+    public func rebuildHomeworkAndSchedule() {
+        let sections = HomeworkTransferEngine.buildDiaryDays(
+            lessons: rawLessons,
+            timetable: rawTimetable,
+            startDate: diaryRangeStart,
+            endDate: diaryRangeEnd,
+            transferToNextLesson: preferences.isTransferHwEnabled
+        )
+        diarySections = sections
+
+        let idx = HomeworkTransferEngine.buildLessonIndex(lessons: rawLessons, timetable: rawTimetable)
+        weeklySchedule = idx.effectiveWeekly
+
+        if let todaySec = sections.first(where: { $0.date == selectedDiaryDate }), !todaySec.items.isEmpty {
+            // keep selected date
+        } else if let nearest = sections.first(where: { $0.date >= .today && $0.items.contains(where: { !$0.isPlaceholder }) }) {
+            selectedDiaryDate = nearest.date
+        } else if let firstDay = sections.first?.date {
+            selectedDiaryDate = firstDay
+        }
+    }
+
+    private func loadDiaryAndSchedule(for profile: StudentProfile, ticket: UInt64) async {
+        isLoadingDiary = true
+        defer { isLoadingDiary = false }
+
+        let bounds = HomeworkTransferEngine.currentSchoolWeekBounds()
+        async let ttTask = try? api.fetchWeeklySchedule(
+            educationId: profile.educationId,
+            weekFrom: bounds.monday,
+            weekTo: bounds.sunday
+        )
+        async let lessonsTask = try? api.fetchLessons(
+            educationId: profile.educationId,
+            fromDay: diaryRangeStart.addingDays(-7),
+            toDay: diaryRangeEnd.addingDays(7)
+        )
+
+        let tt = await ttTask
+        let lessons = await lessonsTask
+        guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+
+        if let tt {
+            rawTimetable = tt
+            await cache.saveTimetable(tt, educationId: profile.educationId)
+        }
+        if let lessons {
+            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: lessons)
+            await cache.saveLessons(rawLessons, educationId: profile.educationId)
+        }
+        rebuildHomeworkAndSchedule()
+    }
+
+    public func loadEarlierHomework() async {
+        guard let profile = selectedStudent, !isLoadingDiary else { return }
+        let ticket = await scopeGuard.epoch
+        isLoadingDiary = true
+        defer { isLoadingDiary = false }
+
+        let oldStart = diaryRangeStart
+        let newStart = oldStart.addingDays(-14)
+        diaryRangeStart = newStart
+        if let more = try? await api.fetchLessons(educationId: profile.educationId, fromDay: newStart.addingDays(-7), toDay: oldStart),
+           await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: more)
+            await cache.saveLessons(rawLessons, educationId: profile.educationId)
+            rebuildHomeworkAndSchedule()
+        }
+    }
+
+    public func loadLaterHomework() async {
+        guard let profile = selectedStudent, !isLoadingDiary else { return }
+        let ticket = await scopeGuard.epoch
+        isLoadingDiary = true
+        defer { isLoadingDiary = false }
+
+        let oldEnd = diaryRangeEnd
+        let newEnd = oldEnd.addingDays(14)
+        diaryRangeEnd = newEnd
+        if let more = try? await api.fetchLessons(educationId: profile.educationId, fromDay: oldEnd, toDay: newEnd.addingDays(7)),
+           await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: more)
+            await cache.saveLessons(rawLessons, educationId: profile.educationId)
+            rebuildHomeworkAndSchedule()
+        }
+    }
+
+    private func loadSubjects(for profile: StudentProfile, ticket: UInt64) async {
+        guard let list = try? await api.fetchStudiedSubjects(educationId: profile.educationId, groupId: profile.groupId) else {
+            return
+        }
+        guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        studiedSubjects = list.sorted { $0.name < $1.name }
+        await cache.saveSubjects(studiedSubjects, educationId: profile.educationId)
+    }
+
+    public func loadSubjectHistory(subject: StudiedSubject) async {
+        guard let profile = selectedStudent else { return }
+        let ticket = await scopeGuard.epoch
+        isLoadingSubjectHistory = true
+        defer { isLoadingSubjectHistory = false }
+
+        let bounds = DiaryDates.academicYearBounds()
+        let fromDay = CalendarDay.parse(bounds.from) ?? CalendarDay.today.addingDays(-180)
+        let toDay = CalendarDay.parse(bounds.to) ?? CalendarDay.today.addingDays(60)
+        if let list = try? await api.fetchLessonsBySubject(
+            educationId: profile.educationId,
+            groupId: profile.groupId,
+            subjectId: subject.id,
+            fromDay: fromDay,
+            toDay: toDay
+        ), await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+            subjectHistoryLessons = list.sorted {
+                (CalendarDay.parse($0.datetimeFrom) ?? .today) > (CalendarDay.parse($1.datetimeFrom) ?? .today)
+            }
+        }
+    }
+
+    private func pickDefaultPeriodAndLoadCachedMarks(educationId: Int) {
+        if let current = Self.pickCurrentPeriod(from: periods) {
+            selectedGradeMode = .period(current)
+            Task {
+                if let cachedMarks = await cache.loadMarks(educationId: educationId, periodKey: "p_\(current.id)") {
+                    guard self.selectedStudent?.educationId == educationId else { return }
+                    self.marks = cachedMarks
+                    self.subjectGrades = GradeCalculator.groupBySubject(cachedMarks)
+                }
+            }
+        } else if !periods.isEmpty {
+            selectedGradeMode = .period(periods[0])
+        } else {
+            selectedGradeMode = nil
+            marks = []
+            subjectGrades = []
+        }
+    }
+
+    private func loadPeriodsAndMarks(for profile: StudentProfile, ticket: UInt64) async {
+        do {
+            let loadedPeriods = try await api.fetchPeriods(groupId: profile.groupId)
+            guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+            periods = loadedPeriods
+            await cache.savePeriods(loadedPeriods, educationId: profile.educationId)
+
+            let chosen: GradesSelectionMode
+            if let cur = selectedGradeMode, case .finalGrades = cur {
+                chosen = .finalGrades
+            } else if let cur = Self.pickCurrentPeriod(from: loadedPeriods) {
+                chosen = .period(cur)
+            } else if let first = loadedPeriods.first {
+                chosen = .period(first)
+            } else {
+                chosen = .finalGrades
+            }
+            selectedGradeMode = chosen
+            await fetchMarksForMode(chosen, profile: profile, ticket: ticket)
+        } catch DiaryAPIError.unauthenticated {
+            await handleUnauthenticated()
+        } catch {
+            // Keep cached marks if network fails
+        }
+    }
+
+    public func selectGradeMode(_ mode: GradesSelectionMode) async {
+        guard let profile = selectedStudent else { return }
+        haptics.trigger(.navigation)
+        selectedGradeMode = mode
+        let ticket = await scopeGuard.epoch
+        await fetchMarksForMode(mode, profile: profile, ticket: ticket)
+    }
+
+    private func fetchMarksForMode(_ mode: GradesSelectionMode, profile: StudentProfile, ticket: UInt64) async {
+        isLoadingMarks = true
+        defer { isLoadingMarks = false }
+
+        let cacheKey: String
+        switch mode {
+        case .period(let p): cacheKey = "p_\(p.id)"
+        case .finalGrades: cacheKey = "final"
+        }
+
+        if let cached = await cache.loadMarks(educationId: profile.educationId, periodKey: cacheKey),
+           await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+            marks = cached
+            subjectGrades = GradeCalculator.groupBySubject(cached)
+        }
+
+        do {
+            let fetched: [MarkItemDTO]
+            switch mode {
+            case .period(let p):
+                fetched = try await api.fetchPeriodMarks(
+                    educationId: profile.educationId,
+                    fromDateRu: p.dateFrom,
+                    toDateRu: p.dateTo
+                )
+            case .finalGrades:
+                fetched = try await api.fetchFinalGrades(educationId: profile.educationId)
+            }
+            guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+            marks = fetched
+            subjectGrades = GradeCalculator.groupBySubject(fetched)
+            await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
+        } catch DiaryAPIError.unauthenticated {
+            await handleUnauthenticated()
+        } catch {
+            // keep cached snapshot visible
+        }
+    }
+
+    public func loadFoodAndGateway(for profile: StudentProfile, ticket: UInt64) async {
+        isLoadingFood = true
+        foodError = nil
+        defer { isLoadingFood = false }
+
+        let toDay = CalendarDay.today
+        let fromDay = toDay.addingDays(-60)
+
+        async let accTask = try? api.fetchFoodAccounts(regId: profile.regId)
+        async let salesTask = try? api.fetchFoodSales(regId: profile.regId, fromDay: fromDay, toDay: toDay)
+        async let gwTask = try? api.fetchGatewayEvents(educationId: profile.educationId, limit: 30)
+
+        let (accs, sales, gw) = await (accTask, salesTask, gwTask)
+        guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+
+        if let accs {
+            foodAccounts = accs
+            await cache.saveFoodAccounts(accs, educationId: profile.educationId)
+        }
+        if let sales {
+            foodSales = sales
+            await cache.saveFoodSales(sales, educationId: profile.educationId)
+        }
+        if let gw {
+            gatewayEvents = gw
+            await cache.saveGateway(gw, educationId: profile.educationId)
+        }
+    }
+
+    public func refreshFoodNow() async {
+        guard let profile = selectedStudent else { return }
+        let ticket = await scopeGuard.epoch
+        await loadFoodAndGateway(for: profile, ticket: ticket)
+    }
+
+    public func transferFoodMoney(fromId: String, toId: String, amount: Decimal) async throws {
+        guard let profile = selectedStudent else {
+            throw DiaryAPIError.serverMessage("Ученик не выбран")
+        }
+        isTransferring = true
+        defer { isTransferring = false }
+        try await api.transferBetweenFoodWallets(
+            regId: profile.regId,
+            fromAccountId: fromId,
+            toAccountId: toId,
+            amount: amount
+        )
+        haptics.trigger(.success)
+        let ticket = await scopeGuard.epoch
+        await loadFoodAndGateway(for: profile, ticket: ticket)
+    }
+
+    // MARK: - Attachments & Copy Toast
+
+    public func openAttachment(_ file: AttachmentFileDTO) async {
+        guard let uuid = file.uuid, !uuid.isEmpty else {
+            attachmentError = "Отсутствует идентификатор вложения"
+            return
+        }
+        haptics.trigger(.tap)
+        isDownloadingAttachment = true
+        attachmentError = nil
+        defer { isDownloadingAttachment = false }
+
+        do {
+            let (data, suggested) = try await api.downloadAttachment(uuid: uuid)
+            let rawName = suggested ?? file.displayName
+            let safeName = rawName.replacingOccurrences(of: "/", with: "_")
+            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DiaryAttachments", isDirectory: true)
+            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            let targetURL = tempDir.appendingPathComponent(safeName)
+            try data.write(to: targetURL, options: .atomic)
+            downloadedPreviewURL = targetURL
+        } catch {
+            haptics.trigger(.warning)
+            attachmentError = error.localizedDescription
+        }
+    }
+
+    public func copyHomeworkText(_ text: String, label: String = "ДЗ скопировано") {
+#if canImport(UIKit)
+        UIPasteboard.general.string = text
+#endif
+        haptics.trigger(.tap)
+        guard preferences.showCopyToast else { return }
+        copyToastText = label
+        toastTask?.cancel()
+        toastTask = Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self.copyToastText = nil
+        }
+    }
+
+    public func dismissCopyToastImmediately() {
+        toastTask?.cancel()
+        if copyToastText != nil {
+            copyToastText = nil
+        }
+    }
+
+    private func handleUnauthenticated() async {
+        globalBannerError = "Сессия истекла. Войдите снова."
+    }
+
+    private static func pickCurrentPeriod(from periods: [PeriodItemDTO], today: CalendarDay = .today) -> PeriodItemDTO? {
+        if let active = periods.first(where: { p in
+            guard let s = p.startDay, let e = p.endDay else { return false }
+            return today >= s && today <= e
+        }) {
+            return active
+        }
+        let sorted = periods.sorted { ($0.endDay ?? .today) > ($1.endDay ?? .today) }
+        return sorted.first(where: { ($0.endDay ?? .today) <= today }) ?? periods.last
+    }
+
+    private func mergeLessonArrays(existing: [HomeworkLessonDTO], incoming: [HomeworkLessonDTO]) -> [HomeworkLessonDTO] {
+        var map: [String: HomeworkLessonDTO] = [:]
+        func key(_ item: HomeworkLessonDTO) -> String {
+            if let id = item.identity?.id { return "id:\(id)" }
+            return "\(item.datetimeFrom ?? "")|\(item.subjectId ?? 0)|\(item.number ?? 0)"
+        }
+        for item in existing { map[key(item)] = item }
+        for item in incoming { map[key(item)] = item }
+        return Array(map.values)
+    }
+}

@@ -1,0 +1,79 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build PaperlessDiary (.ipa)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run DiaryCore unit tests
+        run: swift test
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release app (arm64 iphoneos)
+        run: |
+          xcodebuild \
+            -project PaperlessDiary.xcodeproj \
+            -scheme PaperlessDiary \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build-ios" \
+            build
+
+      - name: Package PaperlessDiary-unsigned.ipa
+        run: |
+          rm -rf Payload PaperlessDiary-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$PWD/build-ios/PaperlessDiary.app" Payload/
+          rm -rf Payload/PaperlessDiary.app/_CodeSignature
+          zip -qry PaperlessDiary-unsigned.ipa Payload
+
+      - name: Optional — Sign IPA if certificate secrets are set
+        if: ${{ secrets.IOS_P12_BASE64 != '' && secrets.IOS_MOBILEPROVISION_BASE64 != '' }}
+        env:
+          P12_B64: ${{ secrets.IOS_P12_BASE64 }}
+          P12_PASS: ${{ secrets.IOS_P12_PASSWORD }}
+          PROV_B64: ${{ secrets.IOS_MOBILEPROVISION_BASE64 }}
+        run: |
+          echo "$PROV_B64" | base64 --decode > embedded.mobileprovision
+          cp embedded.mobileprovision Payload/PaperlessDiary.app/embedded.mobileprovision
+          security create-keychain -p buildpass build.keychain
+          security unlock-keychain -p buildpass build.keychain
+          security list-keychains -d user -s build.keychain
+          echo "$P12_B64" | base64 --decode > cert.p12
+          security import cert.p12 -k build.keychain -P "$P12_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k buildpass build.keychain
+          IDENTITY=$(security find-identity -v -p codesigning build.keychain | head -n 1 | awk -F '"' '{print $2}')
+          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /dev/stdin <<< "$(security cms -D -i embedded.mobileprovision)" > entitlements.plist
+          codesign --force --sign "$IDENTITY" --entitlements entitlements.plist --timestamp=none Payload/PaperlessDiary.app
+          zip -qry PaperlessDiary-signed.ipa Payload
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperlessDiary-unsigned-ipa
+          path: PaperlessDiary-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload signed IPA artifact (if built)
+        if: ${{ hashFiles('PaperlessDiary-signed.ipa') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperlessDiary-signed-ipa
+          path: PaperlessDiary-signed.ipa

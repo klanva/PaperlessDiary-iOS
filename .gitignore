@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+build-ios/
+Payload/
+*.xcodeproj
+*.xcworkspace
+*.ipa
+*.p12
+*.mobileprovision
+xcuserdata/

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import DiaryCore
 #if canImport(UIKit)
 import UIKit
@@ -105,6 +106,9 @@ public final class AppViewModel: ObservableObject {
         self.api = DiaryAPIClient(tokenManager: tm)
         self.cache = LocalCacheStore()
         self.latestSnapshot = SharedDiarySnapshotStore.load()
+        let horizon = prefs.diaryHorizonDays
+        self.diaryRangeStart = CalendarDay.today.addingDays(-horizon)
+        self.diaryRangeEnd = CalendarDay.today.addingDays(horizon)
     }
 
     public func bootstrap() async {
@@ -244,8 +248,9 @@ public final class AppViewModel: ObservableObject {
         preferences.selectedEducationId = profile.educationId
         let ticket = await scopeGuard.selectStudent(educationId: profile.educationId)
 
-        diaryRangeStart = CalendarDay.today.addingDays(-14)
-        diaryRangeEnd = CalendarDay.today.addingDays(14)
+        let horizon = preferences.diaryHorizonDays
+        diaryRangeStart = CalendarDay.today.addingDays(-horizon)
+        diaryRangeEnd = CalendarDay.today.addingDays(horizon)
         selectedDiaryDate = .today
         rawLessons = await cache.loadLessons(educationId: profile.educationId) ?? []
         rawTimetable = await cache.loadTimetable(educationId: profile.educationId) ?? []
@@ -498,6 +503,50 @@ public final class AppViewModel: ObservableObject {
         if let more = try? await api.fetchLessons(educationId: profile.educationId, fromDay: oldEnd, toDay: newEnd.addingDays(7)),
            await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
             rawLessons = mergeLessonArrays(existing: rawLessons, incoming: more)
+            await cache.saveLessons(rawLessons, educationId: profile.educationId)
+            rebuildHomeworkAndSchedule()
+        }
+    }
+
+    public func applyDiaryHorizonChange() async {
+        let horizon = preferences.diaryHorizonDays
+        let newStart = CalendarDay.today.addingDays(-horizon)
+        let newEnd = CalendarDay.today.addingDays(horizon)
+        diaryRangeStart = newStart
+        diaryRangeEnd = newEnd
+        rebuildHomeworkAndSchedule()
+
+        guard let profile = selectedStudent else { return }
+        let ticket = await scopeGuard.epoch
+        if let fetched = try? await api.fetchLessons(
+            educationId: profile.educationId,
+            fromDay: newStart.addingDays(-7),
+            toDay: newEnd.addingDays(7)
+        ), await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: fetched)
+            await cache.saveLessons(rawLessons, educationId: profile.educationId)
+            rebuildHomeworkAndSchedule()
+        }
+    }
+
+    public func jumpToDate(_ day: CalendarDay) async {
+        selectedDiaryDate = day
+        if day >= diaryRangeStart && day <= diaryRangeEnd {
+            rebuildHomeworkAndSchedule()
+            return
+        }
+        diaryRangeStart = min(diaryRangeStart, day.addingDays(-7))
+        diaryRangeEnd = max(diaryRangeEnd, day.addingDays(7))
+        rebuildHomeworkAndSchedule()
+
+        guard let profile = selectedStudent else { return }
+        let ticket = await scopeGuard.epoch
+        if let fetched = try? await api.fetchLessons(
+            educationId: profile.educationId,
+            fromDay: day.addingDays(-7),
+            toDay: day.addingDays(7)
+        ), await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: fetched)
             await cache.saveLessons(rawLessons, educationId: profile.educationId)
             rebuildHomeworkAndSchedule()
         }

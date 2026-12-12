@@ -9,6 +9,7 @@ import UIKit
 public enum HapticEventKind: Sendable {
     case tap
     case navigation
+    case sliderDetent
     case toggle
     case toggleOn
     case toggleOff
@@ -135,12 +136,7 @@ public final class HapticsManager {
     }
 
     private func buildEvents(for event: HapticEventKind) -> [CHHapticEvent] {
-        let strengthScale: Float
-        switch prefs.hapticsStrength {
-        case 1: strengthScale = 0.55
-        case 3: strengthScale = 1.0
-        default: strengthScale = 0.80
-        }
+        let strengthScale = Float(min(1.0, max(0.30, prefs.hapticsIntensity)))
 
         let sharpnessBias: Float = prefs.hapticsProfile == .crisp ? 0.18 : -0.22
 
@@ -177,6 +173,9 @@ public final class HapticsManager {
 
         case .navigation:
             return [transient(at: 0.0, intensity: 0.42, sharpness: 0.72)]
+
+        case .sliderDetent:
+            return [transient(at: 0.0, intensity: 0.36, sharpness: 0.85)]
 
         case .toggle, .toggleOn:
             return [
@@ -245,18 +244,13 @@ public final class HapticsManager {
 
     private func playUIKitFallback(_ event: HapticEventKind) {
 #if canImport(UIKit)
-        let intensity: CGFloat
-        switch prefs.hapticsStrength {
-        case 1: intensity = 0.48
-        case 3: intensity = 1.0
-        default: intensity = 0.75
-        }
+        let intensity = CGFloat(min(1.0, max(0.30, prefs.hapticsIntensity)))
 
         let impactStyle: UIImpactFeedbackGenerator.FeedbackStyle =
             prefs.hapticsProfile == .gentle ? .soft : (prefs.hapticsProfile == .crisp ? .rigid : .light)
 
         switch event {
-        case .navigation, .toggle, .toggleOn, .toggleOff, .refreshSnap:
+        case .navigation, .sliderDetent, .toggle, .toggleOn, .toggleOff, .refreshSnap:
             let sel = UISelectionFeedbackGenerator()
             sel.prepare()
             sel.selectionChanged()

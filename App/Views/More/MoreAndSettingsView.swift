@@ -18,6 +18,18 @@ struct MoreAndSettingsView: View {
         DiaryTabID.allCases.filter { $0.canHide && !prefs.isTabVisible($0) }
     }
 
+    private var horizonBinding: Binding<Double> {
+        Binding(
+            get: { Double(prefs.diaryHorizonDays) },
+            set: { newVal in
+                let snapped = min(28, max(7, Int((newVal / 7.0).rounded()) * 7))
+                if prefs.diaryHorizonDays != snapped {
+                    prefs.diaryHorizonDays = snapped
+                }
+            }
+        )
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -62,14 +74,70 @@ struct MoreAndSettingsView: View {
                     }
                 }
 
-                Section("Возможности iOS") {
-                    Toggle(isOn: Binding(
-                        get: { prefs.showLiveLessonAccessory },
-                        set: { newValue in
-                            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                            prefs.showLiveLessonAccessory = newValue
+                Section("Оформление") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Акцент интерфейса")
+                            .font(.subheadline)
+                        HStack(spacing: 12) {
+                            ForEach(DiaryAccentTheme.allCases) { theme in
+                                let selected = prefs.accentTheme == theme
+                                Button {
+                                    vm.haptics.trigger(.navigation)
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        prefs.accentTheme = theme
+                                    }
+                                } label: {
+                                    ZStack {
+                                        Circle()
+                                            .fill(theme.color.gradient)
+                                            .frame(width: 30, height: 30)
+                                        if selected {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.white)
+                                                .symbolEffect(.bounce, value: selected)
+                                        }
+                                    }
+                                    .frame(width: 38, height: 38)
+                                    .overlay {
+                                        Circle()
+                                            .strokeBorder(selected ? theme.color : Color.clear, lineWidth: 2)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(theme.title)
+                            }
                         }
-                    )) {
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("Глубина дневника") {
+                            Text("±\(prefs.diaryHorizonDays) дн.")
+                                .font(.subheadline.monospacedDigit().weight(.semibold))
+                                .contentTransition(.numericText())
+                                .foregroundStyle(Color.accentColor)
+                        }
+
+                        AdaptiveTickSlider(
+                            title: "Глубина дневника",
+                            value: horizonBinding,
+                            in: 7...28,
+                            step: 7,
+                            ticks: [7, 14, 21, 28],
+                            minIcon: "calendar",
+                            maxIcon: "calendar.badge.clock",
+                            onTickChange: {
+                                vm.haptics.trigger(.sliderDetent)
+                                Task { await vm.applyDiaryHorizonChange() }
+                            }
+                        )
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("Возможности системы") {
+                    Toggle(isOn: $prefs.showLiveLessonAccessory) {
                         Label("Живая панель урока внизу", systemImage: "dock.rectangle")
                     }
 
@@ -90,20 +158,14 @@ struct MoreAndSettingsView: View {
                         }
                     }
 
-                    Toggle(isOn: Binding(
-                        get: { prefs.biometricLockEnabled },
-                        set: { newValue in
-                            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                            prefs.biometricLockEnabled = newValue
-                        }
-                    )) {
+                    Toggle(isOn: $prefs.biometricLockEnabled) {
                         Label("Защита (\(vm.biometricLock.biometryDisplayName))", systemImage: "faceid")
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("Siri, Виджеты, Spotlight и Пункт управления", systemImage: "sparkles")
+                        Label("Виджеты, Пункт управления и Сири", systemImage: "sparkles")
                             .font(.subheadline.weight(.medium))
-                        Text("Доступны виджеты «Следующий урок» и «Домашка» (экран «Домой» и экран блокировки), кнопки в Пункте управления и фраза «Привет, Siri — что задано на завтра в Дневнике».")
+                        Text("Доступны виджеты «Следующий урок» и «Домашка» (экран «Домой» и экран блокировки), кнопки в Пункте управления и голосовые команды Сири «Что задано на завтра в Дневнике».")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -111,39 +173,10 @@ struct MoreAndSettingsView: View {
                 }
 
                 Section("Дневник и оценки") {
-                    Toggle("ДЗ на следующий урок", isOn: Binding(
-                        get: { prefs.isTransferHwEnabled },
-                        set: { newValue in
-                            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                            prefs.isTransferHwEnabled = newValue
-                            vm.rebuildHomeworkAndSchedule()
-                        }
-                    ))
-
-                    Toggle("Вес оценок в среднем", isOn: Binding(
-                        get: { prefs.isUsedWeight },
-                        set: { newValue in
-                            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                            prefs.isUsedWeight = newValue
-                            vm.publishSystemSnapshot()
-                        }
-                    ))
-
-                    Toggle("Подсветка оценок цветом", isOn: Binding(
-                        get: { prefs.highlightMarks },
-                        set: { newValue in
-                            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                            prefs.highlightMarks = newValue
-                        }
-                    ))
-
-                    Toggle("Всплывашка «ДЗ скопировано»", isOn: Binding(
-                        get: { prefs.showCopyToast },
-                        set: { newValue in
-                            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                            prefs.showCopyToast = newValue
-                        }
-                    ))
+                    Toggle("ДЗ на следующий урок", isOn: $prefs.isTransferHwEnabled)
+                    Toggle("Вес оценок в среднем", isOn: $prefs.isUsedWeight)
+                    Toggle("Подсветка оценок цветом", isOn: $prefs.highlightMarks)
+                    Toggle("Всплывашка «ДЗ скопировано»", isOn: $prefs.showCopyToast)
 
                     Picker("Выполненные в плане", selection: $prefs.completedTaskBehavior) {
                         ForEach(CompletedTaskBehavior.allCases) { b in
@@ -166,23 +199,40 @@ struct MoreAndSettingsView: View {
                     }
                 }
 
-                Section("Тактильный отклик (CoreHaptics)") {
-                    Toggle("Виброотклик (Taptic Engine)", isOn: $prefs.hapticsEnabled)
+                Section("Тактильный отклик") {
+                    Toggle("Виброотклик", isOn: $prefs.hapticsEnabled)
                     if prefs.hapticsEnabled {
                         Picker("Характер", selection: $prefs.hapticsProfile) {
                             ForEach(HapticsProfile.allCases) { p in
                                 Text(p.title).tag(p)
                             }
                         }
-                        Picker("Сила", selection: $prefs.hapticsStrength) {
-                            Text("Лёгкий").tag(1)
-                            Text("Средний").tag(2)
-                            Text("Сильный").tag(3)
-                        }
-                        .pickerStyle(.segmented)
 
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Тест Taptic Engine")
+                            LabeledContent("Интенсивность") {
+                                Text("\(Int((prefs.hapticsIntensity * 100).rounded()))%")
+                                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                                    .contentTransition(.numericText())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+
+                            AdaptiveTickSlider(
+                                title: "Интенсивность",
+                                value: $prefs.hapticsIntensity,
+                                in: 0.30...1.0,
+                                step: 0.05,
+                                ticks: [0.35, 0.70, 1.0],
+                                minIcon: "hand.tap",
+                                maxIcon: "iphone.radiowaves.left.and.right",
+                                onTickChange: {
+                                    vm.haptics.trigger(.sliderDetent)
+                                }
+                            )
+                        }
+                        .padding(.vertical, 4)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Тест отклика")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -204,7 +254,7 @@ struct MoreAndSettingsView: View {
                         Label("Выйти из аккаунта", systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 } footer: {
-                    Text("Нативный SwiftUI-клиент для dnevnik2.petersburgedu.ru · iOS 26/27 Liquid Glass + CoreHaptics · iPhone 13 mini.")
+                    Text("Нативный клиент для dnevnik2.petersburgedu.ru · оптимизирован для iPhone 13 mini.")
                 }
             }
             .adaptiveSoftScrollEdge(.top)
@@ -213,13 +263,39 @@ struct MoreAndSettingsView: View {
             .toolbar {
                 StudentHeaderToolbar(vm: vm)
             }
+            .onChange(of: prefs.showLiveLessonAccessory) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            }
+            .onChange(of: prefs.biometricLockEnabled) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            }
+            .onChange(of: prefs.isTransferHwEnabled) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+                vm.rebuildHomeworkAndSchedule()
+            }
+            .onChange(of: prefs.isUsedWeight) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+                vm.publishSystemSnapshot()
+            }
+            .onChange(of: prefs.highlightMarks) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            }
+            .onChange(of: prefs.showCopyToast) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            }
+            .onChange(of: prefs.hapticsEnabled) { _, newValue in
+                if newValue { vm.haptics.trigger(.toggleOn) }
+            }
+            .onChange(of: prefs.hapticsProfile) { _, _ in
+                vm.haptics.trigger(.navigation)
+            }
             .alert("Выйти из аккаунта?", isPresented: $showLogoutAlert) {
                 Button("Остаться", role: .cancel) {}
                 Button("Выйти", role: .destructive) {
                     Task { await vm.logout() }
                 }
             } message: {
-                Text("Сохранённый токен и локальный кэш будут удалены с устройства.")
+                Text("Сохранённый ключ доступа и локальный кэш будут удалены с устройства.")
             }
         }
     }

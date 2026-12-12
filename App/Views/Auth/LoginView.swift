@@ -17,7 +17,7 @@ struct LoginView: View {
                 VStack(spacing: 24) {
                     VStack(spacing: 10) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            RoundedRectangle(cornerRadius: 22)
                                 .fill(Color.accentColor.gradient)
                                 .frame(width: 76, height: 76)
                             Image(systemName: "book.pages.fill")
@@ -43,13 +43,13 @@ struct LoginView: View {
                             .autocorrectionDisabled()
                             .padding(.horizontal, 14)
                             .frame(height: 48)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
 
                         SecureField("Пароль", text: $password)
                             .textContentType(.password)
                             .padding(.horizontal, 14)
                             .frame(height: 48)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
 
                         if let err = vm.loginError {
                             HStack(alignment: .top, spacing: 8) {
@@ -123,9 +123,9 @@ struct LoginView: View {
                         .controlSize(.large)
                     }
 
-                    DisclosureGroup("Вход по JWT-токену (для отладки)", isExpanded: $showManualToken) {
+                    DisclosureGroup("Вход по ключу сессии (для отладки)", isExpanded: $showManualToken) {
                         VStack(spacing: 10) {
-                            TextField("X-JWT-Token (eyJ...)", text: $manualToken, axis: .vertical)
+                            TextField("Ключ доступа (eyJ…)", text: $manualToken, axis: .vertical)
                                 .lineLimit(2...4)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -133,7 +133,7 @@ struct LoginView: View {
                                 .padding(10)
                                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
 
-                            Button("Войти по токену") {
+                            Button("Войти по ключу") {
                                 Task { await vm.completeManualTokenLogin(manualToken) }
                             }
                             .adaptiveGlassButton(prominent: false)
@@ -148,13 +148,14 @@ struct LoginView: View {
                 .padding(.bottom, 32)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationBarHidden(true)
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .sheet(item: $esiaURL) { url in
                 ESIAWebLoginView(initialURL: url) { token, cookies in
                     Task {
                         await vm.completeWebLogin(jwtToken: token, cookies: cookies)
                     }
                 }
+                .adaptiveSheetChrome(detents: [.large])
             }
         }
     }

@@ -8,12 +8,14 @@ struct ESIAWebLoginView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var currentURLText: String = ""
     @State private var isLoadingPage = true
+    @State private var reloadTrigger = 0
 
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
                 WebViewContainer(
                     initialURL: initialURL,
+                    reloadTrigger: reloadTrigger,
                     currentURLText: $currentURLText,
                     isLoading: $isLoadingPage,
                     onTokenCaptured: { token, cookies in
@@ -28,11 +30,16 @@ struct ESIAWebLoginView: View {
                         .progressViewStyle(.linear)
                 }
             }
-            .navigationTitle("Вход через ЕСИА / Госуслуги")
+            .navigationTitle("Госуслуги (ЕСИА)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Закрыть") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Обновить", systemImage: "arrow.clockwise") {
+                        reloadTrigger += 1
+                    }
                 }
             }
         }
@@ -41,6 +48,7 @@ struct ESIAWebLoginView: View {
 
 private struct WebViewContainer: UIViewRepresentable {
     let initialURL: URL
+    let reloadTrigger: Int
     @Binding var currentURLText: String
     @Binding var isLoading: Bool
     let onTokenCaptured: (String, [String: String]) -> Void
@@ -54,19 +62,26 @@ private struct WebViewContainer: UIViewRepresentable {
         cfg.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = context.coordinator
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
         webView.load(URLRequest(url: initialURL))
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if context.coordinator.lastReloadTrigger != reloadTrigger {
+            context.coordinator.lastReloadTrigger = reloadTrigger
+            uiView.reload()
+        }
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let parent: WebViewContainer
         private var finished = false
+        var lastReloadTrigger: Int
 
         init(parent: WebViewContainer) {
             self.parent = parent
+            self.lastReloadTrigger = parent.reloadTrigger
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

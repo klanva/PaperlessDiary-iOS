@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import DiaryCore
 #if canImport(ActivityKit)
 import ActivityKit
@@ -34,14 +35,14 @@ public final class LessonLiveActivityController: ObservableObject {
         }
         await startOrUpdate(snapshot: snapshot)
 #else
-        lastStatusMessage = "Live Activities недоступны на этой платформе"
+        lastStatusMessage = "Живой урок недоступен на этой платформе"
 #endif
     }
 
     public func startOrUpdate(snapshot: SharedDiarySnapshot) async {
 #if canImport(ActivityKit)
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            lastStatusMessage = "Разрешите Live Activities в Настройках iOS"
+            lastStatusMessage = "Разрешите «Эфир активности» в Настройках"
             return
         }
 
@@ -89,7 +90,7 @@ public final class LessonLiveActivityController: ObservableObject {
             isActive = true
             lastStatusMessage = "Живой урок на экране блокировки запущен"
         } catch {
-            lastStatusMessage = "Не удалось запустить Live Activity: \(error.localizedDescription)"
+            lastStatusMessage = "Не удалось запустить живой урок: \(error.localizedDescription)"
         }
 #endif
     }

@@ -31,17 +31,20 @@ struct GradeCalculatorSheet: View {
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Текущее -> Прогноз")
+                            Text("Текущий → Прогноз")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 8) {
                                 Text(GradeCalculator.formatAverage(baseAvg))
                                     .font(.title2.bold())
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
                                 Image(systemName: "arrow.right")
                                     .foregroundStyle(.secondary)
                                 Text(GradeCalculator.formatAverage(projectedAvg))
                                     .font(.title2.bold())
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
@@ -96,7 +99,7 @@ struct GradeCalculatorSheet: View {
                                     addedMarks.removeAll { $0.id == mark.id }
                                 } label: {
                                     HStack(spacing: 4) {
-                                        Text("\(mark.numericValue) (\(GradeCalculator.formatCoefficient(mark.weight)))")
+                                        Text("\(mark.numericValue) (×\(GradeCalculator.formatCoefficient(mark.weight)))")
                                         Image(systemName: "xmark.circle.fill")
                                             .font(.caption2)
                                     }
@@ -112,14 +115,44 @@ struct GradeCalculatorSheet: View {
                 }
 
                 Section("Сколько оценок нужно до цели") {
-                    Picker("Цель", selection: $targetAverage) {
-                        Text("3,50").tag(3.5)
-                        Text("4,00").tag(4.0)
-                        Text("4,50").tag(4.5)
-                        Text("4,60").tag(4.6)
-                        Text("4,75").tag(4.75)
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledContent("Целевой балл") {
+                            Text(GradeCalculator.formatAverage(targetAverage))
+                                .font(.headline.bold())
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .foregroundStyle(Color.accentColor)
+                        }
+
+                        AdaptiveTickSlider(
+                            title: "Целевой балл",
+                            value: $targetAverage,
+                            in: 3.0...5.0,
+                            step: 0.05,
+                            ticks: [3.5, 4.0, 4.5, 4.75, 5.0],
+                            minIcon: "chart.line.flattrend.xyaxis",
+                            maxIcon: "star.fill",
+                            onTickChange: {
+                                haptics.trigger(.sliderDetent)
+                            }
+                        )
+
+                        HStack(spacing: 8) {
+                            ForEach([4.0, 4.5, 4.75], id: \.self) { preset in
+                                let isSelected = abs(targetAverage - preset) < 0.03
+                                Button(GradeCalculator.formatAverage(preset)) {
+                                    haptics.trigger(.navigation)
+                                    withAnimation(.spring(duration: 0.2)) {
+                                        targetAverage = preset
+                                    }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .adaptiveGlassButton(prominent: isSelected)
+                            }
+                        }
                     }
-                    .pickerStyle(.segmented)
+                    .padding(.vertical, 4)
 
                     let needed5 = GradeCalculator.countNeeded(
                         currentMarks: currentMarks,
@@ -141,6 +174,8 @@ struct GradeCalculatorSheet: View {
                         Spacer()
                         Text(needed5.map { $0 == 0 ? "Уже достигнуто" : "\($0) шт." } ?? "> 25")
                             .fontWeight(.semibold)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(needed5 == 0 ? .green : .primary)
                     }
                     HStack {
@@ -148,6 +183,8 @@ struct GradeCalculatorSheet: View {
                         Spacer()
                         Text(needed4.map { $0 == 0 ? "Уже достигнуто" : "\($0) шт." } ?? "> 25")
                             .fontWeight(.semibold)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(needed4 == 0 ? .green : .primary)
                     }
                 }
@@ -194,11 +231,14 @@ struct GradeCorrectionSheet: View {
                             HStack(spacing: 8) {
                                 Text(GradeCalculator.formatAverage(baseAvg))
                                     .font(.title2.bold())
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
                                 Image(systemName: "arrow.right")
                                     .foregroundStyle(.secondary)
                                 Text(GradeCalculator.formatAverage(projectedAvg))
                                     .font(.title2.bold())
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
@@ -255,7 +295,7 @@ struct GradeCorrectionSheet: View {
 
                                 if !isExcluded {
                                     HStack(spacing: 6) {
-                                        Text("Было \(mark.numericValue) ->")
+                                        Text("Было \(mark.numericValue) →")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                         ForEach([5, 4, 3, 2], id: \.self) { targetVal in

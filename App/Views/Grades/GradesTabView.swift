@@ -9,11 +9,18 @@ struct GradesTabView: View {
     @State private var expandedSubjects: Set<String> = []
     @State private var calculatorSubject: SubjectGradesSummary?
     @State private var correctionSubject: SubjectGradesSummary?
+    @State private var searchText = ""
     @Namespace private var periodNamespace
 
     init(vm: AppViewModel) {
         self.vm = vm
         self._prefs = ObservedObject(wrappedValue: vm.preferences)
+    }
+
+    private var filteredSubjects: [SubjectGradesSummary] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return vm.subjectGrades }
+        return vm.subjectGrades.filter { $0.subjectName.localizedCaseInsensitiveContains(q) }
     }
 
     private var overallAverage: Double? {
@@ -31,6 +38,7 @@ struct GradesTabView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Оценки")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, prompt: "Поиск предмета")
             .toolbar {
                 StudentHeaderToolbar(vm: vm)
                 ToolbarItem(placement: .topBarTrailing) {
@@ -47,15 +55,17 @@ struct GradesTabView: View {
             }
             .sheet(item: $calculatorSubject) { subject in
                 GradeCalculatorSheet(subject: subject, useWeights: prefs.isUsedWeight, haptics: vm.haptics)
+                    .adaptiveSheetChrome(detents: [.large])
             }
             .sheet(item: $correctionSubject) { subject in
                 GradeCorrectionSheet(subject: subject, useWeights: prefs.isUsedWeight, haptics: vm.haptics)
+                    .adaptiveSheetChrome(detents: [.large])
             }
         }
     }
 
     private var periodRibbon: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             GlassControlGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     ForEach(vm.periods) { period in
@@ -93,6 +103,7 @@ struct GradesTabView: View {
                 .padding(.vertical, 8)
             }
         }
+        .scrollIndicators(.hidden)
     }
 
     private var gradesList: some View {
@@ -112,15 +123,19 @@ struct GradesTabView: View {
                         Text(GradeCalculator.formatAverage(overall))
                             .font(.title2.bold())
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(averageColor(overall))
                     }
                     .padding(14)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                     .padding(.horizontal, 14)
                 }
 
                 if vm.isLoadingMarks && vm.subjectGrades.isEmpty {
                     ProgressView("Загрузка оценок…")
+                        .padding(.top, 50)
+                } else if !searchText.isEmpty && filteredSubjects.isEmpty {
+                    ContentUnavailableView.search
                         .padding(.top, 50)
                 } else if vm.subjectGrades.isEmpty {
                     ContentUnavailableView(
@@ -130,7 +145,7 @@ struct GradesTabView: View {
                     )
                     .padding(.top, 50)
                 } else {
-                    ForEach(vm.subjectGrades) { summary in
+                    ForEach(filteredSubjects) { summary in
                         SubjectGradeCardView(
                             summary: summary,
                             isExpanded: expandedSubjects.contains(summary.id),
@@ -241,6 +256,7 @@ private struct SubjectGradeCardView: View {
                             .font(.title3.bold())
                             .foregroundStyle(avgColor(avg))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                         Text("\(summary.evaluatedMarks.count) шт.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -255,7 +271,7 @@ private struct SubjectGradeCardView: View {
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
-                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
 
@@ -264,7 +280,7 @@ private struct SubjectGradeCardView: View {
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
-                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
                         .foregroundStyle(Color.accentColor)
                 }
                 .buttonStyle(.plain)
@@ -277,7 +293,7 @@ private struct SubjectGradeCardView: View {
                 if points.count >= 2 {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Динамика среднего балла")
-                            .font(.caption2.weight(.medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
 
                         Chart {
@@ -348,7 +364,7 @@ private struct SubjectGradeCardView: View {
             }
         }
         .padding(13)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func shortRuDate(_ raw: String) -> String {

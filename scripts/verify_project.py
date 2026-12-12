@@ -147,6 +147,15 @@ def audit_files() -> tuple[list[str], int]:
                 norm_rel = rel.replace("\\", "/")
                 if ".glassEffect(" in txt and norm_rel != "App/Design/LiquidGlassStyle.swift":
                     errors.append(f"{norm_rel}: direct .glassEffect() outside App/Design/LiquidGlassStyle.swift violates two-layer HIG rule")
+                if norm_rel.startswith("App/"):
+                    if ".navigationBarHidden(" in txt:
+                        errors.append(f"{norm_rel}: deprecated .navigationBarHidden( found")
+                    if "showsIndicators: false" in txt:
+                        errors.append(f"{norm_rel}: use .scrollIndicators(.hidden) instead of showsIndicators: false")
+                if norm_rel.startswith("App/Views/") or norm_rel.startswith("App/System/"):
+                    for eng in ("Live Activity", "Live Activities", "CoreHaptics", "Taptic Engine"):
+                        if eng in txt:
+                            errors.append(f"{norm_rel}: user-facing copy must stay pure Russian (found '{eng}')")
                 errors.extend(check_balanced_delimiters(txt, rel))
 
     return errors, swift_count
@@ -176,9 +185,34 @@ def audit_platform_and_hig() -> list[str]:
         ".tabBarMinimizeBehavior(.onScrollDown)",
         ".tabViewBottomAccessory",
         ".scrollEdgeEffectStyle(.soft",
+        "SliderTick",
+        "SliderTickContentForEach",
+        "AdaptiveTickSlider",
+        "adaptiveSheetChrome",
     ):
         if token not in glass_txt:
             errs.append(f"App/Design/LiquidGlassStyle.swift: missing '{token}'")
+
+    required_tokens_by_file = {
+        "App/Views/Planner/HomeworkPlannerView.swift": ["swipeActions", "contentTransition(.numericText())"],
+        "App/Views/Grades/GradesTabView.swift": [".searchable(", "contentTransition(.numericText())", "adaptiveSheetChrome"],
+        "App/Views/Grades/GradeSheets.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())"],
+        "App/Views/Diary/SubjectHistoryView.swift": [".searchable(", "ContentUnavailableView.search"],
+        "App/Views/Diary/DiaryTabView.swift": ["DatePicker", ".datePickerStyle(.graphical)"],
+        "App/Views/Food/FoodTabView.swift": ["AdaptiveTickSlider", "adaptiveSheetChrome"],
+        "App/Views/More/MoreAndSettingsView.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "DiaryAccentTheme"],
+        "App/State/AppViewModel.swift": ["import Combine"],
+        "App/State/DiaryPreferences.swift": ["import Combine", "DiaryAccentTheme", "hapticsIntensity"],
+        "App/System/LessonLiveActivityController.swift": ["import Combine"],
+        "App/System/BiometricLockManager.swift": ["import Combine"],
+    }
+    for rel_path, tokens in required_tokens_by_file.items():
+        full_p = os.path.join(ROOT, rel_path.replace("/", os.sep))
+        with open(full_p, "r", encoding="utf-8") as f:
+            content = f.read()
+        for t in tokens:
+            if t not in content:
+                errs.append(f"{rel_path}: missing required iOS 26/SwiftUI Pro feature '{t}'")
 
     haptics_path = os.path.join(ROOT, "App", "Haptics", "HapticsManager.swift")
     with open(haptics_path, "r", encoding="utf-8") as f:

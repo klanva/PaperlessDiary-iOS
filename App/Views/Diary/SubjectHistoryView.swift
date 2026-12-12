@@ -4,6 +4,31 @@ import DiaryCore
 struct SubjectHistoryView: View {
     @ObservedObject var vm: AppViewModel
     @State private var selectedSubject: StudiedSubject?
+    @State private var searchText = ""
+    @Namespace private var subjectChipsNamespace
+
+    private var filteredSubjects: [StudiedSubject] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return vm.studiedSubjects }
+        return vm.studiedSubjects.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    private var filteredLessons: [HomeworkLessonDTO] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return vm.subjectHistoryLessons }
+        let matchedBySubject = !filteredSubjects.isEmpty
+        if matchedBySubject && selectedSubject?.name.localizedCaseInsensitiveContains(q) == true {
+            return vm.subjectHistoryLessons
+        }
+        return vm.subjectHistoryLessons.filter { lesson in
+            let topic = lesson.contentName ?? ""
+            let desc = lesson.contentDescription ?? ""
+            let taskText = (lesson.tasks ?? []).compactMap(\.taskName).joined(separator: " ")
+            return topic.localizedCaseInsensitiveContains(q)
+                || desc.localizedCaseInsensitiveContains(q)
+                || taskText.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,38 +39,45 @@ struct SubjectHistoryView: View {
                     description: Text("Выберите ученика или обновите данные")
                 )
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(vm.studiedSubjects) { subj in
-                            let selected = selectedSubject?.id == subj.id
-                            Button {
-                                vm.haptics.trigger(.navigation)
-                                selectedSubject = subj
-                                Task { await vm.loadSubjectHistory(subject: subj) }
-                            } label: {
-                                Text(subj.name)
-                                    .font(.subheadline.weight(selected ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .foregroundStyle(selected ? .white : .primary)
-                                    .background(
-                                        Capsule().fill(selected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
-                                    )
+                ScrollView(.horizontal) {
+                    GlassControlGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(filteredSubjects.isEmpty ? vm.studiedSubjects : filteredSubjects) { subj in
+                                let selected = selectedSubject?.id == subj.id
+                                Button {
+                                    vm.haptics.trigger(.navigation)
+                                    withAnimation(.spring(duration: 0.24)) {
+                                        selectedSubject = subj
+                                    }
+                                    Task { await vm.loadSubjectHistory(subject: subj) }
+                                } label: {
+                                    Text(subj.name)
+                                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .foregroundStyle(selected ? .white : .primary)
+                                        .floatingGlassCapsule(tint: selected ? Color.accentColor : nil)
+                                        .adaptiveGlassID(selected ? "selectedHistorySubj" : "subj_\(subj.id)", in: subjectChipsNamespace)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
                 }
+                .scrollIndicators(.hidden)
 
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         if vm.isLoadingSubjectHistory {
                             ProgressView("Загружаем историю уроков…")
                                 .padding(.top, 40)
-                        } else if vm.subjectHistoryLessons.isEmpty {
+                        } else if !searchText.isEmpty && filteredLessons.isEmpty {
+                            ContentUnavailableView.search
+                                .padding(.top, 40)
+                        } else if filteredLessons.isEmpty {
                             ContentUnavailableView(
                                 "Нет записей",
                                 systemImage: "doc.text",
@@ -53,17 +85,19 @@ struct SubjectHistoryView: View {
                             )
                             .padding(.top, 40)
                         } else {
-                            ForEach(Array(vm.subjectHistoryLessons.enumerated()), id: \.offset) { _, lesson in
+                            ForEach(Array(filteredLessons.enumerated()), id: \.offset) { _, lesson in
                                 SubjectHistoryLessonCard(lesson: lesson, vm: vm)
                                     .padding(.horizontal, 14)
                             }
                         }
                     }
                     .padding(.top, 6)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 28)
                 }
+                .adaptiveSoftScrollEdge(.top)
             }
         }
+        .searchable(text: $searchText, prompt: "Поиск предмета, темы или ДЗ")
         .onAppear {
             if selectedSubject == nil, let first = vm.studiedSubjects.first {
                 selectedSubject = first
@@ -87,6 +121,7 @@ private struct SubjectHistoryLessonCard: View {
         let day = CalendarDay.parse(lesson.datetimeFrom)
         let meaningful = HomeworkTransferEngine.extractMeaningfulTasks(lesson.tasks)
         let topic = lesson.contentName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let copyable = buildCopyText(day: day, topic: topic, tasks: meaningful)
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center) {
@@ -155,6 +190,26 @@ private struct SubjectHistoryLessonCard: View {
         }
         .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .contextMenu {
+            if !copyable.isEmpty {
+                Button {
+                    vm.copyHomeworkText(copyable)
+                } label: {
+                    Label("Копировать", systemImage: "doc.on.doc")
+                }
+                ShareLink(item: copyable) {
+                    Label("Поделиться", systemImage: "square.and.arrow.up")
+                }
+            }
+        }
+    }
+
+    private func buildCopyText(day: CalendarDay?, topic: String, tasks: [HomeworkTaskDTO]) -> String {
+        let taskBody = tasks.compactMap { $0.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != HomeworkTransferEngine.noDataText }
+            .joined(separator: "; ")
+        let head = [lesson.subjectName, day?.ruShortDateTitle].compactMap { $0 }.joined(separator: " · ")
+        return [head, topic, taskBody].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

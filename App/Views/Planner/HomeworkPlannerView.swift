@@ -55,7 +55,7 @@ struct HomeworkPlannerView: View {
         .navigationTitle("План ДЗ")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .confirmationAction) {
                 Button("Готово") { dismiss() }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -66,7 +66,7 @@ struct HomeworkPlannerView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
+                    Label("Фильтр", systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
         }
@@ -79,7 +79,7 @@ struct HomeworkPlannerView: View {
     }
 
     private var plannerDayRibbon: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             GlassControlGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     ForEach(plannerDays) { day in
@@ -92,13 +92,14 @@ struct HomeworkPlannerView: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Text(day.date.ruWeekdayShort)
-                                    .font(.caption2)
+                                    .font(.caption)
                                     .foregroundStyle(isSelected ? .white.opacity(0.92) : .secondary)
                                 Text("\(day.date.day)")
                                     .font(.subheadline.bold())
                                     .foregroundStyle(isSelected ? .white : .primary)
                                 Text(day.remainingCount == 0 ? "✓" : "\(day.remainingCount)")
                                     .font(.caption2.bold())
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(isSelected ? .white : (day.remainingCount == 0 ? .green : Color.accentColor))
                             }
                             .frame(width: 48, height: 56)
@@ -115,20 +116,25 @@ struct HomeworkPlannerView: View {
                 .padding(.vertical, 10)
             }
         }
+        .scrollIndicators(.hidden)
     }
 
     @ViewBuilder
     private var dayDetailView: some View {
         if let summary = plannerDays.first(where: { $0.date == selectedDay }) {
-            ScrollView {
-                VStack(spacing: 10) {
+            List {
+                Section {
                     progressHeader(for: summary)
-                        .padding(.horizontal, 14)
+                }
 
-                    if summary.tasks.isEmpty {
+                if summary.tasks.isEmpty {
+                    Section {
                         ContentUnavailableView("Все задания выполнены!", systemImage: "checkmark.seal.fill")
-                            .padding(.top, 36)
-                    } else {
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    }
+                } else {
+                    Section("Задания на день") {
                         ForEach(summary.tasks) { item in
                             PlannerTaskRow(
                                 item: item,
@@ -144,12 +150,29 @@ struct HomeworkPlannerView: View {
                                     Task { await vm.openAttachment(file) }
                                 }
                             )
-                            .padding(.horizontal, 14)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        vm.togglePlannerTask(key: item.id, educationId: eduId)
+                                    }
+                                } label: {
+                                    Label(item.isCompleted ? "Вернуть" : "Готово", systemImage: item.isCompleted ? "arrow.uturn.backward" : "checkmark")
+                                }
+                                .tint(item.isCompleted ? .orange : .green)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button {
+                                    vm.copyHomeworkText("\(item.subject): \(item.displayText)")
+                                } label: {
+                                    Label("Копировать", systemImage: "doc.on.doc")
+                                }
+                                .tint(.accentColor)
+                            }
                         }
                     }
                 }
-                .padding(.bottom, 24)
             }
+            .listStyle(.insetGrouped)
             .adaptiveSoftScrollEdge(.top)
         } else {
             ContentUnavailableView(
@@ -162,25 +185,15 @@ struct HomeworkPlannerView: View {
     }
 
     private var weekOverviewList: some View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
-                let upcoming = plannerDays.filter { $0.date >= CalendarDay.today.addingDays(-1) }
-                if upcoming.isEmpty {
-                    ContentUnavailableView("Активных заданий нет", systemImage: "tray")
-                        .padding(.top, 50)
-                } else {
+        let upcoming = plannerDays.filter { $0.date >= CalendarDay.today.addingDays(-1) }
+        return Group {
+            if upcoming.isEmpty {
+                ContentUnavailableView("Активных заданий нет", systemImage: "tray")
+                    .frame(maxHeight: .infinity)
+            } else {
+                List {
                     ForEach(upcoming) { day in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("\(day.date.ruWeekdayName), \(day.date.ruShortDateTitle)")
-                                    .font(.headline)
-                                Spacer()
-                                Text("\(day.completedCount)/\(day.totalCount)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(day.remainingCount == 0 ? .green : .secondary)
-                            }
-                            .padding(.horizontal, 14)
-
+                        Section {
                             ForEach(day.tasks) { item in
                                 PlannerTaskRow(
                                     item: item,
@@ -196,16 +209,41 @@ struct HomeworkPlannerView: View {
                                         Task { await vm.openAttachment(file) }
                                     }
                                 )
-                                .padding(.horizontal, 14)
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                    Button {
+                                        withAnimation(.spring(duration: 0.25)) {
+                                            vm.togglePlannerTask(key: item.id, educationId: eduId)
+                                        }
+                                    } label: {
+                                        Label(item.isCompleted ? "Вернуть" : "Готово", systemImage: item.isCompleted ? "arrow.uturn.backward" : "checkmark")
+                                    }
+                                    .tint(item.isCompleted ? .orange : .green)
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button {
+                                        vm.copyHomeworkText("\(item.subject): \(item.displayText)")
+                                    } label: {
+                                        Label("Копировать", systemImage: "doc.on.doc")
+                                    }
+                                    .tint(.accentColor)
+                                }
+                            }
+                        } header: {
+                            HStack {
+                                Text("\(day.date.ruWeekdayName), \(day.date.ruShortDateTitle)")
+                                Spacer()
+                                Text("\(day.completedCount)/\(day.totalCount)")
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
+                                    .foregroundStyle(day.remainingCount == 0 ? .green : .secondary)
                             }
                         }
-                        .padding(.top, 6)
                     }
                 }
+                .listStyle(.insetGrouped)
+                .adaptiveSoftScrollEdge(.top)
             }
-            .padding(.bottom, 24)
         }
-        .adaptiveSoftScrollEdge(.top)
     }
 
     private func progressHeader(for summary: PlannerDaySummary) -> some View {
@@ -218,17 +256,19 @@ struct HomeworkPlannerView: View {
                     Text("Осталось \(summary.remainingCount) из \(summary.totalCount)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
                 }
                 Spacer()
                 Text("\(Int((fraction * 100).rounded()))%")
                     .font(.title3.bold())
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(summary.remainingCount == 0 ? .green : Color.accentColor)
             }
             ProgressView(value: fraction)
                 .tint(summary.remainingCount == 0 ? .green : Color.accentColor)
         }
-        .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.vertical, 4)
     }
 }
 
@@ -245,6 +285,8 @@ private struct PlannerTaskRow: View {
                     Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                         .foregroundStyle(item.isCompleted ? .green : Color.accentColor)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: item.isCompleted)
                         .padding(.top, 1)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -278,8 +320,7 @@ private struct PlannerTaskRow: View {
                 .padding(.leading, 30)
             }
         }
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.vertical, 4)
         .contextMenu {
             Button(action: onToggle) {
                 Label(item.isCompleted ? "Вернуть в работу" : "Отметить выполненным", systemImage: item.isCompleted ? "arrow.uturn.backward" : "checkmark")

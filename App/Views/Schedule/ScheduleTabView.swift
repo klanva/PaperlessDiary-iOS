@@ -34,7 +34,7 @@ struct ScheduleTabView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     GlassControlGroup(spacing: 8) {
                         HStack(spacing: 8) {
                             ForEach(dayNames, id: \.0) { idx, shortName, _ in
@@ -63,6 +63,7 @@ struct ScheduleTabView: View {
                         .padding(.vertical, 8)
                     }
                 }
+                .scrollIndicators(.hidden)
 
                 ScrollView {
                     LazyVStack(spacing: 10) {
@@ -117,7 +118,7 @@ struct ScheduleTabView: View {
                                     }
                                 }
                                 .padding(13)
-                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                                 .padding(.horizontal, 14)
                             }
                         }
@@ -146,6 +147,8 @@ struct ScheduleTabView: View {
                 Image(systemName: liveActivity.isActive ? "timer.circle.fill" : "sparkles.rectangle.stack.fill")
                     .font(.title2)
                     .foregroundStyle(liveActivity.isActive ? .green : Color.accentColor)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: liveActivity.isActive)
 
                 VStack(alignment: .leading, spacing: 2) {
                     if let lesson = live.lesson {
@@ -180,7 +183,7 @@ struct ScheduleTabView: View {
             .controlSize(.regular)
         }
         .padding(13)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func currentMoscowMinutes() -> Int {

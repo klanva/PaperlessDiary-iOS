@@ -32,7 +32,7 @@ public struct OpenScheduleControlIntent: AppIntent {
 
 public struct ToggleLiveLessonControlIntent: AppIntent {
     public static var title: LocalizedStringResource = "Живой урок на экране блокировки"
-    public static var description = IntentDescription("Запускает или останавливает Live Activity с текущим уроком.")
+    public static var description = IntentDescription("Запускает или останавливает живой таймер урока на экране блокировки.")
     public static var openAppWhenRun: Bool = true
 
     public init() {}

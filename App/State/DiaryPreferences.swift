@@ -1,4 +1,6 @@
 import Foundation
+import Combine
+import SwiftUI
 import DiaryCore
 
 public enum DiaryTabID: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -49,6 +51,39 @@ public enum HapticsProfile: String, CaseIterable, Codable, Identifiable, Sendabl
     }
 }
 
+public enum DiaryAccentTheme: String, CaseIterable, Codable, Identifiable, Sendable {
+    case blue = "blue"
+    case indigo = "indigo"
+    case mint = "mint"
+    case orange = "orange"
+    case rose = "rose"
+    case graphite = "graphite"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .blue: return "Синий"
+        case .indigo: return "Индиго"
+        case .mint: return "Изумруд"
+        case .orange: return "Янтарь"
+        case .rose: return "Коралл"
+        case .graphite: return "Графит"
+        }
+    }
+
+    public var color: Color {
+        switch self {
+        case .blue: return .blue
+        case .indigo: return .indigo
+        case .mint: return .mint
+        case .orange: return .orange
+        case .rose: return .pink
+        case .graphite: return Color(red: 0.36, green: 0.41, blue: 0.48)
+        }
+    }
+}
+
 @MainActor
 public final class DiaryPreferences: ObservableObject {
     private let defaults: UserDefaults
@@ -79,6 +114,25 @@ public final class DiaryPreferences: ObservableObject {
     }
     @Published public var hapticsStrength: Int {
         didSet { defaults.set(hapticsStrength, forKey: "hapticsStrength") }
+    }
+    @Published public var hapticsIntensity: Double {
+        didSet {
+            let clamped = min(1.0, max(0.30, hapticsIntensity))
+            defaults.set(clamped, forKey: "hapticsIntensity")
+            let mapped = clamped < 0.50 ? 1 : (clamped > 0.85 ? 3 : 2)
+            if hapticsStrength != mapped {
+                hapticsStrength = mapped
+            }
+        }
+    }
+    @Published public var diaryHorizonDays: Int {
+        didSet {
+            let clamped = min(28, max(7, diaryHorizonDays))
+            defaults.set(clamped, forKey: "diaryHorizonDays")
+        }
+    }
+    @Published public var accentTheme: DiaryAccentTheme {
+        didSet { defaults.set(accentTheme.rawValue, forKey: "accentTheme") }
     }
     @Published public var biometricLockEnabled: Bool {
         didSet { defaults.set(biometricLockEnabled, forKey: "biometricLockEnabled") }
@@ -111,8 +165,23 @@ public final class DiaryPreferences: ObservableObject {
         self.hapticsEnabled = defaults.object(forKey: "hapticsEnabled") as? Bool ?? true
         let rawProfile = defaults.string(forKey: "hapticsProfile") ?? HapticsProfile.crisp.rawValue
         self.hapticsProfile = HapticsProfile(rawValue: rawProfile) ?? .crisp
-        let strength = defaults.integer(forKey: "hapticsStrength")
-        self.hapticsStrength = (1...3).contains(strength) ? strength : 2
+
+        let savedStrength = defaults.integer(forKey: "hapticsStrength")
+        let validStrength = (1...3).contains(savedStrength) ? savedStrength : 2
+        self.hapticsStrength = validStrength
+
+        if let storedIntensity = defaults.object(forKey: "hapticsIntensity") as? Double {
+            self.hapticsIntensity = min(1.0, max(0.30, storedIntensity))
+        } else {
+            self.hapticsIntensity = validStrength == 1 ? 0.45 : (validStrength == 3 ? 1.0 : 0.75)
+        }
+
+        let storedHorizon = defaults.integer(forKey: "diaryHorizonDays")
+        self.diaryHorizonDays = (7...28).contains(storedHorizon) ? storedHorizon : 14
+
+        let rawAccent = defaults.string(forKey: "accentTheme") ?? DiaryAccentTheme.blue.rawValue
+        self.accentTheme = DiaryAccentTheme(rawValue: rawAccent) ?? .blue
+
         self.biometricLockEnabled = defaults.object(forKey: "biometricLockEnabled") as? Bool ?? false
         self.showLiveLessonAccessory = defaults.object(forKey: "showLiveLessonAccessory") as? Bool ?? true
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")

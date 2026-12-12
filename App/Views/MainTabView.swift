@@ -72,6 +72,7 @@ struct MainTabView: View {
             NavigationStack {
                 HomeworkPlannerView(vm: vm)
             }
+            .adaptiveSheetChrome(detents: [.large])
         }
         .alert("Вложение", isPresented: Binding(
             get: { vm.attachmentError != nil },
@@ -129,6 +130,7 @@ struct StudentHeaderToolbar: ToolbarContent {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                 }
+                .accessibilityLabel("Выбор ученика")
             } else if let name = vm.selectedStudent?.firstName {
                 Text(name)
                     .font(.subheadline.weight(.medium))
@@ -141,11 +143,9 @@ struct StudentHeaderToolbar: ToolbarContent {
                 vm.haptics.trigger(.tap)
                 Task { await vm.refreshAll(forceNetwork: true) }
             } label: {
-                if vm.isRefreshingAll {
-                    ProgressView()
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                }
+                Label("Обновить", systemImage: "arrow.clockwise")
+                    .labelStyle(.iconOnly)
+                    .symbolEffect(.rotate, isActive: vm.isRefreshingAll)
             }
         }
     }

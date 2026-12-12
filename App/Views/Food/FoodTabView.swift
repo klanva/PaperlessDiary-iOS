@@ -32,6 +32,7 @@ struct FoodTabView: View {
                                 Text("\(formatMoney(account.balanceText)) ₽")
                                     .font(.headline.bold())
                                     .monospacedDigit()
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(Color.accentColor)
                             }
                             .padding(.vertical, 2)
@@ -115,6 +116,7 @@ struct FoodTabView: View {
             }
             .sheet(isPresented: $showTransferSheet) {
                 FoodTransferSheet(vm: vm)
+                    .adaptiveSheetChrome(detents: [.medium, .large])
             }
         }
     }
@@ -141,12 +143,35 @@ private struct FoodTransferSheet: View {
     @State private var fromId: String = ""
     @State private var toId: String = ""
     @State private var amountText: String = ""
+    @State private var sliderValue: Double = 0
     @State private var localError: String?
     @State private var showConfirm = false
     @State private var parsedAmount: Decimal?
 
     private var fromAccount: FoodAccountDTO? { vm.foodAccounts.first(where: { $0.id == fromId }) }
     private var toAccount: FoodAccountDTO? { vm.foodAccounts.first(where: { $0.id == toId }) }
+
+    private var maxBalanceDouble: Double {
+        guard let avail = fromAccount?.numericBalance else { return 0 }
+        let raw = NSDecimalNumber(decimal: avail).doubleValue
+        return max(0, (raw * 100).rounded() / 100)
+    }
+
+    private var sliderBinding: Binding<Double> {
+        Binding(
+            get: { min(maxBalanceDouble, max(0, sliderValue)) },
+            set: { newVal in
+                let clamped = min(maxBalanceDouble, max(0, newVal))
+                sliderValue = clamped
+                let roundedWhole = Int(clamped.rounded())
+                if clamped >= maxBalanceDouble - 0.5 {
+                    amountText = formatInputAmount(maxBalanceDouble)
+                } else {
+                    amountText = "\(roundedWhole)"
+                }
+            }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -165,6 +190,8 @@ private struct FoodTransferSheet: View {
                         let oldFrom = fromId
                         fromId = toId
                         toId = oldFrom
+                        sliderValue = 0
+                        amountText = ""
                     } label: {
                         Label("Поменять счета местами", systemImage: "arrow.up.arrow.down")
                     }
@@ -181,6 +208,57 @@ private struct FoodTransferSheet: View {
                 Section("Сумма перевода (₽)") {
                     TextField("0,00", text: $amountText)
                         .keyboardType(.decimalPad)
+                        .onChange(of: amountText) { _, txt in
+                            let clean = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+                                .replacingOccurrences(of: ",", with: ".")
+                            if let parsed = Double(clean), parsed >= 0 {
+                                sliderValue = min(maxBalanceDouble, parsed)
+                            } else if clean.isEmpty {
+                                sliderValue = 0
+                            }
+                        }
+
+                    if maxBalanceDouble >= 10 {
+                        let ticks: [Double] = [
+                            0,
+                            (maxBalanceDouble * 0.25).rounded(),
+                            (maxBalanceDouble * 0.5).rounded(),
+                            (maxBalanceDouble * 0.75).rounded(),
+                            maxBalanceDouble
+                        ]
+                        AdaptiveTickSlider(
+                            title: "Сумма",
+                            value: sliderBinding,
+                            in: 0...maxBalanceDouble,
+                            step: 10,
+                            ticks: ticks,
+                            minIcon: "rublesign.circle",
+                            maxIcon: "banknote",
+                            onTickChange: {
+                                vm.haptics.trigger(.sliderDetent)
+                            }
+                        )
+
+                        HStack(spacing: 8) {
+                            ForEach([50.0, 100.0, 200.0].filter { $0 <= maxBalanceDouble }, id: \.self) { preset in
+                                Button("\(Int(preset)) ₽") {
+                                    vm.haptics.trigger(.tap)
+                                    sliderValue = preset
+                                    amountText = "\(Int(preset))"
+                                }
+                                .font(.caption.weight(.semibold))
+                                .adaptiveGlassButton(prominent: false)
+                            }
+                            Button("Всё") {
+                                vm.haptics.trigger(.confirm)
+                                sliderValue = maxBalanceDouble
+                                amountText = formatInputAmount(maxBalanceDouble)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .adaptiveGlassButton(prominent: false)
+                        }
+                    }
+
                     if let fromAcc = fromAccount {
                         Text("Доступно: \(fromAcc.balanceText) ₽")
                             .font(.caption)
@@ -246,6 +324,13 @@ private struct FoodTransferSheet: View {
                 Text("Со счёта: \(fromName)\nНа счёт: \(toName)\nСумма: \(amountText) ₽")
             }
         }
+    }
+
+    private func formatInputAmount(_ val: Double) -> String {
+        if abs(val.rounded() - val) < 0.005 {
+            return "\(Int(val.rounded()))"
+        }
+        return String(format: "%.2f", val).replacingOccurrences(of: ".", with: ",")
     }
 
     private func validateAndConfirm() {

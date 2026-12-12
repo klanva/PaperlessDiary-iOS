@@ -221,6 +221,121 @@ public extension View {
         self
 #endif
     }
+
+    func adaptiveSheetChrome(detents: Set<PresentationDetent> = [.large]) -> some View {
+        self
+            .presentationDetents(detents)
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+    }
+}
+
+/// Native iOS 26 Liquid Glass slider with magnetic tick marks and crisp iOS 18–25 fallback.
+public struct AdaptiveTickSlider: View {
+    public let title: String
+    @Binding public var value: Double
+    public let range: ClosedRange<Double>
+    public let step: Double
+    public let ticks: [Double]
+    public let minIcon: String?
+    public let maxIcon: String?
+    public let onTickChange: (() -> Void)?
+
+    public init(
+        title: String,
+        value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        step: Double,
+        ticks: [Double],
+        minIcon: String? = nil,
+        maxIcon: String? = nil,
+        onTickChange: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self._value = value
+        self.range = range
+        self.step = step
+        self.ticks = ticks
+        self.minIcon = minIcon
+        self.maxIcon = maxIcon
+        self.onTickChange = onTickChange
+    }
+
+    private var steppedBinding: Binding<Double> {
+        Binding(
+            get: { min(range.upperBound, max(range.lowerBound, value)) },
+            set: { raw in
+                let clamped = min(range.upperBound, max(range.lowerBound, raw))
+                if step > 0 {
+                    let snapped = (clamped / step).rounded() * step
+                    value = min(range.upperBound, max(range.lowerBound, snapped))
+                } else {
+                    value = clamped
+                }
+            }
+        )
+    }
+
+    public var body: some View {
+        sliderControl
+            .onChange(of: value) { _, _ in
+                onTickChange?()
+            }
+    }
+
+    @ViewBuilder
+    private var sliderControl: some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            if let minIcon, let maxIcon {
+                Slider(value: steppedBinding, in: range) {
+                    Text(title)
+                } minimumValueLabel: {
+                    Image(systemName: minIcon)
+                        .foregroundStyle(.secondary)
+                } maximumValueLabel: {
+                    Image(systemName: maxIcon)
+                        .foregroundStyle(.secondary)
+                } ticks: {
+                    SliderTickContentForEach(ticks, id: \.self) { tick in
+                        SliderTick(tick)
+                    }
+                }
+            } else {
+                Slider(value: steppedBinding, in: range) {
+                    Text(title)
+                } ticks: {
+                    SliderTickContentForEach(ticks, id: \.self) { tick in
+                        SliderTick(tick)
+                    }
+                }
+            }
+        } else {
+            legacySlider
+        }
+#else
+        legacySlider
+#endif
+    }
+
+    @ViewBuilder
+    private var legacySlider: some View {
+        if let minIcon, let maxIcon {
+            Slider(value: $value, in: range, step: step) {
+                Text(title)
+            } minimumValueLabel: {
+                Image(systemName: minIcon)
+                    .foregroundStyle(.secondary)
+            } maximumValueLabel: {
+                Image(systemName: maxIcon)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            Slider(value: $value, in: range, step: step) {
+                Text(title)
+            }
+        }
+    }
 }
 
 /// Persistent floating lesson status bar seated cleanly above/inline with the Liquid Glass TabView on iOS 26+.

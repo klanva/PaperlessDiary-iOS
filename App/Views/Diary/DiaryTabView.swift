@@ -12,6 +12,8 @@ struct DiaryTabView: View {
     @ObservedObject var prefs: DiaryPreferences
 
     @State private var subMode: DiarySubMode = .byDays
+    @State private var showDatePickerSheet = false
+    @State private var pickerDate: Date = CalendarDay.today.toDate()
     @Namespace private var dateRibbonNamespace
 
     init(vm: AppViewModel) {
@@ -41,7 +43,6 @@ struct DiaryTabView: View {
                 }
                 .padding(.top, 4)
                 .padding(.bottom, 8)
-                .background(Color(.systemGroupedBackground))
 
                 if subMode == .byDays {
                     dayContentList
@@ -64,6 +65,15 @@ struct DiaryTabView: View {
                         }
                     }
                 }
+                if subMode == .byDays {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Календарь", systemImage: "calendar") {
+                            vm.haptics.trigger(.tap)
+                            pickerDate = vm.selectedDiaryDate.toDate()
+                            showDatePickerSheet = true
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
@@ -73,33 +83,62 @@ struct DiaryTabView: View {
                             Label("План ДЗ", systemImage: "checklist")
                         }
 
-                        Toggle("ДЗ на следующий урок", isOn: Binding(
-                            get: { prefs.isTransferHwEnabled },
-                            set: { newValue in
-                                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                                prefs.isTransferHwEnabled = newValue
-                                vm.rebuildHomeworkAndSchedule()
-                            }
-                        ))
-
-                        Toggle("Скрывать «Нет данных»", isOn: Binding(
-                            get: { prefs.hideEmptySubjectsInDiary },
-                            set: { newValue in
-                                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                                prefs.hideEmptySubjectsInDiary = newValue
-                            }
-                        ))
+                        Toggle("ДЗ на следующий урок", isOn: $prefs.isTransferHwEnabled)
+                        Toggle("Скрывать «Нет данных»", isOn: $prefs.hideEmptySubjectsInDiary)
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Label("Действия", systemImage: "ellipsis.circle")
                     }
                 }
+            }
+            .onChange(of: prefs.isTransferHwEnabled) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+                vm.rebuildHomeworkAndSchedule()
+            }
+            .onChange(of: prefs.hideEmptySubjectsInDiary) { _, newValue in
+                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            }
+            .sheet(isPresented: $showDatePickerSheet) {
+                NavigationStack {
+                    VStack(spacing: 12) {
+                        DatePicker(
+                            "Выберите дату",
+                            selection: $pickerDate,
+                            displayedComponents: .date
+                        )
+                        .datePickerStyle(.graphical)
+                        .environment(\.locale, Locale(identifier: "ru_RU"))
+                        .padding(.horizontal, 12)
+                        .onChange(of: pickerDate) { _, chosen in
+                            let day = CalendarDay(date: chosen)
+                            vm.haptics.trigger(.navigation)
+                            showDatePickerSheet = false
+                            Task { await vm.jumpToDate(day) }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .navigationTitle("Перейти к дате")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Закрыть") { showDatePickerSheet = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Сегодня") {
+                                vm.haptics.trigger(.navigation)
+                                showDatePickerSheet = false
+                                Task { await vm.jumpToDate(.today) }
+                            }
+                        }
+                    }
+                }
+                .adaptiveSheetChrome(detents: [.medium, .large])
             }
         }
     }
 
     private var dateRibbon: some View {
         ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 GlassControlGroup(spacing: 8) {
                     HStack(spacing: 6) {
                         Button {
@@ -108,10 +147,11 @@ struct DiaryTabView: View {
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.caption.weight(.semibold))
-                                .frame(width: 32, height: 50)
+                                .frame(width: 34, height: 50)
                                 .floatingGlassRounded(cornerRadius: 12)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Предыдущие дни")
 
                         ForEach(vm.diarySections) { sec in
                             let isSelected = sec.date == vm.selectedDiaryDate
@@ -127,25 +167,25 @@ struct DiaryTabView: View {
                             } label: {
                                 VStack(spacing: 3) {
                                     Text(sec.date.ruWeekdayShort)
-                                        .font(.caption2.weight(.medium))
+                                        .font(.caption.weight(.medium))
                                         .foregroundStyle(isSelected ? .white.opacity(0.92) : .secondary)
                                     Text("\(sec.date.day)")
-                                        .font(.subheadline.weight(.bold))
+                                        .font(.subheadline.bold())
                                         .foregroundStyle(isSelected ? .white : (isToday ? Color.accentColor : .primary))
                                     Circle()
                                         .fill(realCount > 0 ? (isSelected ? Color.white : Color.accentColor) : Color.clear)
                                         .frame(width: 5, height: 5)
                                 }
-                                .frame(width: 44, height: 52)
+                                .frame(width: 44, height: 54)
                                 .floatingGlassRounded(
                                     cornerRadius: 12,
                                     tint: isSelected ? Color.accentColor : nil
                                 )
                                 .adaptiveGlassID(isSelected ? "selectedDatePill" : sec.date.id, in: dateRibbonNamespace)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 12)
                                         .strokeBorder(isToday && !isSelected ? Color.accentColor.opacity(0.55) : .clear, lineWidth: 1.2)
-                                )
+                                }
                             }
                             .buttonStyle(.plain)
                             .id(sec.date.id)
@@ -157,15 +197,17 @@ struct DiaryTabView: View {
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
-                                .frame(width: 32, height: 50)
+                                .frame(width: 34, height: 50)
                                 .floatingGlassRounded(cornerRadius: 12)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Следующие дни")
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 2)
                 }
             }
+            .scrollIndicators(.hidden)
             .onChange(of: vm.selectedDiaryDate) { _, target in
                 withAnimation(.easeInOut(duration: 0.2)) {
                     proxy.scrollTo(target.id, anchor: .center)
@@ -243,7 +285,7 @@ private struct HomeworkLessonCardView: View {
             HStack(alignment: .center, spacing: 8) {
                 if card.order > 0 && card.order < 99 {
                     Text("\(card.order)")
-                        .font(.caption.weight(.bold))
+                        .font(.caption.bold())
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .background(Color(.tertiarySystemFill), in: Circle())
@@ -337,7 +379,7 @@ private struct HomeworkLessonCardView: View {
         }
         .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .contextMenu {
             if !card.isPlaceholder {
                 let copyable = HomeworkTextFormatter.copyableText(for: card)
@@ -376,11 +418,11 @@ struct GradeBadgePill: View {
 
     var body: some View {
         Text(valueText)
-            .font(.caption.weight(.bold))
+            .font(.caption.bold())
             .foregroundStyle(pillColor)
             .frame(minWidth: 24, minHeight: 24)
             .padding(.horizontal, 5)
-            .background(pillColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(pillColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

@@ -106,10 +106,12 @@ struct PaperlessDiaryApp: App {
 
 private struct RootContainerView: View {
     @ObservedObject var vm: AppViewModel
+    @ObservedObject private var prefs: DiaryPreferences
     @ObservedObject private var bioLock: BiometricLockManager
 
     init(vm: AppViewModel) {
         self.vm = vm
+        self._prefs = ObservedObject(wrappedValue: vm.preferences)
         self._bioLock = ObservedObject(wrappedValue: vm.biometricLock)
     }
 
@@ -138,6 +140,7 @@ private struct RootContainerView: View {
                     .zIndex(10)
             }
         }
+        .tint(prefs.accentTheme.color)
         .animation(.easeInOut(duration: 0.2), value: bioLock.isLocked)
     }
 }
@@ -157,6 +160,7 @@ private struct BiometricLockOverlayView: View {
                 Image(systemName: "faceid")
                     .font(.system(size: 38, weight: .medium))
                     .foregroundStyle(Color.accentColor)
+                    .symbolEffect(.pulse, isActive: lockManager.isLocked)
             }
 
             VStack(spacing: 6) {

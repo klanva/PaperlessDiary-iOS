@@ -323,7 +323,7 @@ private struct StructuredScheduleRow: View {
                 Text(slot.startTimeLabel ?? "\(slot.number) ур.")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(isLive ? .green : (isPast ? .tertiary : .primary))
+                    .foregroundStyle(isLive ? Color.green : (isPast ? Color(.tertiaryLabel) : Color.primary))
 
                 if let endLabel = slot.endTimeLabel, !endLabel.isEmpty {
                     Text(endLabel)

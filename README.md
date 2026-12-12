@@ -3,7 +3,14 @@
 Нативный iOS-клиент (`iOS 18+` с полной поддержкой `iOS 26/27 Liquid Glass`, оптимизирован под 5.4" `iPhone 13 mini`) для электронного дневника `dnevnik2.petersburgedu.ru` / `esa.petersburgedu.ru`.
 
 ## Возможности
-- **Liquid Glass (iOS 26/27):** плавающая панель вкладок со сворачиванием при прокрутке (`.tabBarMinimizeBehavior(.onScrollDown)`), нижняя живая панель текущего/следующего урока (`.tabViewBottomAccessory`), морфинг-переключатели дат и периодов внутри `GlassEffectContainer`, мягкие края прокрутки (`.scrollEdgeEffectStyle(.soft)`), `.buttonStyle(.glassProminent)` / `.glass` и уважение системных настроек Reduce Transparency / Reduce Motion.
+- **Liquid Glass (iOS 26/27) по официальным гайдлайнам Apple 2026:** плавающая панель из 5 вкладок со сворачиванием при прокрутке (`.tabBarMinimizeBehavior(.onScrollDown)`), нижняя живая панель текущего/следующего урока (`.tabViewBottomAccessory`), системная и ручная регулировка прозрачности стекла (`Система / Прозрачное / Тонированное`), морфинг-переключатели дат и периодов внутри `GlassEffectContainer`, мягкие края прокрутки сверху и снизу (`.scrollEdgeEffectStyle(.soft, for: .vertical)`), `.buttonStyle(.glassProminent)` / `.glass` и полная адаптация под Reduce Transparency / Reduce Motion / Increase Contrast.
+- **Флагманский iOS-интерфейс без следов Android:**
+  - **Дневник** (Apple Calendar + Things 3 + Structured): круглая лента дат с автоподгрузкой, свайпы влево/вправо между днями, временная шкала с реальным временем начала уроков и отметкой ДЗ в 1 тап.
+  - **План ДЗ** (Apple Reminders): живой бейдж оставшихся ДЗ на завтра, кольцо прогресса дня и нативные свайпы по заданиям.
+  - **Оценки** (Apple Health + Apple Stocks): кольцо общего среднего балла под школьный порог `4,60`, мини-графики динамики в списке, отдельный экран предмета с интерактивным скроллингом пальцем по графику (`chartXSelection`), распределением оценок и симуляторами.
+  - **Уроки** (Flighty + Structured): карточка текущего урока с живым таймером, круглая полоска дней недели со свайпами и автоматические плашки перемен между уроками.
+  - **Питание** (Apple Wallet): карточка школьного баланса с кнопкой перевода из чистого стекла (`Glass.clear`), категоризованные покупки и лента СКУД.
+  - **Профиль и настройки** (Apple Health / App Store): модальный лист по тапу на аватар-монограмму в правом верхнем углу.
 - **Taptic Engine (`CoreHaptics`):** собственный `CHHapticEngine` с уникальными вибропрофилями (`tap`, `navigation`, `toggleOn/Off`, `taskComplete`, `gradeUpgrade`, `copySuccess`, `confirm`, `refreshSnap`) и 3 режимами (`Чёткий` / `Мягкий` / `Системный`) + интерактивная панель теста в Настройках.
 - **Виджеты (WidgetKit):** виджеты **«Следующий урок»** и **«Домашка и средний балл»** для экрана «Домой», экрана блокировки (`accessoryRectangular`, `accessoryCircular`, `accessoryInline`) и режима StandBy.
 - **Live Activities и Dynamic Island (`ActivityKit`):** живой отсчёт текущего/следующего урока на экране блокировки, в StandBy и на Dynamic Island.

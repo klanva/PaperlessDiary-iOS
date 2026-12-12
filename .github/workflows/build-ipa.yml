@@ -52,12 +52,15 @@ jobs:
           zip -qry PaperlessDiary-unsigned.ipa Payload
 
       - name: Optional — Sign IPA if certificate secrets are set
-        if: ${{ secrets.IOS_P12_BASE64 != '' && secrets.IOS_MOBILEPROVISION_BASE64 != '' }}
         env:
           P12_B64: ${{ secrets.IOS_P12_BASE64 }}
           P12_PASS: ${{ secrets.IOS_P12_PASSWORD }}
           PROV_B64: ${{ secrets.IOS_MOBILEPROVISION_BASE64 }}
         run: |
+          if [ -z "$P12_B64" ] || [ -z "$PROV_B64" ]; then
+            echo "Certificate secrets not configured; skipping IPA signing."
+            exit 0
+          fi
           echo "$PROV_B64" | base64 --decode > embedded.mobileprovision
           cp embedded.mobileprovision Payload/PaperlessDiary.app/embedded.mobileprovision
           security create-keychain -p buildpass build.keychain

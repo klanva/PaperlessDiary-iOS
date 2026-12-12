@@ -6,12 +6,22 @@ import DiaryCore
 struct GradeCalculatorSheet: View {
     let subject: SubjectGradesSummary
     let useWeights: Bool
+    let thresholds: GradeThresholds
     let haptics: HapticsManager
 
     @Environment(\.dismiss) private var dismiss
     @State private var selectedWork: WorkWeightOption = GradeCalculator.menuWorks[0]
     @State private var addedMarks: [EvaluatedMark] = []
-    @State private var targetAverage: Double = 4.5
+    @State private var targetAverage: Double
+
+    init(subject: SubjectGradesSummary, useWeights: Bool, thresholds: GradeThresholds, haptics: HapticsManager) {
+        self.subject = subject
+        self.useWeights = useWeights
+        self.thresholds = thresholds
+        self.haptics = haptics
+        let base = GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
+        self._targetAverage = State(initialValue: thresholds.suggestedTarget(from: base))
+    }
 
     private var baseAvg: Double? {
         GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
@@ -25,13 +35,17 @@ struct GradeCalculatorSheet: View {
         GradeCalculator.computeAverage(currentMarks, useWeights: useWeights)
     }
 
+    private var sliderTicks: [Double] {
+        Array(Set([3.5, thresholds.minForFour, 4.0, thresholds.minForFive, 5.0])).sorted()
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Текущий → Прогноз")
+                            Text("Текущий → Прогноз (порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive)))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -46,6 +60,12 @@ struct GradeCalculatorSheet: View {
                                     .monospacedDigit()
                                     .contentTransition(.numericText())
                                     .foregroundStyle(Color.accentColor)
+                                if let proj = projectedAvg {
+                                    Text("(\(thresholds.roundedGrade(for: proj)))")
+                                        .font(.subheadline.bold())
+                                        .contentTransition(.numericText())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         Spacer()
@@ -129,7 +149,7 @@ struct GradeCalculatorSheet: View {
                             value: $targetAverage,
                             in: 3.0...5.0,
                             step: 0.05,
-                            ticks: [3.5, 4.0, 4.5, 4.75, 5.0],
+                            ticks: sliderTicks,
                             minIcon: "chart.line.flattrend.xyaxis",
                             maxIcon: "star.fill",
                             onTickChange: {
@@ -138,7 +158,7 @@ struct GradeCalculatorSheet: View {
                         )
 
                         HStack(spacing: 8) {
-                            ForEach([4.0, 4.5, 4.75], id: \.self) { preset in
+                            ForEach(thresholds.quickPresets, id: \.self) { preset in
                                 let isSelected = abs(targetAverage - preset) < 0.03
                                 Button(GradeCalculator.formatAverage(preset)) {
                                     haptics.trigger(.navigation)
@@ -205,6 +225,7 @@ struct GradeCalculatorSheet: View {
 struct GradeCorrectionSheet: View {
     let subject: SubjectGradesSummary
     let useWeights: Bool
+    let thresholds: GradeThresholds
     let haptics: HapticsManager
 
     @Environment(\.dismiss) private var dismiss
@@ -225,7 +246,7 @@ struct GradeCorrectionSheet: View {
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Среднее в прогнозе")
+                            Text("Среднее в прогнозе (порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive)))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -240,6 +261,12 @@ struct GradeCorrectionSheet: View {
                                     .monospacedDigit()
                                     .contentTransition(.numericText())
                                     .foregroundStyle(Color.accentColor)
+                                if let proj = projectedAvg {
+                                    Text("(\(thresholds.roundedGrade(for: proj)))")
+                                        .font(.subheadline.bold())
+                                        .contentTransition(.numericText())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         Spacer()

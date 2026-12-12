@@ -116,15 +116,21 @@ public final class DiaryAPIClient: @unchecked Sendable {
     // MARK: - Children & Metadata
 
     public func fetchStudents() async throws -> [StudentProfile] {
-        let env: MainResponse<ChildItemDTO> = try await getJournalJSON(
-            path: "person/related-child-list",
-            queryItems: [URLQueryItem(name: "p_page", value: "1")]
-        )
-        let profiles = mapProfiles(env.data.items)
-        if !profiles.isEmpty {
-            return profiles
+        do {
+            let env: MainResponse<ChildItemDTO> = try await getJournalJSON(
+                path: "person/related-child-list",
+                queryItems: [URLQueryItem(name: "p_page", value: "1")]
+            )
+            let profiles = mapProfiles(env.data.items)
+            if !profiles.isEmpty {
+                return profiles
+            }
+        } catch DiaryAPIError.unauthenticated {
+            throw DiaryAPIError.unauthenticated
+        } catch {
+            // Fall through to the multi-level related-person-list hierarchy used on web/student accounts.
         }
-        return (try? await fetchStudentsViaRelatedHierarchy()) ?? []
+        return try await fetchStudentsViaRelatedHierarchy()
     }
 
     private func fetchStudentsViaRelatedHierarchy() async throws -> [StudentProfile] {
@@ -184,28 +190,27 @@ public final class DiaryAPIClient: @unchecked Sendable {
     }
 
     public func fetchPeriods(groupId: Int) async throws -> [PeriodItemDTO] {
-        let env: MainResponse<PeriodItemDTO> = try await getRootJSON(
+        let items: [PeriodItemDTO] = try await getRootAllPages(
             path: "/api/group/group/get-list-period",
             queryItems: [
                 URLQueryItem(name: "p_group_ids[]", value: String(groupId)),
-                URLQueryItem(name: "p_limit", value: "500"),
-                URLQueryItem(name: "p_page", value: "1")
-            ]
+                URLQueryItem(name: "p_limit", value: "500")
+            ],
+            maxPages: 5
         )
-        return env.data.items.filter { !$0.isVacation }
+        return items.filter { !$0.isVacation }
     }
 
     public func fetchStudiedSubjects(educationId: Int, groupId: Int) async throws -> [StudiedSubject] {
-        let env: MainResponse<StudiedSubject> = try await getJournalJSON(
+        try await getJournalAllPages(
             path: "subject/list-studied",
             queryItems: [
                 URLQueryItem(name: "p_educations[]", value: String(educationId)),
                 URLQueryItem(name: "p_groups[]", value: String(groupId)),
-                URLQueryItem(name: "p_limit", value: "500"),
-                URLQueryItem(name: "p_page", value: "1")
-            ]
+                URLQueryItem(name: "p_limit", value: "500")
+            ],
+            maxPages: 5
         )
-        return env.data.items
     }
 
     // MARK: - Schedule, Lessons & Homework
@@ -215,17 +220,16 @@ public final class DiaryAPIClient: @unchecked Sendable {
         weekFrom: CalendarDay,
         weekTo: CalendarDay
     ) async throws -> [TimetableItem] {
-        let env: MainResponse<TimetableItem> = try await getJournalJSON(
+        try await getJournalAllPages(
             path: "schedule/list-by-education",
             queryItems: [
                 URLQueryItem(name: "p_limit", value: "500"),
-                URLQueryItem(name: "p_page", value: "1"),
                 URLQueryItem(name: "p_datetime_from", value: "\(weekFrom.ruShortString) 00:00:00"),
                 URLQueryItem(name: "p_datetime_to", value: "\(weekTo.ruShortString) 23:59:59"),
                 URLQueryItem(name: "p_educations[]", value: String(educationId))
-            ]
+            ],
+            maxPages: 5
         )
-        return env.data.items
     }
 
     public func fetchLessons(
@@ -233,17 +237,16 @@ public final class DiaryAPIClient: @unchecked Sendable {
         fromDay: CalendarDay,
         toDay: CalendarDay
     ) async throws -> [HomeworkLessonDTO] {
-        let env: MainResponse<HomeworkLessonDTO> = try await getJournalJSON(
+        try await getJournalAllPages(
             path: "lesson/list-by-education",
             queryItems: [
                 URLQueryItem(name: "p_limit", value: "500"),
-                URLQueryItem(name: "p_page", value: "1"),
                 URLQueryItem(name: "p_datetime_from", value: "\(fromDay.ruShortString) 00:00:00"),
                 URLQueryItem(name: "p_datetime_to", value: "\(toDay.ruShortString) 23:59:59"),
                 URLQueryItem(name: "p_educations[]", value: String(educationId))
-            ]
+            ],
+            maxPages: 20
         )
-        return env.data.items
     }
 
     public func fetchLessonsBySubject(
@@ -253,19 +256,18 @@ public final class DiaryAPIClient: @unchecked Sendable {
         fromDay: CalendarDay,
         toDay: CalendarDay
     ) async throws -> [HomeworkLessonDTO] {
-        let env: MainResponse<HomeworkLessonDTO> = try await getJournalJSON(
+        try await getJournalAllPages(
             path: "lesson/list-by-subject",
             queryItems: [
                 URLQueryItem(name: "p_limit", value: "500"),
-                URLQueryItem(name: "p_page", value: "1"),
                 URLQueryItem(name: "p_datetime_from", value: fromDay.ruShortString),
                 URLQueryItem(name: "p_datetime_to", value: toDay.ruShortString),
                 URLQueryItem(name: "p_educations[]", value: String(educationId)),
                 URLQueryItem(name: "p_groups[]", value: String(groupId)),
                 URLQueryItem(name: "p_subjects[]", value: String(subjectId))
-            ]
+            ],
+            maxPages: 20
         )
-        return env.data.items
     }
 
     // MARK: - Marks & Final Grades
@@ -275,16 +277,16 @@ public final class DiaryAPIClient: @unchecked Sendable {
         fromDateRu: String,
         toDateRu: String
     ) async throws -> [MarkItemDTO] {
-        let env: MainResponse<MarkItemDTO> = try await getJournalJSON(
+        try await getJournalAllPages(
             path: "estimate/table",
             queryItems: [
                 URLQueryItem(name: "p_educations[]", value: String(educationId)),
                 URLQueryItem(name: "p_date_from", value: fromDateRu),
                 URLQueryItem(name: "p_date_to", value: toDateRu),
                 URLQueryItem(name: "p_limit", value: "1000")
-            ]
+            ],
+            maxPages: 15
         )
-        return env.data.items
     }
 
     public func fetchFinalGrades(educationId: Int, today: CalendarDay = .today) async throws -> [MarkItemDTO] {
@@ -293,13 +295,11 @@ public final class DiaryAPIClient: @unchecked Sendable {
         var items = estimateTypes.map { URLQueryItem(name: "p_estimate_types[]", value: String($0)) }
         items.append(contentsOf: [
             URLQueryItem(name: "p_limit", value: "999"),
-            URLQueryItem(name: "p_page", value: "1"),
             URLQueryItem(name: "p_educations[]", value: String(educationId)),
             URLQueryItem(name: "p_date_from", value: bounds.from),
             URLQueryItem(name: "p_date_to", value: bounds.to)
         ])
-        let env: MainResponse<MarkItemDTO> = try await getJournalJSON(path: "estimate/table", queryItems: items)
-        return env.data.items
+        return try await getJournalAllPages(path: "estimate/table", queryItems: items, maxPages: 10)
     }
 
     // MARK: - Turnstile / Gateway
@@ -379,7 +379,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
         try await ensureFoodAgreement(regId: regId, paymentKey: paymentKey)
 
         let url = Self.fpsBaseURL.appendingPathComponent("accounts/transfer")
-        let formattedSum = NSDecimalNumber(decimal: amount).stringValue
+        let formattedSum = Self.formatTransferAmount(amount)
         let body = formBody([
             ("RegId", regId),
             ("transferFrom", fromAccountId),
@@ -422,9 +422,9 @@ public final class DiaryAPIClient: @unchecked Sendable {
             throw DiaryAPIError.serverMessage(err)
         }
         let notes = (payload["notes"] as? [String: Any]) ?? (payload["mNotes"] as? [String: Any])
-        let accountNumber = (notes?["account_number"] as? String)
-            ?? (notes?["mAccountNumber"] as? String)
-            ?? (payload["account_number"] as? String)
+        let accountNumber = Self.scalarString(notes?["account_number"])
+            ?? Self.scalarString(notes?["mAccountNumber"])
+            ?? Self.scalarString(payload["account_number"])
             ?? ""
         guard !accountNumber.isEmpty else {
             throw DiaryAPIError.serverMessage("Не найден лицевой счёт для перевода")
@@ -462,7 +462,47 @@ public final class DiaryAPIClient: @unchecked Sendable {
         }
     }
 
-    // MARK: - HTTP Core
+    // MARK: - HTTP Core & Bounded Pagination
+
+    private func getJournalAllPages<T: Decodable & Sendable>(
+        path: String,
+        queryItems: [URLQueryItem],
+        maxPages: Int = 15
+    ) async throws -> [T] {
+        let firstQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: "1")]
+        let firstEnv: MainResponse<T> = try await getJournalJSON(path: path, queryItems: firstQuery)
+        var allItems = firstEnv.data.items
+        let totalPages = min(maxPages, max(1, firstEnv.data.last ?? firstEnv.data.totalPages ?? 1))
+        guard totalPages > 1 else { return allItems }
+
+        for page in 2...totalPages {
+            let pageQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: String(page))]
+            let env: MainResponse<T> = try await getJournalJSON(path: path, queryItems: pageQuery)
+            if env.data.items.isEmpty { break }
+            allItems.append(contentsOf: env.data.items)
+        }
+        return allItems
+    }
+
+    private func getRootAllPages<T: Decodable & Sendable>(
+        path: String,
+        queryItems: [URLQueryItem],
+        maxPages: Int = 10
+    ) async throws -> [T] {
+        let firstQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: "1")]
+        let firstEnv: MainResponse<T> = try await getRootJSON(path: path, queryItems: firstQuery)
+        var allItems = firstEnv.data.items
+        let totalPages = min(maxPages, max(1, firstEnv.data.last ?? firstEnv.data.totalPages ?? 1))
+        guard totalPages > 1 else { return allItems }
+
+        for page in 2...totalPages {
+            let pageQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: String(page))]
+            let env: MainResponse<T> = try await getRootJSON(path: path, queryItems: pageQuery)
+            if env.data.items.isEmpty { break }
+            allItems.append(contentsOf: env.data.items)
+        }
+        return allItems
+    }
 
     private func getJournalJSON<T: Decodable & Sendable>(path: String, queryItems: [URLQueryItem]) async throws -> T {
         var comps = URLComponents(url: Self.journalBaseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
@@ -506,14 +546,14 @@ public final class DiaryAPIClient: @unchecked Sendable {
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         req.setValue(token, forHTTPHeaderField: "X-JWT-Token")
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148", forHTTPHeaderField: "User-Agent")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         if let cookieHeader = await tokenManager.cookieHeaderValue() {
             req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
         let (data, http) = try await performRaw(req)
         if (http.statusCode == 401 || http.statusCode == 403), !retriedOnAuth {
-            if let _ = await tokenManager.validToken(forceRefresh: true) {
+            if let _ = await tokenManager.forceRefreshToken() {
                 return try await performAuthenticated(
                     url: url,
                     method: method,
@@ -580,6 +620,27 @@ public final class DiaryAPIClient: @unchecked Sendable {
             return true
         }
         return obj["transactionid"] != nil || obj["transactionId"] != nil
+    }
+
+    public static func formatTransferAmount(_ amount: Decimal) -> String {
+        let nf = NumberFormatter()
+        nf.locale = Locale(identifier: "en_US_POSIX")
+        nf.numberStyle = .decimal
+        nf.usesGroupingSeparator = false
+        nf.minimumFractionDigits = 0
+        nf.maximumFractionDigits = 2
+        return nf.string(from: NSDecimalNumber(decimal: amount)) ?? NSDecimalNumber(decimal: amount).stringValue
+    }
+
+    private static func scalarString(_ raw: Any?) -> String? {
+        if let s = raw as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let num = raw as? NSNumber {
+            return num.stringValue
+        }
+        return nil
     }
 
     private static func parseContentDispositionFilename(_ header: String) -> String? {

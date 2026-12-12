@@ -410,9 +410,6 @@ public enum HomeworkTransferEngine {
             if index.realDatesWithLessons.contains(cand) {
                 continue
             }
-            if let minD = index.minRealDate, let maxD = index.maxRealDate, cand >= minD && cand <= maxD {
-                continue
-            }
             let dowIdx = cand.isoWeekday - 1
             for slot in index.effectiveWeekly[dowIdx] {
                 let idMatch = subjectId > 0 && slot.subjectId > 0 && subjectId == slot.subjectId

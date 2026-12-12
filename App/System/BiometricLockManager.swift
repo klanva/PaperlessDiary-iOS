@@ -1,13 +1,14 @@
 import Foundation
-import Combine
+import Observation
 #if canImport(LocalAuthentication)
 import LocalAuthentication
 #endif
 
+@Observable
 @MainActor
-public final class BiometricLockManager: ObservableObject {
-    @Published public var isLocked: Bool = false
-    @Published public var authError: String?
+public final class BiometricLockManager {
+    public var isLocked: Bool = false
+    public var authError: String?
 
     public init() {}
 

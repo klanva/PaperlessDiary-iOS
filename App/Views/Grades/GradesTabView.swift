@@ -3,8 +3,8 @@ import Charts
 import DiaryCore
 
 struct GradesTabView: View {
-    @ObservedObject var vm: AppViewModel
-    @ObservedObject var prefs: DiaryPreferences
+    let vm: AppViewModel
+    var embedInNavigationStack: Bool = true
 
     @State private var expandedSubjects: Set<String> = []
     @State private var calculatorSubject: SubjectGradesSummary?
@@ -12,10 +12,7 @@ struct GradesTabView: View {
     @State private var searchText = ""
     @Namespace private var periodNamespace
 
-    init(vm: AppViewModel) {
-        self.vm = vm
-        self._prefs = ObservedObject(wrappedValue: vm.preferences)
-    }
+    private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
 
     private var filteredSubjects: [SubjectGradesSummary] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,43 +21,93 @@ struct GradesTabView: View {
     }
 
     private var overallAverage: Double? {
-        let avgs = vm.subjectGrades.compactMap { $0.displayedAverage(useWeights: prefs.isUsedWeight) }
+        let avgs = vm.subjectGrades.compactMap { $0.displayedAverage(useWeights: vm.preferences.isUsedWeight) }
         guard !avgs.isEmpty else { return nil }
         return avgs.reduce(0, +) / Double(avgs.count)
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                periodRibbon
-                gradesList
+        if embedInNavigationStack {
+            NavigationStack {
+                gradesContent
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Оценки")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "Поиск предмета")
-            .toolbar {
+        } else {
+            gradesContent
+        }
+    }
+
+    private var gradesContent: some View {
+        @Bindable var prefs = vm.preferences
+
+        return VStack(spacing: 0) {
+            periodRibbon
+            gradesList
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Оценки")
+        .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
+        .searchable(text: $searchText, prompt: "Поиск предмета")
+        .toolbar {
+            if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        vm.haptics.trigger(.toggle)
-                        prefs.isUsedWeight.toggle()
-                        vm.publishSystemSnapshot()
-                    } label: {
-                        Text(prefs.isUsedWeight ? "Вес вкл" : "Вес выкл")
-                            .font(.caption.weight(.semibold))
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Toggle("Учитывать вес оценок", isOn: $prefs.isUsedWeight)
+
+                    Picker("Порог оценки «5»", selection: $prefs.gradeRoundingCutoff) {
+                        Text("4,50").tag(0.50)
+                        Text("4,55").tag(0.55)
+                        Text("4,60").tag(0.60)
+                        Text("4,65").tag(0.65)
+                        Text("4,70").tag(0.70)
+                        Text("4,75").tag(0.75)
                     }
-                    .adaptiveGlassButton(prominent: false)
+
+                    Divider()
+
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        Task {
+                            if let mode = vm.selectedGradeMode {
+                                await vm.selectGradeMode(mode)
+                            } else {
+                                await vm.refreshAll(forceNetwork: true)
+                            }
+                        }
+                    } label: {
+                        Label("Обновить оценки", systemImage: "arrow.clockwise")
+                    }
+                } label: {
+                    Label("Параметры оценок", systemImage: "slider.horizontal.3")
                 }
             }
-            .sheet(item: $calculatorSubject) { subject in
-                GradeCalculatorSheet(subject: subject, useWeights: prefs.isUsedWeight, haptics: vm.haptics)
-                    .adaptiveSheetChrome(detents: [.large])
-            }
-            .sheet(item: $correctionSubject) { subject in
-                GradeCorrectionSheet(subject: subject, useWeights: prefs.isUsedWeight, haptics: vm.haptics)
-                    .adaptiveSheetChrome(detents: [.large])
-            }
+        }
+        .onChange(of: prefs.isUsedWeight) { _, newValue in
+            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            vm.publishSystemSnapshot()
+        }
+        .onChange(of: prefs.gradeRoundingCutoff) { _, _ in
+            vm.haptics.trigger(.navigation)
+            vm.publishSystemSnapshot()
+        }
+        .sheet(item: $calculatorSubject) { subject in
+            GradeCalculatorSheet(
+                subject: subject,
+                useWeights: prefs.isUsedWeight,
+                thresholds: thresholds,
+                haptics: vm.haptics
+            )
+            .adaptiveSheetChrome(detents: [.large])
+        }
+        .sheet(item: $correctionSubject) { subject in
+            GradeCorrectionSheet(
+                subject: subject,
+                useWeights: prefs.isUsedWeight,
+                thresholds: thresholds,
+                haptics: vm.haptics
+            )
+            .adaptiveSheetChrome(detents: [.large])
         }
     }
 
@@ -79,8 +126,16 @@ struct GradesTabView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .foregroundStyle(selected ? .white : .primary)
-                                .floatingGlassCapsule(tint: selected ? Color.accentColor : nil)
-                                .adaptiveGlassID(selected ? "selectedGradePeriod" : mode.id, in: periodNamespace)
+                                .background {
+                                    if !selected {
+                                        Capsule().fill(Color(.secondarySystemGroupedBackground))
+                                    }
+                                }
+                                .modifier(ConditionalGlassCapsuleSelection(
+                                    isSelected: selected,
+                                    id: "selectedGradePeriod",
+                                    namespace: periodNamespace
+                                ))
                         }
                         .buttonStyle(.plain)
                     }
@@ -94,12 +149,20 @@ struct GradesTabView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .foregroundStyle(finalSelected ? .white : .primary)
-                            .floatingGlassCapsule(tint: finalSelected ? Color.accentColor : nil)
-                            .adaptiveGlassID(finalSelected ? "selectedGradePeriod" : "finalTabChip", in: periodNamespace)
+                            .background {
+                                if !finalSelected {
+                                    Capsule().fill(Color(.secondarySystemGroupedBackground))
+                                }
+                            }
+                            .modifier(ConditionalGlassCapsuleSelection(
+                                isSelected: finalSelected,
+                                id: "selectedGradePeriod",
+                                namespace: periodNamespace
+                            ))
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }
         }
@@ -115,20 +178,28 @@ struct GradesTabView: View {
                             Text("Общий средний балл")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text(prefs.isUsedWeight ? "С учётом коэффициентов" : "Обычное среднее")
+                            Text("\(vm.preferences.isUsedWeight ? "С весом" : "Без веса") · «5» с \(GradeCalculator.formatAverage(thresholds.minForFive))")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
                         Spacer()
-                        Text(GradeCalculator.formatAverage(overall))
-                            .font(.title2.bold())
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .foregroundStyle(averageColor(overall))
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(GradeCalculator.formatAverage(overall))
+                                .font(.title2.bold())
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .foregroundStyle(gradeColor(for: overall))
+                            Text("→ \(thresholds.roundedGrade(for: overall))")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(gradeColor(for: overall).opacity(0.14), in: Capsule())
+                                .foregroundStyle(gradeColor(for: overall))
+                        }
                     }
                     .padding(14)
                     .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                 }
 
                 if vm.isLoadingMarks && vm.subjectGrades.isEmpty {
@@ -149,8 +220,9 @@ struct GradesTabView: View {
                         SubjectGradeCardView(
                             summary: summary,
                             isExpanded: expandedSubjects.contains(summary.id),
-                            useWeights: prefs.isUsedWeight,
-                            highlightMarks: prefs.highlightMarks,
+                            useWeights: vm.preferences.isUsedWeight,
+                            highlightMarks: vm.preferences.highlightMarks,
+                            thresholds: thresholds,
                             onToggleExpand: {
                                 vm.haptics.trigger(.tap)
                                 withAnimation(.spring(duration: 0.25)) {
@@ -170,7 +242,7 @@ struct GradesTabView: View {
                                 correctionSubject = summary
                             }
                         )
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                     }
                 }
             }
@@ -187,11 +259,13 @@ struct GradesTabView: View {
         }
     }
 
-    private func averageColor(_ val: Double) -> Color {
-        if val >= 4.5 { return Color(red: 0.12, green: 0.65, blue: 0.34) }
-        if val >= 3.5 { return Color(red: 0.18, green: 0.48, blue: 0.88) }
-        if val >= 2.5 { return Color(red: 0.88, green: 0.56, blue: 0.12) }
-        return Color(red: 0.84, green: 0.24, blue: 0.22)
+    private func gradeColor(for val: Double) -> Color {
+        switch thresholds.roundedGrade(for: val) {
+        case 5: return Color(red: 0.12, green: 0.65, blue: 0.34)
+        case 4: return Color(red: 0.18, green: 0.48, blue: 0.88)
+        case 3: return Color(red: 0.88, green: 0.56, blue: 0.12)
+        default: return Color(red: 0.84, green: 0.24, blue: 0.22)
+        }
     }
 }
 
@@ -206,6 +280,7 @@ private struct SubjectGradeCardView: View {
     let isExpanded: Bool
     let useWeights: Bool
     let highlightMarks: Bool
+    let thresholds: GradeThresholds
     let onToggleExpand: () -> Void
     let onOpenCalculator: () -> Void
     let onOpenCorrection: () -> Void
@@ -233,14 +308,23 @@ private struct SubjectGradeCardView: View {
 
     var body: some View {
         let avg = summary.displayedAverage(useWeights: useWeights)
+        let color = avgColor(avg)
+
         VStack(alignment: .leading, spacing: 10) {
             Button(action: onToggleExpand) {
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(summary.subjectName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
+                        HStack(spacing: 6) {
+                            Text(summary.subjectName)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        }
 
                         FlowWrapStack(spacing: 4) {
                             ForEach(summary.evaluatedMarks) { mark in
@@ -254,37 +338,27 @@ private struct SubjectGradeCardView: View {
                     VStack(alignment: .trailing, spacing: 4) {
                         Text(GradeCalculator.formatAverage(avg))
                             .font(.title3.bold())
-                            .foregroundStyle(avgColor(avg))
+                            .foregroundStyle(color)
                             .monospacedDigit()
                             .contentTransition(.numericText())
-                        Text("\(summary.evaluatedMarks.count) шт.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 4) {
+                            if let avg {
+                                Text("→ \(thresholds.roundedGrade(for: avg))")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(color)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(color.opacity(0.14), in: Capsule())
+                            }
+                            Text("\(summary.evaluatedMarks.count) шт.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
             .buttonStyle(.plain)
-
-            HStack(spacing: 8) {
-                Button(action: onOpenCalculator) {
-                    Label("Калькулятор", systemImage: "plus.forwardslash.minus")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-
-                Button(action: onOpenCorrection) {
-                    Label("Исправить", systemImage: "wand.and.stars")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-            }
 
             if isExpanded {
                 Divider()
@@ -292,13 +366,19 @@ private struct SubjectGradeCardView: View {
                 let points = chronologicalTrend
                 if points.count >= 2 {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Динамика среднего балла")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                        HStack {
+                            Text("Динамика среднего балла")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("Порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive))")
+                                .font(.caption2)
+                                .foregroundStyle(.green)
+                        }
 
                         Chart {
-                            RuleMark(y: .value("Пятёрка", 4.5))
-                                .foregroundStyle(.green.opacity(0.45))
+                            RuleMark(y: .value("Порог 5", thresholds.minForFive))
+                                .foregroundStyle(.green.opacity(0.5))
                                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
                             ForEach(points) { pt in
@@ -331,7 +411,23 @@ private struct SubjectGradeCardView: View {
                         }
                         .frame(height: 96)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
+                }
+
+                HStack(spacing: 8) {
+                    Button(action: onOpenCalculator) {
+                        Label("Калькулятор", systemImage: "plus.forwardslash.minus")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .adaptiveGlassButton(prominent: false)
+
+                    Button(action: onOpenCorrection) {
+                        Label("Исправить", systemImage: "wand.and.stars")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .adaptiveGlassButton(prominent: true)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -363,8 +459,16 @@ private struct SubjectGradeCardView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(13)
+        .padding(14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .contextMenu {
+            Button(action: onOpenCalculator) {
+                Label("Калькулятор оценок", systemImage: "plus.forwardslash.minus")
+            }
+            Button(action: onOpenCorrection) {
+                Label("Симулятор исправления", systemImage: "wand.and.stars")
+            }
+        }
     }
 
     private func shortRuDate(_ raw: String) -> String {
@@ -376,9 +480,11 @@ private struct SubjectGradeCardView: View {
 
     private func avgColor(_ val: Double?) -> Color {
         guard let val else { return .secondary }
-        if val >= 4.5 { return Color(red: 0.12, green: 0.65, blue: 0.34) }
-        if val >= 3.5 { return Color(red: 0.18, green: 0.48, blue: 0.88) }
-        if val >= 2.5 { return Color(red: 0.88, green: 0.56, blue: 0.12) }
-        return Color(red: 0.84, green: 0.24, blue: 0.22)
+        switch thresholds.roundedGrade(for: val) {
+        case 5: return Color(red: 0.12, green: 0.65, blue: 0.34)
+        case 4: return Color(red: 0.18, green: 0.48, blue: 0.88)
+        case 3: return Color(red: 0.88, green: 0.56, blue: 0.12)
+        default: return Color(red: 0.84, green: 0.24, blue: 0.22)
+        }
     }
 }

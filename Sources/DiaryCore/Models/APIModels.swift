@@ -366,6 +366,17 @@ public struct LessonEstimateDTO: Codable, Hashable, Sendable {
         self.estimateValueCode = try c.decodeIfPresent(FlexibleString.self, forKey: .estimateValueCode)?.value
         self.estimateValueName = try c.decodeIfPresent(FlexibleString.self, forKey: .estimateValueName)?.value
     }
+
+    /// Clean label preferring human value (`"5"`) over raw composite codes (`"5/5"`).
+    public var displayText: String {
+        let name = estimateValueName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty { return name }
+        let code = estimateValueCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let slash = code.firstIndex(of: "/") {
+            return String(code[..<slash]).trimmingCharacters(in: .whitespaces)
+        }
+        return code
+    }
 }
 
 public struct AttachmentFileDTO: Codable, Hashable, Identifiable, Sendable {
@@ -585,6 +596,17 @@ public struct MarkItemDTO: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var day: CalendarDay? { CalendarDay.parse(date) }
+
+    /// Detects quarter, semester, annual, exam, or final summary marks so they do not skew running period averages.
+    public var isPeriodSummaryGrade: Bool {
+        if let code = estimateTypeCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let num = Int(code), (3002...3013).contains(num) {
+            return true
+        }
+        let low = (estimateTypeName ?? "").lowercased()
+        let markers = ["четверт", "полугод", "годов", "итогов", "триместр", "экзамен"]
+        return markers.contains { low.contains($0) }
+    }
 }
 
 // MARK: - Turnstile / Gateway
@@ -625,6 +647,8 @@ public struct FoodAccountDTO: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id
+        case accountIdSnake = "account_id"
+        case accountIdCamel = "accountId"
         case accountTypeId = "accounttypeid"
         case accountTypeName = "accounttypename"
         case customerName = "customer_name"
@@ -642,7 +666,10 @@ public struct FoodAccountDTO: Codable, Hashable, Identifiable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(FlexibleString.self, forKey: .id)?.value) ?? ""
+        let primaryId = try? c.decodeIfPresent(FlexibleString.self, forKey: .id)?.value
+        let snakeId = try? c.decodeIfPresent(FlexibleString.self, forKey: .accountIdSnake)?.value
+        let camelId = try? c.decodeIfPresent(FlexibleString.self, forKey: .accountIdCamel)?.value
+        self.id = [primaryId, snakeId, camelId].compactMap { $0 }.first(where: { !$0.isEmpty }) ?? ""
         self.accountTypeId = (try? c.decodeIfPresent(FlexibleString.self, forKey: .accountTypeId)?.value) ?? ""
         self.accountTypeName = (try? c.decodeIfPresent(String.self, forKey: .accountTypeName)) ?? ""
         self.customerName = (try? c.decodeIfPresent(String.self, forKey: .customerName)) ?? ""
@@ -719,13 +746,13 @@ public struct FoodSaleDTO: Codable, Hashable, Identifiable, Sendable {
 
 public struct FoodAccountsEnvelope: Decodable, Sendable {
     public let accounts: [FoodAccountDTO]?
-    public let errorCode: String?
+    public let errorCode: FlexibleString?
     public let errorMessage: String?
     public let data: NestedFoodData?
 
     public struct NestedFoodData: Decodable, Sendable {
         public let accounts: [FoodAccountDTO]?
-        public let errorCode: String?
+        public let errorCode: FlexibleString?
         public let errorMessage: String?
     }
 
@@ -736,13 +763,13 @@ public struct FoodAccountsEnvelope: Decodable, Sendable {
 
 public struct FoodSalesEnvelope: Decodable, Sendable {
     public let sales: [FoodSaleDTO]?
-    public let errorCode: String?
+    public let errorCode: FlexibleString?
     public let errorMessage: String?
     public let data: NestedSalesData?
 
     public struct NestedSalesData: Decodable, Sendable {
         public let sales: [FoodSaleDTO]?
-        public let errorCode: String?
+        public let errorCode: FlexibleString?
         public let errorMessage: String?
     }
 

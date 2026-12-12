@@ -195,16 +195,19 @@ def audit_platform_and_hig() -> list[str]:
 
     required_tokens_by_file = {
         "App/Views/Planner/HomeworkPlannerView.swift": ["swipeActions", "contentTransition(.numericText())"],
-        "App/Views/Grades/GradesTabView.swift": [".searchable(", "contentTransition(.numericText())", "adaptiveSheetChrome"],
-        "App/Views/Grades/GradeSheets.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())"],
+        "App/Views/Grades/GradesTabView.swift": [".searchable(", "contentTransition(.numericText())", "adaptiveSheetChrome", "thresholds.minForFive"],
+        "App/Views/Grades/GradeSheets.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "GradeThresholds"],
         "App/Views/Diary/SubjectHistoryView.swift": [".searchable(", "ContentUnavailableView.search"],
-        "App/Views/Diary/DiaryTabView.swift": ["DatePicker", ".datePickerStyle(.graphical)"],
-        "App/Views/Food/FoodTabView.swift": ["AdaptiveTickSlider", "adaptiveSheetChrome"],
-        "App/Views/More/MoreAndSettingsView.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "DiaryAccentTheme"],
-        "App/State/AppViewModel.swift": ["import Combine"],
-        "App/State/DiaryPreferences.swift": ["import Combine", "DiaryAccentTheme", "hapticsIntensity"],
-        "App/System/LessonLiveActivityController.swift": ["import Combine"],
-        "App/System/BiometricLockManager.swift": ["import Combine"],
+        "App/Views/Diary/DiaryTabView.swift": ["DatePicker", ".datePickerStyle(.graphical)", "embedInNavigationStack"],
+        "App/Views/Food/FoodTabView.swift": ["AdaptiveTickSlider", "adaptiveSheetChrome", "embedInNavigationStack"],
+        "App/Views/More/MoreAndSettingsView.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "DiaryAccentTheme", "embedInNavigationStack: false", "gradeRoundingCutoff"],
+        "App/Views/Auth/ESIAWebLoginView.swift": ["WKUIDelegate", "createWebViewWith"],
+        "App/State/AppViewModel.swift": ["import Observation", "@Observable"],
+        "App/State/DiaryPreferences.swift": ["import Observation", "@Observable", "DiaryAccentTheme", "hapticsIntensity", "gradeRoundingCutoff"],
+        "App/System/LessonLiveActivityController.swift": ["import Observation", "@Observable"],
+        "App/System/BiometricLockManager.swift": ["import Observation", "@Observable"],
+        "Sources/DiaryCore/Networking/DiaryAPIClient.swift": ["getJournalAllPages", "forceRefreshToken", "formatTransferAmount"],
+        "Sources/DiaryCore/Domain/GradeCalculator.swift": ["GradeThresholds", "defaultCutoff: Double = 0.60"],
     }
     for rel_path, tokens in required_tokens_by_file.items():
         full_p = os.path.join(ROOT, rel_path.replace("/", os.sep))
@@ -212,7 +215,12 @@ def audit_platform_and_hig() -> list[str]:
             content = f.read()
         for t in tokens:
             if t not in content:
-                errs.append(f"{rel_path}: missing required iOS 26/SwiftUI Pro feature '{t}'")
+                errs.append(f"{rel_path}: missing required feature '{t}'")
+
+    diary_view_path = os.path.join(ROOT, "App", "Views", "Diary", "DiaryTabView.swift")
+    with open(diary_view_path, "r", encoding="utf-8") as f:
+        if ".onLongPressGesture" in f.read():
+            errs.append("App/Views/Diary/DiaryTabView.swift: remove competing .onLongPressGesture (conflicts with contextMenu & scrolling)")
 
     haptics_path = os.path.join(ROOT, "App", "Haptics", "HapticsManager.swift")
     with open(haptics_path, "r", encoding="utf-8") as f:

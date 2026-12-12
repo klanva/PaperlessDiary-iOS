@@ -1,5 +1,5 @@
 import Foundation
-import Combine
+import Observation
 import DiaryCore
 #if canImport(UIKit)
 import UIKit
@@ -27,70 +27,71 @@ public enum GradesSelectionMode: Hashable, Identifiable, Sendable {
     }
 }
 
+@Observable
 @MainActor
-public final class AppViewModel: ObservableObject {
+public final class AppViewModel {
     public let preferences: DiaryPreferences
     public let haptics: HapticsManager
     public let tokenManager: SessionTokenManager
     public let api: DiaryAPIClient
     public let liveActivity = LessonLiveActivityController()
     public let biometricLock = BiometricLockManager()
-    private let cache: LocalCacheStore
-    private let scopeGuard = StudentScopeGuard()
+    @ObservationIgnored private let cache: LocalCacheStore
+    @ObservationIgnored private let scopeGuard = StudentScopeGuard()
 
     // Auth & Root Navigation
-    @Published public var isAuthenticated = false
-    @Published public var isLoadingSession = true
-    @Published public var loginError: String?
-    @Published public var activeTab: DiaryTabID = .diary
-    @Published public var showPlannerModal = false
-    @Published public var globalBannerError: String?
-    @Published public var isRefreshingAll = false
+    public var isAuthenticated = false
+    public var isLoadingSession = true
+    public var loginError: String?
+    public var activeTab: DiaryTabID = .diary
+    public var showPlannerModal = false
+    public var globalBannerError: String?
+    public var isRefreshingAll = false
 
     // Student Scope
-    @Published public var students: [StudentProfile] = []
-    @Published public var selectedStudent: StudentProfile?
+    public var students: [StudentProfile] = []
+    public var selectedStudent: StudentProfile?
 
     // Homework & Diary
-    @Published public var diarySections: [HomeworkDaySection] = []
-    @Published public var selectedDiaryDate: CalendarDay = .today
-    @Published public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
-    @Published public var diaryRangeEnd: CalendarDay = CalendarDay.today.addingDays(14)
-    @Published public var isLoadingDiary = false
-    @Published public var rawLessons: [HomeworkLessonDTO] = []
-    @Published public var rawTimetable: [TimetableItem] = []
+    public var diarySections: [HomeworkDaySection] = []
+    public var selectedDiaryDate: CalendarDay = .today
+    public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
+    public var diaryRangeEnd: CalendarDay = CalendarDay.today.addingDays(14)
+    public var isLoadingDiary = false
+    public var rawLessons: [HomeworkLessonDTO] = []
+    public var rawTimetable: [TimetableItem] = []
 
     // Studied Subjects & History
-    @Published public var studiedSubjects: [StudiedSubject] = []
-    @Published public var subjectHistoryLessons: [HomeworkLessonDTO] = []
-    @Published public var isLoadingSubjectHistory = false
+    public var studiedSubjects: [StudiedSubject] = []
+    public var subjectHistoryLessons: [HomeworkLessonDTO] = []
+    public var isLoadingSubjectHistory = false
 
     // Grades & Periods
-    @Published public var periods: [PeriodItemDTO] = []
-    @Published public var selectedGradeMode: GradesSelectionMode?
-    @Published public var marks: [MarkItemDTO] = []
-    @Published public var subjectGrades: [SubjectGradesSummary] = []
-    @Published public var isLoadingMarks = false
+    public var periods: [PeriodItemDTO] = []
+    public var selectedGradeMode: GradesSelectionMode?
+    public var marks: [MarkItemDTO] = []
+    public var subjectGrades: [SubjectGradesSummary] = []
+    public var isLoadingMarks = false
 
     // Schedule & System Snapshot
-    @Published public var weeklySchedule: [[ScheduleSlot]] = Array(repeating: [], count: 7)
-    @Published public var latestSnapshot: SharedDiarySnapshot?
+    public var weeklySchedule: [[ScheduleSlot]] = Array(repeating: [], count: 7)
+    public var latestSnapshot: SharedDiarySnapshot?
 
     // Food & Turnstile
-    @Published public var foodAccounts: [FoodAccountDTO] = []
-    @Published public var foodSales: [FoodSaleDTO] = []
-    @Published public var gatewayEvents: [GatewayItemDTO] = []
-    @Published public var isLoadingFood = false
-    @Published public var foodError: String?
-    @Published public var isTransferring = false
+    public var foodAccounts: [FoodAccountDTO] = []
+    public var foodSales: [FoodSaleDTO] = []
+    public var gatewayEvents: [GatewayItemDTO] = []
+    public var isLoadingFood = false
+    public var foodError: String?
+    public var isTransferring = false
 
-    // Attachment preview & copy toast
-    @Published public var downloadedPreviewURL: URL?
-    @Published public var isDownloadingAttachment = false
-    @Published public var attachmentError: String?
-    @Published public var copyToastText: String?
+    // Attachment preview & toast
+    public var downloadedPreviewURL: URL?
+    public var isDownloadingAttachment = false
+    public var attachmentError: String?
+    public var copyToastText: String?
 
-    private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     public init() {
         let prefs = DiaryPreferences()
@@ -157,7 +158,7 @@ public final class AppViewModel: ObservableObject {
     public func completeManualTokenLogin(_ rawToken: String) async {
         let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            loginError = "Вставьте непустой JWT-токен"
+            loginError = "Вставьте непустой ключ доступа"
             return
         }
         await tokenManager.updateToken(trimmed)
@@ -304,6 +305,52 @@ public final class AppViewModel: ObservableObject {
         publishSystemSnapshot()
     }
 
+    public func setAllTasksCompleted(for summary: PlannerDaySummary, completed: Bool, educationId: Int) {
+        let keys = summary.tasks.map(\.id)
+        guard !keys.isEmpty else { return }
+        preferences.setTasksCompleted(keys, completed: completed, educationId: educationId)
+        haptics.trigger(completed ? .taskComplete : .toggleOff)
+        publishSystemSnapshot()
+    }
+
+    public func isDiaryCardCompleted(_ card: HomeworkDayCard, on date: CalendarDay) -> Bool {
+        let keys = plannerKeys(for: card, on: date)
+        guard !keys.isEmpty, let eduId = selectedStudent?.educationId else { return false }
+        let completed = preferences.completedKeys(for: eduId)
+        return keys.allSatisfy { completed.contains($0) }
+    }
+
+    public func toggleDiaryCardCompleted(_ card: HomeworkDayCard, on date: CalendarDay) {
+        guard let eduId = selectedStudent?.educationId else { return }
+        let keys = plannerKeys(for: card, on: date)
+        guard !keys.isEmpty else { return }
+        let alreadyDone = isDiaryCardCompleted(card, on: date)
+        preferences.setTasksCompleted(keys, completed: !alreadyDone, educationId: eduId)
+        haptics.trigger(alreadyDone ? .toggleOff : .taskComplete)
+        showToast(alreadyDone ? "Возвращено в план ДЗ" : "Отмечено выполненным")
+        publishSystemSnapshot()
+    }
+
+    private func plannerKeys(for card: HomeworkDayCard, on date: CalendarDay) -> [String] {
+        guard let eduId = selectedStudent?.educationId, !card.isPlaceholder else { return [] }
+        return card.tasks.compactMap { task in
+            let raw = HomeworkTextFormatter.fixGluedURLs(
+                task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            )
+            let files = task.files ?? []
+            let hasText = !raw.isEmpty && raw != HomeworkTransferEngine.noDataText
+            guard hasText || !files.isEmpty else { return nil }
+            let effectiveText = hasText ? raw : "См. вложения"
+            return PlannerEngine.taskKey(
+                educationId: eduId,
+                date: date,
+                subject: card.subject,
+                text: effectiveText,
+                files: files
+            )
+        }
+    }
+
     public func toggleLiveLessonActivity() async {
         haptics.trigger(.confirm)
         publishSystemSnapshot()
@@ -368,7 +415,8 @@ public final class AppViewModel: ObservableObject {
             tomorrowTasks: tomorrowTasks,
             overallAverageText: overallVal.map { GradeCalculator.formatAverage($0) },
             overallAverageValue: overallVal,
-            topSubjectAverages: topMap
+            topSubjectAverages: topMap,
+            gradeCutoff: preferences.gradeRoundingCutoff
         )
 
         SharedDiarySnapshotStore.save(snapshot)
@@ -398,7 +446,7 @@ public final class AppViewModel: ObservableObject {
             activeTab = .diary
             showPlannerModal = false
             if let date {
-                selectedDiaryDate = date
+                Task { await jumpToDate(date) }
             }
         case .planner:
             activeTab = .diary
@@ -590,7 +638,7 @@ public final class AppViewModel: ObservableObject {
                 if let cachedMarks = await cache.loadMarks(educationId: educationId, periodKey: "p_\(current.id)") {
                     guard self.selectedStudent?.educationId == educationId else { return }
                     self.marks = cachedMarks
-                    self.subjectGrades = GradeCalculator.groupBySubject(cachedMarks)
+                    self.subjectGrades = GradeCalculator.groupBySubject(cachedMarks, excludePeriodSummaries: true)
                     self.publishSystemSnapshot()
                 }
             }
@@ -641,6 +689,7 @@ public final class AppViewModel: ObservableObject {
         isLoadingMarks = true
         defer { isLoadingMarks = false }
 
+        let isFinal = (mode == .finalGrades)
         let cacheKey: String
         switch mode {
         case .period(let p): cacheKey = "p_\(p.id)"
@@ -650,7 +699,7 @@ public final class AppViewModel: ObservableObject {
         if let cached = await cache.loadMarks(educationId: profile.educationId, periodKey: cacheKey),
            await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
             marks = cached
-            subjectGrades = GradeCalculator.groupBySubject(cached)
+            subjectGrades = GradeCalculator.groupBySubject(cached, excludePeriodSummaries: !isFinal)
             publishSystemSnapshot()
         }
 
@@ -668,7 +717,7 @@ public final class AppViewModel: ObservableObject {
             }
             guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
             marks = fetched
-            subjectGrades = GradeCalculator.groupBySubject(fetched)
+            subjectGrades = GradeCalculator.groupBySubject(fetched, excludePeriodSummaries: !isFinal)
             await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
             publishSystemSnapshot()
         } catch DiaryAPIError.unauthenticated {
@@ -731,7 +780,7 @@ public final class AppViewModel: ObservableObject {
         await loadFoodAndGateway(for: profile, ticket: ticket)
     }
 
-    // MARK: - Attachments & Copy Toast
+    // MARK: - Attachments & Toast
 
     public func openAttachment(_ file: AttachmentFileDTO) async {
         guard let uuid = file.uuid, !uuid.isEmpty else {

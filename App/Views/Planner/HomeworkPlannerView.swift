@@ -8,8 +8,7 @@ private enum PlannerPeriodMode: String, CaseIterable, Identifiable {
 }
 
 struct HomeworkPlannerView: View {
-    @ObservedObject var vm: AppViewModel
-    @ObservedObject var prefs: DiaryPreferences
+    let vm: AppViewModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var mode: PlannerPeriodMode = .day
@@ -17,23 +16,24 @@ struct HomeworkPlannerView: View {
     @State private var initializedDay = false
     @Namespace private var plannerDayNamespace
 
-    init(vm: AppViewModel) {
-        self.vm = vm
-        self._prefs = ObservedObject(wrappedValue: vm.preferences)
-    }
-
     private var eduId: Int { vm.selectedStudent?.educationId ?? 0 }
 
     private var plannerDays: [PlannerDaySummary] {
         PlannerEngine.buildPlannerDays(
             sections: vm.diarySections,
             educationId: eduId,
-            completedKeys: prefs.completedKeys(for: eduId),
-            behavior: prefs.completedTaskBehavior
+            completedKeys: vm.preferences.completedKeys(for: eduId),
+            behavior: vm.preferences.completedTaskBehavior
         )
     }
 
+    private var activeDaySummary: PlannerDaySummary? {
+        plannerDays.first(where: { $0.date == selectedDay })
+    }
+
     var body: some View {
+        @Bindable var prefs = vm.preferences
+
         VStack(spacing: 0) {
             Picker("Режим плана", selection: $mode) {
                 ForEach(PlannerPeriodMode.allCases) { m in
@@ -41,7 +41,7 @@ struct HomeworkPlannerView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 8)
 
             if mode == .day {
@@ -60,6 +60,19 @@ struct HomeworkPlannerView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if let summary = activeDaySummary, mode == .day, !summary.tasks.isEmpty {
+                        Button {
+                            withAnimation(.spring(duration: 0.25)) {
+                                vm.setAllTasksCompleted(for: summary, completed: summary.remainingCount > 0, educationId: eduId)
+                            }
+                        } label: {
+                            Label(
+                                summary.remainingCount > 0 ? "Выполнить всё на день" : "Сбросить отметки дня",
+                                systemImage: summary.remainingCount > 0 ? "checkmark.circle.badge.plus" : "arrow.uturn.backward"
+                            )
+                        }
+                        Divider()
+                    }
                     Picker("Выполненные задания", selection: $prefs.completedTaskBehavior) {
                         ForEach(CompletedTaskBehavior.allCases) { b in
                             Text(b.title).tag(b)
@@ -103,16 +116,23 @@ struct HomeworkPlannerView: View {
                                     .foregroundStyle(isSelected ? .white : (day.remainingCount == 0 ? .green : Color.accentColor))
                             }
                             .frame(width: 48, height: 56)
-                            .floatingGlassRounded(
+                            .background {
+                                if !isSelected {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color(.secondarySystemGroupedBackground))
+                                }
+                            }
+                            .modifier(ConditionalGlassRoundedSelection(
+                                isSelected: isSelected,
                                 cornerRadius: 12,
-                                tint: isSelected ? Color.accentColor : nil
-                            )
-                            .adaptiveGlassID(isSelected ? "plannerSelectedDay" : day.id, in: plannerDayNamespace)
+                                id: "plannerSelectedDay",
+                                namespace: plannerDayNamespace
+                            ))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
         }
@@ -121,7 +141,7 @@ struct HomeworkPlannerView: View {
 
     @ViewBuilder
     private var dayDetailView: some View {
-        if let summary = plannerDays.first(where: { $0.date == selectedDay }) {
+        if let summary = activeDaySummary {
             List {
                 Section {
                     progressHeader(for: summary)

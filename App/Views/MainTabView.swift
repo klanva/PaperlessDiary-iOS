@@ -3,13 +3,7 @@ import DiaryCore
 import QuickLook
 
 struct MainTabView: View {
-    @ObservedObject var vm: AppViewModel
-    @ObservedObject private var prefs: DiaryPreferences
-
-    init(vm: AppViewModel) {
-        self.vm = vm
-        self._prefs = ObservedObject(wrappedValue: vm.preferences)
-    }
+    @Bindable var vm: AppViewModel
 
     private var liveLessonState: LiveLessonState? {
         guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
@@ -18,6 +12,7 @@ struct MainTabView: View {
     }
 
     var body: some View {
+        let prefs = vm.preferences
         ZStack(alignment: .bottom) {
             TabView(selection: $vm.activeTab) {
                 ForEach(prefs.visiblePrimaryTabs) { tab in
@@ -101,9 +96,9 @@ struct MainTabView: View {
     }
 }
 
-/// Shared toolbar menu for switching students and triggering refresh across root screens.
+/// Minimal shared toolbar for switching students across root screens.
 struct StudentHeaderToolbar: ToolbarContent {
-    @ObservedObject var vm: AppViewModel
+    let vm: AppViewModel
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
@@ -127,25 +122,12 @@ struct StudentHeaderToolbar: ToolbarContent {
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.semibold))
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
                 }
                 .accessibilityLabel("Выбор ученика")
             } else if let name = vm.selectedStudent?.firstName {
                 Text(name)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
-            }
-        }
-
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                vm.haptics.trigger(.tap)
-                Task { await vm.refreshAll(forceNetwork: true) }
-            } label: {
-                Label("Обновить", systemImage: "arrow.clockwise")
-                    .labelStyle(.iconOnly)
-                    .symbolEffect(.rotate, isActive: vm.isRefreshingAll)
             }
         }
     }

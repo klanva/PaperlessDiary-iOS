@@ -62,6 +62,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public let overallAverageText: String?
     public let overallAverageValue: Double?
     public let topSubjectAverages: [String: Double]
+    public let gradeCutoff: Double
 
     public init(
         updatedAt: Date = Date(),
@@ -76,7 +77,8 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         tomorrowTasks: [SharedHomeworkPreview],
         overallAverageText: String?,
         overallAverageValue: Double?,
-        topSubjectAverages: [String: Double]
+        topSubjectAverages: [String: Double],
+        gradeCutoff: Double = GradeThresholds.defaultCutoff
     ) {
         self.updatedAt = updatedAt
         self.studentName = studentName
@@ -91,6 +93,31 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.overallAverageText = overallAverageText
         self.overallAverageValue = overallAverageValue
         self.topSubjectAverages = topSubjectAverages
+        self.gradeCutoff = gradeCutoff
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case updatedAt, studentName, groupName, todayIsoDate, todayLessons
+        case tomorrowTitle, tomorrowIsoDate, tomorrowRemainingCount, tomorrowTotalCount, tomorrowTasks
+        case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        self.studentName = try c.decode(String.self, forKey: .studentName)
+        self.groupName = try c.decode(String.self, forKey: .groupName)
+        self.todayIsoDate = try c.decode(String.self, forKey: .todayIsoDate)
+        self.todayLessons = try c.decode([SharedLessonSlot].self, forKey: .todayLessons)
+        self.tomorrowTitle = try c.decode(String.self, forKey: .tomorrowTitle)
+        self.tomorrowIsoDate = try c.decode(String.self, forKey: .tomorrowIsoDate)
+        self.tomorrowRemainingCount = try c.decode(Int.self, forKey: .tomorrowRemainingCount)
+        self.tomorrowTotalCount = try c.decode(Int.self, forKey: .tomorrowTotalCount)
+        self.tomorrowTasks = try c.decode([SharedHomeworkPreview].self, forKey: .tomorrowTasks)
+        self.overallAverageText = try c.decodeIfPresent(String.self, forKey: .overallAverageText)
+        self.overallAverageValue = try c.decodeIfPresent(Double.self, forKey: .overallAverageValue)
+        self.topSubjectAverages = try c.decodeIfPresent([String: Double].self, forKey: .topSubjectAverages) ?? [:]
+        self.gradeCutoff = try c.decodeIfPresent(Double.self, forKey: .gradeCutoff) ?? GradeThresholds.defaultCutoff
     }
 }
 

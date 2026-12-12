@@ -62,6 +62,41 @@ public struct SubjectGradesSummary: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct GradeThresholds: Codable, Hashable, Sendable {
+    public static let defaultCutoff: Double = 0.60
+
+    /// Fractional rounding threshold (e.g. `0.60` -> 5 from 4.60, 4 from 3.60, 3 from 2.60).
+    public let cutoff: Double
+
+    public init(cutoff: Double = GradeThresholds.defaultCutoff) {
+        self.cutoff = min(0.80, max(0.50, (cutoff * 20).rounded() / 20))
+    }
+
+    public var minForFive: Double { 4.0 + cutoff }
+    public var minForFour: Double { 3.0 + cutoff }
+    public var minForThree: Double { 2.0 + cutoff }
+
+    public func roundedGrade(for average: Double) -> Int {
+        if average + 1e-6 >= minForFive { return 5 }
+        if average + 1e-6 >= minForFour { return 4 }
+        if average + 1e-6 >= minForThree { return 3 }
+        return 2
+    }
+
+    public func suggestedTarget(from current: Double?) -> Double {
+        guard let current else { return minForFive }
+        if current + 1e-6 < minForThree { return minForThree }
+        if current + 1e-6 < minForFour { return minForFour }
+        if current + 1e-6 < minForFive { return minForFive }
+        return min(5.0, ((minForFive + 0.15) * 20).rounded() / 20)
+    }
+
+    public var quickPresets: [Double] {
+        let high = min(5.0, ((minForFive + 0.15) * 20).rounded() / 20)
+        return [minForFour, minForFive, high]
+    }
+}
+
 public struct GradeSimulationState: Equatable, Sendable {
     /// Overrides for existing marks keyed by `EvaluatedMark.id` -> target grade (1...5).
     public var editedMarks: [String: Int] = [:]
@@ -152,9 +187,15 @@ public enum GradeCalculator {
         return String(format: "%.2f", avg).replacingOccurrences(of: ".", with: ",")
     }
 
-    public static func groupBySubject(_ marks: [MarkItemDTO]) -> [SubjectGradesSummary] {
+    public static func groupBySubject(
+        _ marks: [MarkItemDTO],
+        excludePeriodSummaries: Bool = true
+    ) -> [SubjectGradesSummary] {
         var grouped: [String: [MarkItemDTO]] = [:]
         for mark in marks {
+            if excludePeriodSummaries && mark.isPeriodSummaryGrade {
+                continue
+            }
             let name = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { continue }
             grouped[name, default: []].append(mark)
@@ -167,11 +208,12 @@ public enum GradeCalculator {
                 if da != db { return da > db }
                 return a.id > b.id
             }
-            let evaluated: [EvaluatedMark] = sortedMarks.compactMap { m in
+            let evaluated: [EvaluatedMark] = sortedMarks.enumerated().compactMap { offset, m in
                 guard let val = m.numericValue else { return nil }
                 let typeName = (m.estimateTypeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let stableId = m.id != 0 ? "m_\(m.id)_\(offset)" : "idx_\(offset)|\(m.date)|\(typeName)|\(val)"
                 return EvaluatedMark(
-                    id: "\(m.id)|\(m.date)|\(typeName)|\(val)",
+                    id: stableId,
                     numericValue: val,
                     weight: weight(for: typeName),
                     workTypeName: typeName.isEmpty ? "Оценка" : typeName,

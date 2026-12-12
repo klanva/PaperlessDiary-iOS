@@ -200,7 +200,8 @@ public actor SessionTokenManager {
 
     public func saveCredentials(_ newCreds: SessionCredentials) {
         var cleaned = newCreds
-        cleaned.jwtToken = cleaned.jwtToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = cleaned.jwtToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.jwtToken = trimmed.removingPercentEncoding ?? trimmed
         self.credentials = cleaned
         self.lastRefreshFailureAt = nil
         storage.save(cleaned)
@@ -208,7 +209,8 @@ public actor SessionTokenManager {
 
     public func updateToken(_ jwtToken: String, ssoKey: String? = nil, extraCookies: [String: String] = [:]) {
         var existing = credentials ?? SessionCredentials(jwtToken: jwtToken)
-        existing.jwtToken = jwtToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = jwtToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        existing.jwtToken = trimmed.removingPercentEncoding ?? trimmed
         if let ssoKey, !ssoKey.isEmpty {
             existing.ssoKey = ssoKey
         }
@@ -231,19 +233,33 @@ public actor SessionTokenManager {
             return nil
         }
         var pairs: [String] = []
-        let encodedJWT = Self.percentEncodeCookieValue(creds.jwtToken)
+        let encodedJWT = Self.safeCookieValue(creds.jwtToken)
         pairs.append("X-JWT-Token=\(encodedJWT)")
         if let sso = creds.ssoKey, !sso.isEmpty {
-            pairs.append("sso-key=\(Self.percentEncodeCookieValue(sso))")
+            pairs.append("sso-key=\(Self.safeCookieValue(sso))")
         }
         for (key, val) in creds.extraCookies.sorted(by: { $0.key < $1.key }) {
             if key.caseInsensitiveCompare("X-JWT-Token") == .orderedSame ||
                 key.caseInsensitiveCompare("sso-key") == .orderedSame {
                 continue
             }
-            pairs.append("\(key)=\(val)")
+            pairs.append("\(key)=\(Self.safeCookieValue(val))")
         }
         return pairs.joined(separator: "; ")
+    }
+
+    /// Forces a single-flight SSO refresh and returns a genuinely fresh token, or `nil` if refresh failed.
+    public func forceRefreshToken() async -> String? {
+        if let existingTask = inflightRefresh {
+            return await existingTask.value
+        }
+        let task = Task<String?, Never> {
+            await self.performSilentSSORefresh()
+        }
+        inflightRefresh = task
+        let refreshed = await task.value
+        inflightRefresh = nil
+        return refreshed
     }
 
     /// Returns a valid JWT token, triggering single-flight SSO refresh if expired or forced.
@@ -321,9 +337,12 @@ public actor SessionTokenManager {
             }
 
             for _ in 0..<10 {
+                if let host = nextURL.host?.lowercased(), host.contains("gosuslugi.ru") {
+                    break
+                }
                 var hopReq = URLRequest(url: nextURL)
                 hopReq.httpMethod = "GET"
-                hopReq.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
+                hopReq.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
                 hopReq.setValue(Self.serializeJar(jar), forHTTPHeaderField: "Cookie")
 
                 let (_, hopResp) = try await session.data(for: hopReq)
@@ -401,6 +420,17 @@ public actor SessionTokenManager {
             }
         }
         return nil
+    }
+
+    /// Preserves already percent-encoded cookie tokens (e.g. `sso-key` containing `%2B`/`%3D`) without double-encoding `%`.
+    public static func safeCookieValue(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("%"),
+           let decoded = trimmed.removingPercentEncoding,
+           decoded != trimmed {
+            return trimmed
+        }
+        return percentEncodeCookieValue(trimmed)
     }
 
     public static func percentEncodeCookieValue(_ raw: String) -> String {

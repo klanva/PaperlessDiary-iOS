@@ -8,25 +8,32 @@ private enum DiarySubMode: String, CaseIterable, Identifiable {
 }
 
 struct DiaryTabView: View {
-    @ObservedObject var vm: AppViewModel
-    @ObservedObject var prefs: DiaryPreferences
+    let vm: AppViewModel
+    var embedInNavigationStack: Bool = true
 
     @State private var subMode: DiarySubMode = .byDays
     @State private var showDatePickerSheet = false
     @State private var pickerDate: Date = CalendarDay.today.toDate()
     @Namespace private var dateRibbonNamespace
 
-    init(vm: AppViewModel) {
-        self.vm = vm
-        self._prefs = ObservedObject(wrappedValue: vm.preferences)
-    }
-
     private var currentSection: HomeworkDaySection? {
         vm.diarySections.first(where: { $0.date == vm.selectedDiaryDate }) ?? vm.diarySections.first
     }
 
     var body: some View {
-        NavigationStack {
+        if embedInNavigationStack {
+            NavigationStack {
+                diaryContent
+            }
+        } else {
+            diaryContent
+        }
+    }
+
+    private var diaryContent: some View {
+        @Bindable var prefs = vm.preferences
+
+        return ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 VStack(spacing: 8) {
                     Picker("Режим дневника", selection: $subMode) {
@@ -35,14 +42,14 @@ struct DiaryTabView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
 
                     if subMode == .byDays {
                         dateRibbon
                     }
                 }
                 .padding(.top, 4)
-                .padding(.bottom, 8)
+                .padding(.bottom, 6)
 
                 if subMode == .byDays {
                     dayContentList
@@ -51,88 +58,108 @@ struct DiaryTabView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Дневник")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+
+            if subMode == .byDays && vm.selectedDiaryDate != .today {
+                Button {
+                    vm.haptics.trigger(.navigation)
+                    withAnimation(.spring(duration: 0.25)) {
+                        vm.selectedDiaryDate = .today
+                    }
+                } label: {
+                    Label("Сегодня", systemImage: "arrow.uturn.left")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                }
+                .floatingGlassCapsule(tint: nil, interactive: true)
+                .padding(.trailing, 16)
+                .padding(.bottom, 16)
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.24), value: vm.selectedDiaryDate == .today)
+        .navigationTitle("Дневник")
+        .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
+        .toolbar {
+            if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm)
-                if subMode == .byDays && vm.selectedDiaryDate != .today {
-                    ToolbarItem(placement: .topBarTrailing) {
+            }
+            if subMode == .byDays {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Календарь", systemImage: "calendar") {
+                        vm.haptics.trigger(.tap)
+                        pickerDate = vm.selectedDiaryDate.toDate()
+                        showDatePickerSheet = true
+                    }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        vm.showPlannerModal = true
+                    } label: {
+                        Label("План ДЗ", systemImage: "checklist")
+                    }
+
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        Task { await vm.refreshAll(forceNetwork: true) }
+                    } label: {
+                        Label("Обновить данные", systemImage: "arrow.clockwise")
+                    }
+
+                    Divider()
+
+                    Toggle("ДЗ на следующий урок", isOn: $prefs.isTransferHwEnabled)
+                    Toggle("Скрывать «Нет данных»", isOn: $prefs.hideEmptySubjectsInDiary)
+                } label: {
+                    Label("Действия", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .onChange(of: prefs.isTransferHwEnabled) { _, newValue in
+            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+            vm.rebuildHomeworkAndSchedule()
+        }
+        .onChange(of: prefs.hideEmptySubjectsInDiary) { _, newValue in
+            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
+        }
+        .sheet(isPresented: $showDatePickerSheet) {
+            NavigationStack {
+                VStack(spacing: 12) {
+                    DatePicker(
+                        "Выберите дату",
+                        selection: $pickerDate,
+                        displayedComponents: .date
+                    )
+                    .datePickerStyle(.graphical)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .padding(.horizontal, 12)
+                    .onChange(of: pickerDate) { _, chosen in
+                        let day = CalendarDay(date: chosen)
+                        vm.haptics.trigger(.navigation)
+                        showDatePickerSheet = false
+                        Task { await vm.jumpToDate(day) }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .navigationTitle("Перейти к дате")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Закрыть") { showDatePickerSheet = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
                         Button("Сегодня") {
                             vm.haptics.trigger(.navigation)
-                            withAnimation(.spring(duration: 0.25)) {
-                                vm.selectedDiaryDate = .today
-                            }
-                        }
-                    }
-                }
-                if subMode == .byDays {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Календарь", systemImage: "calendar") {
-                            vm.haptics.trigger(.tap)
-                            pickerDate = vm.selectedDiaryDate.toDate()
-                            showDatePickerSheet = true
-                        }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            vm.showPlannerModal = true
-                        } label: {
-                            Label("План ДЗ", systemImage: "checklist")
-                        }
-
-                        Toggle("ДЗ на следующий урок", isOn: $prefs.isTransferHwEnabled)
-                        Toggle("Скрывать «Нет данных»", isOn: $prefs.hideEmptySubjectsInDiary)
-                    } label: {
-                        Label("Действия", systemImage: "ellipsis.circle")
-                    }
-                }
-            }
-            .onChange(of: prefs.isTransferHwEnabled) { _, newValue in
-                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                vm.rebuildHomeworkAndSchedule()
-            }
-            .onChange(of: prefs.hideEmptySubjectsInDiary) { _, newValue in
-                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-            }
-            .sheet(isPresented: $showDatePickerSheet) {
-                NavigationStack {
-                    VStack(spacing: 12) {
-                        DatePicker(
-                            "Выберите дату",
-                            selection: $pickerDate,
-                            displayedComponents: .date
-                        )
-                        .datePickerStyle(.graphical)
-                        .environment(\.locale, Locale(identifier: "ru_RU"))
-                        .padding(.horizontal, 12)
-                        .onChange(of: pickerDate) { _, chosen in
-                            let day = CalendarDay(date: chosen)
-                            vm.haptics.trigger(.navigation)
                             showDatePickerSheet = false
-                            Task { await vm.jumpToDate(day) }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .navigationTitle("Перейти к дате")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Закрыть") { showDatePickerSheet = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Сегодня") {
-                                vm.haptics.trigger(.navigation)
-                                showDatePickerSheet = false
-                                Task { await vm.jumpToDate(.today) }
-                            }
+                            Task { await vm.jumpToDate(.today) }
                         }
                     }
                 }
-                .adaptiveSheetChrome(detents: [.medium, .large])
             }
+            .adaptiveSheetChrome(detents: [.medium, .large])
         }
     }
 
@@ -147,8 +174,9 @@ struct DiaryTabView: View {
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                                 .frame(width: 34, height: 50)
-                                .floatingGlassRounded(cornerRadius: 12)
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Предыдущие дни")
@@ -177,11 +205,18 @@ struct DiaryTabView: View {
                                         .frame(width: 5, height: 5)
                                 }
                                 .frame(width: 44, height: 54)
-                                .floatingGlassRounded(
+                                .background {
+                                    if !isSelected {
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .fill(Color(.secondarySystemGroupedBackground))
+                                    }
+                                }
+                                .modifier(ConditionalGlassRoundedSelection(
+                                    isSelected: isSelected,
                                     cornerRadius: 12,
-                                    tint: isSelected ? Color.accentColor : nil
-                                )
-                                .adaptiveGlassID(isSelected ? "selectedDatePill" : sec.date.id, in: dateRibbonNamespace)
+                                    id: "selectedDatePill",
+                                    namespace: dateRibbonNamespace
+                                ))
                                 .overlay {
                                     RoundedRectangle(cornerRadius: 12)
                                         .strokeBorder(isToday && !isSelected ? Color.accentColor.opacity(0.55) : .clear, lineWidth: 1.2)
@@ -197,13 +232,14 @@ struct DiaryTabView: View {
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                                 .frame(width: 34, height: 50)
-                                .floatingGlassRounded(cornerRadius: 12)
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Следующие дни")
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 2)
                 }
             }
@@ -227,17 +263,17 @@ struct DiaryTabView: View {
                         Text("\(sec.date.ruWeekdayName), \(sec.date.ruShortDateTitle)")
                             .font(.headline)
                         Spacer()
-                        Text(prefs.isTransferHwEnabled ? "К уроку" : "По дате выдачи")
+                        Text(vm.preferences.isTransferHwEnabled ? "К уроку" : "По выдаче")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Color(.secondarySystemFill), in: Capsule())
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .padding(.top, 4)
 
-                    let visibleItems = prefs.hideEmptySubjectsInDiary
+                    let visibleItems = vm.preferences.hideEmptySubjectsInDiary
                         ? sec.items.filter { !$0.isPlaceholder || !$0.estimates.isEmpty }
                         : sec.items
 
@@ -250,8 +286,8 @@ struct DiaryTabView: View {
                         .padding(.top, 40)
                     } else {
                         ForEach(visibleItems) { card in
-                            HomeworkLessonCardView(card: card, vm: vm)
-                                .padding(.horizontal, 14)
+                            HomeworkLessonCardView(card: card, sectionDate: sec.date, vm: vm)
+                                .padding(.horizontal, 16)
                         }
                     }
                 } else if vm.isLoadingDiary {
@@ -262,7 +298,7 @@ struct DiaryTabView: View {
                         .padding(.top, 50)
                 }
             }
-            .padding(.bottom, 28)
+            .padding(.bottom, 64)
         }
         .adaptiveSoftScrollEdge(.top)
         .simultaneousGesture(
@@ -276,19 +312,56 @@ struct DiaryTabView: View {
     }
 }
 
+/// Applies Liquid Glass strictly to the active selected chip (Apple HIG Restraint + 60 FPS scrolling).
+struct ConditionalGlassRoundedSelection: ViewModifier {
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .floatingGlassRounded(cornerRadius: cornerRadius, tint: Color.accentColor)
+                .adaptiveGlassID(id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+struct ConditionalGlassCapsuleSelection: ViewModifier {
+    let isSelected: Bool
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .floatingGlassCapsule(tint: Color.accentColor)
+                .adaptiveGlassID(id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
 private struct HomeworkLessonCardView: View {
     let card: HomeworkDayCard
-    @ObservedObject var vm: AppViewModel
+    let sectionDate: CalendarDay
+    let vm: AppViewModel
 
     var body: some View {
+        let isDone = vm.isDiaryCardCompleted(card, on: sectionDate)
+
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 if card.order > 0 && card.order < 99 {
                     Text("\(card.order)")
                         .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isDone ? .green : .secondary)
                         .frame(width: 22, height: 22)
-                        .background(Color(.tertiarySystemFill), in: Circle())
+                        .background(isDone ? Color.green.opacity(0.14) : Color(.tertiarySystemFill), in: Circle())
                 }
 
                 Text(card.subject)
@@ -296,12 +369,18 @@ private struct HomeworkLessonCardView: View {
                     .foregroundStyle(card.isPlaceholder ? .secondary : .primary)
                     .lineLimit(2)
 
+                if isDone {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                }
+
                 Spacer(minLength: 4)
 
                 if !card.estimates.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(Array(card.estimates.enumerated()), id: \.offset) { _, est in
-                            let val = est.estimateValueCode ?? est.estimateValueName ?? ""
+                            let val = est.displayText
                             if !val.isEmpty {
                                 GradeBadgePill(valueText: val, highlight: vm.preferences.highlightMarks)
                             }
@@ -309,7 +388,7 @@ private struct HomeworkLessonCardView: View {
                     }
                 }
 
-                if let issued = card.issuedDate, vm.preferences.isTransferHwEnabled, issued != vm.selectedDiaryDate {
+                if let issued = card.issuedDate, vm.preferences.isTransferHwEnabled, issued != sectionDate {
                     Text("от \(issued.day).\(String(format: "%02d", issued.month))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -338,7 +417,8 @@ private struct HomeworkLessonCardView: View {
                         if hasText {
                             Text(HomeworkTextFormatter.displayText(from: raw))
                                 .font(.subheadline)
-                                .foregroundStyle(.primary)
+                                .strikethrough(isDone)
+                                .foregroundStyle(isDone ? .secondary : .primary)
                                 .textSelection(.enabled)
                         }
 
@@ -377,12 +457,20 @@ private struct HomeworkLessonCardView: View {
                 }
             }
         }
-        .padding(13)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .contextMenu {
             if !card.isPlaceholder {
                 let copyable = HomeworkTextFormatter.copyableText(for: card)
+                Button {
+                    withAnimation(.spring(duration: 0.24)) {
+                        vm.toggleDiaryCardCompleted(card, on: sectionDate)
+                    }
+                } label: {
+                    Label(isDone ? "Вернуть в план ДЗ" : "Отметить выполненным", systemImage: isDone ? "arrow.uturn.backward" : "checkmark.circle")
+                }
+
                 Button {
                     vm.copyHomeworkText(copyable)
                 } label: {
@@ -393,10 +481,6 @@ private struct HomeworkLessonCardView: View {
                     Label("Поделиться ДЗ", systemImage: "square.and.arrow.up")
                 }
             }
-        }
-        .onLongPressGesture(minimumDuration: 0.45) {
-            guard !card.isPlaceholder else { return }
-            vm.copyHomeworkText(HomeworkTextFormatter.copyableText(for: card))
         }
     }
 }

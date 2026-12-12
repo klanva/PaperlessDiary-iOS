@@ -1,5 +1,5 @@
 import Foundation
-import Combine
+import Observation
 import SwiftUI
 import DiaryCore
 
@@ -84,38 +84,45 @@ public enum DiaryAccentTheme: String, CaseIterable, Codable, Identifiable, Senda
     }
 }
 
+@Observable
 @MainActor
-public final class DiaryPreferences: ObservableObject {
-    private let defaults: UserDefaults
+public final class DiaryPreferences {
+    @ObservationIgnored private let defaults: UserDefaults
 
-    @Published public var isTransferHwEnabled: Bool {
+    public var isTransferHwEnabled: Bool {
         didSet { defaults.set(isTransferHwEnabled, forKey: "isTransferHwEnabled") }
     }
-    @Published public var isUsedWeight: Bool {
+    public var isUsedWeight: Bool {
         didSet { defaults.set(isUsedWeight, forKey: "isUsedWeight") }
     }
-    @Published public var highlightMarks: Bool {
+    public var highlightMarks: Bool {
         didSet { defaults.set(highlightMarks, forKey: "highlightMarks") }
     }
-    @Published public var showCopyToast: Bool {
+    public var showCopyToast: Bool {
         didSet { defaults.set(showCopyToast, forKey: "showCopyToast") }
     }
-    @Published public var hideEmptySubjectsInDiary: Bool {
+    public var hideEmptySubjectsInDiary: Bool {
         didSet { defaults.set(hideEmptySubjectsInDiary, forKey: "hideEmptySubjectsInDiary") }
     }
-    @Published public var completedTaskBehavior: CompletedTaskBehavior {
+    public var completedTaskBehavior: CompletedTaskBehavior {
         didSet { defaults.set(completedTaskBehavior.rawValue, forKey: "completedTaskBehavior") }
     }
-    @Published public var hapticsEnabled: Bool {
+    public var gradeRoundingCutoff: Double {
+        didSet {
+            let clamped = min(0.80, max(0.50, (gradeRoundingCutoff * 20).rounded() / 20))
+            defaults.set(clamped, forKey: "gradeRoundingCutoff")
+        }
+    }
+    public var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: "hapticsEnabled") }
     }
-    @Published public var hapticsProfile: HapticsProfile {
+    public var hapticsProfile: HapticsProfile {
         didSet { defaults.set(hapticsProfile.rawValue, forKey: "hapticsProfile") }
     }
-    @Published public var hapticsStrength: Int {
+    public var hapticsStrength: Int {
         didSet { defaults.set(hapticsStrength, forKey: "hapticsStrength") }
     }
-    @Published public var hapticsIntensity: Double {
+    public var hapticsIntensity: Double {
         didSet {
             let clamped = min(1.0, max(0.30, hapticsIntensity))
             defaults.set(clamped, forKey: "hapticsIntensity")
@@ -125,32 +132,36 @@ public final class DiaryPreferences: ObservableObject {
             }
         }
     }
-    @Published public var diaryHorizonDays: Int {
+    public var diaryHorizonDays: Int {
         didSet {
             let clamped = min(28, max(7, diaryHorizonDays))
             defaults.set(clamped, forKey: "diaryHorizonDays")
         }
     }
-    @Published public var accentTheme: DiaryAccentTheme {
+    public var accentTheme: DiaryAccentTheme {
         didSet { defaults.set(accentTheme.rawValue, forKey: "accentTheme") }
     }
-    @Published public var biometricLockEnabled: Bool {
+    public var biometricLockEnabled: Bool {
         didSet { defaults.set(biometricLockEnabled, forKey: "biometricLockEnabled") }
     }
-    @Published public var showLiveLessonAccessory: Bool {
+    public var showLiveLessonAccessory: Bool {
         didSet { defaults.set(showLiveLessonAccessory, forKey: "showLiveLessonAccessory") }
     }
-    @Published public var selectedEducationId: Int {
+    public var selectedEducationId: Int {
         didSet { defaults.set(selectedEducationId, forKey: "selectedEducationId") }
     }
-    @Published public var visiblePrimaryTabs: [DiaryTabID] {
+    public var visiblePrimaryTabs: [DiaryTabID] {
         didSet {
             let raw = visiblePrimaryTabs.map(\.rawValue)
             defaults.set(raw, forKey: "visiblePrimaryTabs")
         }
     }
-    @Published public var plannerCompletedMap: [Int: Set<String>] {
+    public var plannerCompletedMap: [Int: Set<String>] {
         didSet { savePlannerMap() }
+    }
+
+    public var gradeThresholds: GradeThresholds {
+        GradeThresholds(cutoff: gradeRoundingCutoff)
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -162,6 +173,13 @@ public final class DiaryPreferences: ObservableObject {
         self.hideEmptySubjectsInDiary = defaults.object(forKey: "hideEmptySubjectsInDiary") as? Bool ?? false
         let rawBehavior = defaults.string(forKey: "completedTaskBehavior") ?? CompletedTaskBehavior.strike.rawValue
         self.completedTaskBehavior = CompletedTaskBehavior(rawValue: rawBehavior) ?? .strike
+
+        if let storedCutoff = defaults.object(forKey: "gradeRoundingCutoff") as? Double {
+            self.gradeRoundingCutoff = min(0.80, max(0.50, (storedCutoff * 20).rounded() / 20))
+        } else {
+            self.gradeRoundingCutoff = GradeThresholds.defaultCutoff
+        }
+
         self.hapticsEnabled = defaults.object(forKey: "hapticsEnabled") as? Bool ?? true
         let rawProfile = defaults.string(forKey: "hapticsProfile") ?? HapticsProfile.crisp.rawValue
         self.hapticsProfile = HapticsProfile(rawValue: rawProfile) ?? .crisp
@@ -215,6 +233,18 @@ public final class DiaryPreferences: ObservableObject {
             set.remove(key)
         } else {
             set.insert(key)
+        }
+        plannerCompletedMap[educationId] = set
+    }
+
+    public func setTasksCompleted(_ keys: [String], completed: Bool, educationId: Int) {
+        var set = plannerCompletedMap[educationId] ?? []
+        for k in keys {
+            if completed {
+                set.insert(k)
+            } else {
+                set.remove(k)
+            }
         }
         plannerCompletedMap[educationId] = set
     }

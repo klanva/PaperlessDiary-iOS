@@ -1,14 +1,15 @@
 import Foundation
-import Combine
+import Observation
 import DiaryCore
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
 
+@Observable
 @MainActor
-public final class LessonLiveActivityController: ObservableObject {
-    @Published public private(set) var isActive: Bool = false
-    @Published public private(set) var lastStatusMessage: String?
+public final class LessonLiveActivityController {
+    public private(set) var isActive: Bool = false
+    public private(set) var lastStatusMessage: String?
 
     public init() {
         syncStatus()

@@ -3,6 +3,7 @@
 .swiftpm/
 DerivedData/
 build-ios/
+dist/
 Payload/
 *.xcodeproj
 *.xcworkspace

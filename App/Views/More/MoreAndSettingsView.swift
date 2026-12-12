@@ -2,35 +2,29 @@ import SwiftUI
 import DiaryCore
 
 struct MoreAndSettingsView: View {
-    @ObservedObject var vm: AppViewModel
-    @ObservedObject var prefs: DiaryPreferences
-    @ObservedObject private var liveActivity: LessonLiveActivityController
-
+    let vm: AppViewModel
     @State private var showLogoutAlert = false
 
-    init(vm: AppViewModel) {
-        self.vm = vm
-        self._prefs = ObservedObject(wrappedValue: vm.preferences)
-        self._liveActivity = ObservedObject(wrappedValue: vm.liveActivity)
-    }
-
     private var hiddenTabs: [DiaryTabID] {
-        DiaryTabID.allCases.filter { $0.canHide && !prefs.isTabVisible($0) }
+        DiaryTabID.allCases.filter { $0.canHide && !vm.preferences.isTabVisible($0) }
     }
 
     private var horizonBinding: Binding<Double> {
         Binding(
-            get: { Double(prefs.diaryHorizonDays) },
+            get: { Double(vm.preferences.diaryHorizonDays) },
             set: { newVal in
                 let snapped = min(28, max(7, Int((newVal / 7.0).rounded()) * 7))
-                if prefs.diaryHorizonDays != snapped {
-                    prefs.diaryHorizonDays = snapped
+                if vm.preferences.diaryHorizonDays != snapped {
+                    vm.preferences.diaryHorizonDays = snapped
                 }
             }
         )
     }
 
     var body: some View {
+        @Bindable var prefs = vm.preferences
+        let thresholds = prefs.gradeThresholds
+
         NavigationStack {
             List {
                 if let student = vm.selectedStudent {
@@ -146,11 +140,11 @@ struct MoreAndSettingsView: View {
                     } label: {
                         HStack {
                             Label(
-                                liveActivity.isActive ? "Остановить живой урок" : "Живой урок на экране блокировки",
-                                systemImage: liveActivity.isActive ? "stop.circle.fill" : "timer.circle.fill"
+                                vm.liveActivity.isActive ? "Остановить живой урок" : "Живой урок на экране блокировки",
+                                systemImage: vm.liveActivity.isActive ? "stop.circle.fill" : "timer.circle.fill"
                             )
                             Spacer()
-                            if liveActivity.isActive {
+                            if vm.liveActivity.isActive {
                                 Text("Активен")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.green)
@@ -177,6 +171,35 @@ struct MoreAndSettingsView: View {
                     Toggle("Вес оценок в среднем", isOn: $prefs.isUsedWeight)
                     Toggle("Подсветка оценок цветом", isOn: $prefs.highlightMarks)
                     Toggle("Всплывашка «ДЗ скопировано»", isOn: $prefs.showCopyToast)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("Порог оценки «5»") {
+                            Text(GradeCalculator.formatAverage(thresholds.minForFive))
+                                .font(.subheadline.monospacedDigit().bold())
+                                .contentTransition(.numericText())
+                                .foregroundStyle(Color.accentColor)
+                        }
+
+                        AdaptiveTickSlider(
+                            title: "Порог округления",
+                            value: $prefs.gradeRoundingCutoff,
+                            in: 0.50...0.80,
+                            step: 0.05,
+                            ticks: [0.50, 0.60, 0.65, 0.70, 0.75],
+                            minIcon: "4.circle",
+                            maxIcon: "5.circle.fill",
+                            onTickChange: {
+                                vm.haptics.trigger(.sliderDetent)
+                                vm.publishSystemSnapshot()
+                            }
+                        )
+
+                        Text("«5» с \(GradeCalculator.formatAverage(thresholds.minForFive)) · «4» с \(GradeCalculator.formatAverage(thresholds.minForFour)) · «3» с \(GradeCalculator.formatAverage(thresholds.minForThree))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                    }
+                    .padding(.vertical, 4)
 
                     Picker("Выполненные в плане", selection: $prefs.completedTaskBehavior) {
                         ForEach(CompletedTaskBehavior.allCases) { b in
@@ -259,7 +282,7 @@ struct MoreAndSettingsView: View {
             }
             .adaptiveSoftScrollEdge(.top)
             .navigationTitle("Ещё и настройки")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 StudentHeaderToolbar(vm: vm)
             }
@@ -311,10 +334,10 @@ struct MoreAndSettingsView: View {
     @ViewBuilder
     private func hiddenDestinationView(_ tab: DiaryTabID) -> some View {
         switch tab {
-        case .diary: DiaryTabView(vm: vm)
-        case .grades: GradesTabView(vm: vm)
-        case .schedule: ScheduleTabView(vm: vm)
-        case .food: FoodTabView(vm: vm)
+        case .diary: DiaryTabView(vm: vm, embedInNavigationStack: false)
+        case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
+        case .schedule: ScheduleTabView(vm: vm, embedInNavigationStack: false)
+        case .food: FoodTabView(vm: vm, embedInNavigationStack: false)
         case .more: EmptyView()
         }
     }

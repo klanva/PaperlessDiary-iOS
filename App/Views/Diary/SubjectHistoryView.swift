@@ -2,7 +2,7 @@ import SwiftUI
 import DiaryCore
 
 struct SubjectHistoryView: View {
-    @ObservedObject var vm: AppViewModel
+    let vm: AppViewModel
     @State private var selectedSubject: StudiedSubject?
     @State private var searchText = ""
     @Namespace private var subjectChipsNamespace
@@ -57,13 +57,21 @@ struct SubjectHistoryView: View {
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 8)
                                         .foregroundStyle(selected ? .white : .primary)
-                                        .floatingGlassCapsule(tint: selected ? Color.accentColor : nil)
-                                        .adaptiveGlassID(selected ? "selectedHistorySubj" : "subj_\(subj.id)", in: subjectChipsNamespace)
+                                        .background {
+                                            if !selected {
+                                                Capsule().fill(Color(.secondarySystemGroupedBackground))
+                                            }
+                                        }
+                                        .modifier(ConditionalGlassCapsuleSelection(
+                                            isSelected: selected,
+                                            id: "selectedHistorySubj",
+                                            namespace: subjectChipsNamespace
+                                        ))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 6)
                     }
                 }
@@ -87,7 +95,7 @@ struct SubjectHistoryView: View {
                         } else {
                             ForEach(Array(filteredLessons.enumerated()), id: \.offset) { _, lesson in
                                 SubjectHistoryLessonCard(lesson: lesson, vm: vm)
-                                    .padding(.horizontal, 14)
+                                    .padding(.horizontal, 16)
                             }
                         }
                     }
@@ -115,7 +123,7 @@ struct SubjectHistoryView: View {
 
 private struct SubjectHistoryLessonCard: View {
     let lesson: HomeworkLessonDTO
-    @ObservedObject var vm: AppViewModel
+    let vm: AppViewModel
 
     var body: some View {
         let day = CalendarDay.parse(lesson.datetimeFrom)
@@ -134,7 +142,7 @@ private struct SubjectHistoryLessonCard: View {
                 if let est = lesson.estimates, !est.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(Array(est.enumerated()), id: \.offset) { _, item in
-                            let val = item.estimateValueCode ?? item.estimateValueName ?? ""
+                            let val = item.displayText
                             if !val.isEmpty {
                                 GradeBadgePill(valueText: val, highlight: vm.preferences.highlightMarks)
                             }
@@ -188,7 +196,7 @@ private struct SubjectHistoryLessonCard: View {
                 .padding(.top, 2)
             }
         }
-        .padding(13)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .contextMenu {

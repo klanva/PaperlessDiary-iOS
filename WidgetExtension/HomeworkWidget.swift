@@ -159,11 +159,13 @@ private struct HomeworkWidgetView: View {
                     .widgetAccentable()
                 Spacer()
                 if let avg = snap?.overallAverageText {
+                    let badgeColor = gpaColor(val: snap?.overallAverageValue, cutoff: snap?.gradeCutoff ?? GradeThresholds.defaultCutoff)
                     Text(avg)
-                        .font(.caption.monospacedDigit().weight(.bold))
+                        .font(.caption.monospacedDigit().bold())
+                        .foregroundStyle(badgeColor)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .background(badgeColor.opacity(0.15), in: Capsule())
                 }
             }
 
@@ -235,5 +237,15 @@ private struct HomeworkWidgetView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func gpaColor(val: Double?, cutoff: Double) -> Color {
+        guard let val else { return Color.accentColor }
+        switch GradeThresholds(cutoff: cutoff).roundedGrade(for: val) {
+        case 5: return Color(red: 0.12, green: 0.65, blue: 0.34)
+        case 4: return Color(red: 0.18, green: 0.48, blue: 0.88)
+        case 3: return Color(red: 0.88, green: 0.56, blue: 0.12)
+        default: return Color(red: 0.84, green: 0.24, blue: 0.22)
+        }
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct LoginView: View {
-    @ObservedObject var vm: AppViewModel
+    let vm: AppViewModel
 
     @State private var email = ""
     @State private var password = ""
@@ -24,7 +24,7 @@ struct LoginView: View {
                                 .font(.system(size: 34, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
-                        .padding(.top, 18)
+                        .padding(.top, 24)
 
                         Text("Петербургский Дневник")
                             .font(.title2.bold())

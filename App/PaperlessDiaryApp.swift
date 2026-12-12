@@ -47,12 +47,13 @@ struct PaperlessDiaryApp: App {
 #if canImport(UIKit)
     @UIApplicationDelegateAdaptor(DiaryAppDelegate.self) private var appDelegate
 #endif
-    @StateObject private var vm = AppViewModel()
+    @State private var vm = AppViewModel()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootContainerView(vm: vm)
+                .environment(vm)
                 .task {
                     await vm.bootstrap()
                     processPendingQuickActionIfAny()
@@ -105,15 +106,7 @@ struct PaperlessDiaryApp: App {
 }
 
 private struct RootContainerView: View {
-    @ObservedObject var vm: AppViewModel
-    @ObservedObject private var prefs: DiaryPreferences
-    @ObservedObject private var bioLock: BiometricLockManager
-
-    init(vm: AppViewModel) {
-        self.vm = vm
-        self._prefs = ObservedObject(wrappedValue: vm.preferences)
-        self._bioLock = ObservedObject(wrappedValue: vm.biometricLock)
-    }
+    let vm: AppViewModel
 
     var body: some View {
         ZStack {
@@ -134,19 +127,19 @@ private struct RootContainerView: View {
                 }
             }
 
-            if bioLock.isLocked {
-                BiometricLockOverlayView(lockManager: bioLock, haptics: vm.haptics)
+            if vm.biometricLock.isLocked {
+                BiometricLockOverlayView(lockManager: vm.biometricLock, haptics: vm.haptics)
                     .transition(.opacity)
                     .zIndex(10)
             }
         }
-        .tint(prefs.accentTheme.color)
-        .animation(.easeInOut(duration: 0.2), value: bioLock.isLocked)
+        .tint(vm.preferences.accentTheme.color)
+        .animation(.easeInOut(duration: 0.2), value: vm.biometricLock.isLocked)
     }
 }
 
 private struct BiometricLockOverlayView: View {
-    @ObservedObject var lockManager: BiometricLockManager
+    let lockManager: BiometricLockManager
     let haptics: HapticsManager
 
     var body: some View {

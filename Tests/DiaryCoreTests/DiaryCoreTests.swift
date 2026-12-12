@@ -235,4 +235,86 @@ final class DiaryCoreTests: XCTestCase {
         )
         XCTAssertNil(DiaryDeepLink.parse(URL(string: "https://example.com/diary")!))
     }
+
+    func testGradeThresholdsSupportsSchool460And450() {
+        let school460 = GradeThresholds(cutoff: 0.60)
+        XCTAssertEqual(school460.minForFive, 4.60, accuracy: 0.001)
+        XCTAssertEqual(school460.roundedGrade(for: 4.59), 4)
+        XCTAssertEqual(school460.roundedGrade(for: 4.60), 5)
+        XCTAssertEqual(school460.roundedGrade(for: 3.59), 3)
+        XCTAssertEqual(school460.roundedGrade(for: 3.60), 4)
+        XCTAssertEqual(school460.suggestedTarget(from: 4.20), 4.60, accuracy: 0.001)
+
+        let classic450 = GradeThresholds(cutoff: 0.50)
+        XCTAssertEqual(classic450.roundedGrade(for: 4.50), 5)
+        XCTAssertEqual(classic450.roundedGrade(for: 4.49), 4)
+    }
+
+    func testHomeworkTransferGapDayFallbackWhenFutureLessonExists() {
+        // Real lessons exist on Mon (2026-10-19) and next Mon (2026-10-26),
+        // while Wednesday (2026-10-21) is in the weekly schedule but not yet populated in real lessons.
+        let mon = HomeworkLessonDTO(
+            identity: IdentityDTO(id: 1),
+            number: 1,
+            datetimeFrom: "19.10.2026 09:00:00",
+            datetimeTo: "19.10.2026 09:45:00",
+            subjectId: 10,
+            subjectName: "Алгебра",
+            tasks: [HomeworkTaskDTO(taskName: "№ 501")]
+        )
+        let nextMonOther = HomeworkLessonDTO(
+            identity: IdentityDTO(id: 2),
+            number: 1,
+            datetimeFrom: "26.10.2026 09:00:00",
+            datetimeTo: "26.10.2026 09:45:00",
+            subjectId: 99,
+            subjectName: "История",
+            tasks: []
+        )
+        let wedSchedule = TimetableItem(
+            number: 2,
+            datetimeFrom: "21.10.2026 09:55:00",
+            datetimeTo: "21.10.2026 10:40:00",
+            subjectId: 10,
+            subjectName: "Алгебра"
+        )
+        let index = HomeworkTransferEngine.buildLessonIndex(lessons: [mon, nextMonOther], timetable: [wedSchedule])
+        let target = HomeworkTransferEngine.resolveTargetLesson(
+            index: index,
+            subjectId: 10,
+            subjectName: "Алгебра",
+            issuedDate: CalendarDay(year: 2026, month: 10, day: 19)
+        )
+        XCTAssertEqual(target.date, CalendarDay(year: 2026, month: 10, day: 21))
+        XCTAssertEqual(target.lessonNumber, 2)
+    }
+
+    func testNetrikaIntegerErrorCodeAndPeriodSummaryExclusion() throws {
+        let foodJSON = """
+        {
+          "errorCode": 0,
+          "errorMessage": "",
+          "accounts": [
+            { "account_id": 12345, "accounttypeid": 1, "accounttypename": "Горячее питание", "sum": 520.5 }
+          ]
+        }
+        """
+        let env = try JSONDecoder().decode(FoodAccountsEnvelope.self, from: Data(foodJSON.utf8))
+        XCTAssertEqual(env.errorCode?.value, "0")
+        XCTAssertEqual(env.resolvedAccounts.count, 1)
+        XCTAssertEqual(env.resolvedAccounts[0].id, "12345")
+        XCTAssertEqual(DiaryAPIClient.formatTransferAmount(Decimal(string: "150.50")!), "150.5")
+
+        let dailyMark = MarkItemDTO(id: 1, subjectName: "Физика", date: "10.10.2026", estimateValueCode: "4", estimateTypeCode: "32", estimateTypeName: "Работа на уроке")
+        let annualMark = MarkItemDTO(id: 2, subjectName: "Физика", date: "31.05.2026", estimateValueCode: "5/5", estimateValueName: "5", estimateTypeCode: "3011", estimateTypeName: "Годовая")
+        XCTAssertTrue(annualMark.isPeriodSummaryGrade)
+        XCTAssertFalse(dailyMark.isPeriodSummaryGrade)
+
+        let groupedPeriod = GradeCalculator.groupBySubject([dailyMark, annualMark], excludePeriodSummaries: true)
+        XCTAssertEqual(groupedPeriod.first?.evaluatedMarks.count, 1)
+        let groupedFinal = GradeCalculator.groupBySubject([dailyMark, annualMark], excludePeriodSummaries: false)
+        XCTAssertEqual(groupedFinal.first?.evaluatedMarks.count, 2)
+
+        XCTAssertEqual(SessionTokenManager.safeCookieValue("abc%2Bdef%3D%3D"), "abc%2Bdef%3D%3D")
+    }
 }

@@ -1,8 +1,10 @@
 import SwiftUI
 import DiaryCore
 
+/// Apple Health / App Store-style Profile & Settings modal sheet.
 struct MoreAndSettingsView: View {
     let vm: AppViewModel
+    @Environment(\.dismiss) private var dismiss
     @State private var showLogoutAlert = false
 
     private var hiddenTabs: [DiaryTabID] {
@@ -27,43 +29,64 @@ struct MoreAndSettingsView: View {
 
         NavigationStack {
             List {
+                // Apple Account-style Profile Hero Card
                 if let student = vm.selectedStudent {
-                    Section("Ученик") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(student.fullName)
-                                .font(.headline)
-                            Text("\(student.groupName) · \(student.institutionName)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    Section {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.accentColor.gradient)
+                                    .frame(width: 54, height: 54)
+                                Text(vm.studentMonogram)
+                                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(student.fullName)
+                                    .font(.headline)
+                                Text("\(student.groupName) · \(student.institutionName)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 4)
+
+                        if vm.students.count > 1 {
+                            ForEach(vm.students) { child in
+                                Button {
+                                    Task { await vm.selectStudent(child) }
+                                } label: {
+                                    HStack {
+                                        Text(child.shortName)
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        if child.educationId == student.educationId {
+                                            Image(systemName: "checkmark")
+                                                .fontWeight(.semibold)
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                Section("Инструменты") {
-                    NavigationLink {
-                        HomeworkPlannerView(vm: vm)
-                    } label: {
-                        Label("План ДЗ", systemImage: "checklist")
-                    }
-
+                Section("Дополнительно") {
                     NavigationLink {
                         SubjectHistoryView(vm: vm)
                             .navigationTitle("По предметам")
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        Label("История по предметам", systemImage: "books.vertical")
+                        Label("История уроков по предметам", systemImage: "books.vertical")
                     }
-                }
 
-                if !hiddenTabs.isEmpty {
-                    Section("Скрытые разделы") {
-                        ForEach(hiddenTabs) { tab in
-                            NavigationLink {
-                                hiddenDestinationView(tab)
-                            } label: {
-                                Label(tab.title, systemImage: tab.systemImage)
-                            }
+                    ForEach(hiddenTabs) { tab in
+                        NavigationLink {
+                            hiddenDestinationView(tab)
+                        } label: {
+                            Label(tab.title, systemImage: tab.systemImage)
                         }
                     }
                 }
@@ -106,6 +129,22 @@ struct MoreAndSettingsView: View {
                     .padding(.vertical, 4)
 
                     VStack(alignment: .leading, spacing: 8) {
+                        Text("Прозрачность стекла")
+                            .font(.subheadline)
+                        Picker("Прозрачность стекла", selection: $prefs.glassAppearance) {
+                            ForEach(DiaryGlassAppearance.allCases) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        Text("В режиме «Система» прозрачность и контрастность автоматически подстраиваются под настройки экрана iOS.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Глубина дневника") {
                             Text("±\(prefs.diaryHorizonDays) дн.")
                                 .font(.subheadline.monospacedDigit().weight(.semibold))
@@ -128,42 +167,6 @@ struct MoreAndSettingsView: View {
                         )
                     }
                     .padding(.vertical, 4)
-                }
-
-                Section("Возможности системы") {
-                    Toggle(isOn: $prefs.showLiveLessonAccessory) {
-                        Label("Живая панель урока внизу", systemImage: "dock.rectangle")
-                    }
-
-                    Button {
-                        Task { await vm.toggleLiveLessonActivity() }
-                    } label: {
-                        HStack {
-                            Label(
-                                vm.liveActivity.isActive ? "Остановить живой урок" : "Живой урок на экране блокировки",
-                                systemImage: vm.liveActivity.isActive ? "stop.circle.fill" : "timer.circle.fill"
-                            )
-                            Spacer()
-                            if vm.liveActivity.isActive {
-                                Text("Активен")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.green)
-                            }
-                        }
-                    }
-
-                    Toggle(isOn: $prefs.biometricLockEnabled) {
-                        Label("Защита (\(vm.biometricLock.biometryDisplayName))", systemImage: "faceid")
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Виджеты, Пункт управления и Сири", systemImage: "sparkles")
-                            .font(.subheadline.weight(.medium))
-                        Text("Доступны виджеты «Следующий урок» и «Домашка» (экран «Домой» и экран блокировки), кнопки в Пункте управления и голосовые команды Сири «Что задано на завтра в Дневнике».")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
                 }
 
                 Section("Дневник и оценки") {
@@ -206,6 +209,42 @@ struct MoreAndSettingsView: View {
                             Text(b.title).tag(b)
                         }
                     }
+                }
+
+                Section("Возможности системы") {
+                    Toggle(isOn: $prefs.showLiveLessonAccessory) {
+                        Label("Живая панель урока внизу", systemImage: "dock.rectangle")
+                    }
+
+                    Button {
+                        Task { await vm.toggleLiveLessonActivity() }
+                    } label: {
+                        HStack {
+                            Label(
+                                vm.liveActivity.isActive ? "Остановить живой урок" : "Живой урок на экране блокировки",
+                                systemImage: vm.liveActivity.isActive ? "stop.circle.fill" : "timer.circle.fill"
+                            )
+                            Spacer()
+                            if vm.liveActivity.isActive {
+                                Text("Активен")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                    }
+
+                    Toggle(isOn: $prefs.biometricLockEnabled) {
+                        Label("Защита (\(vm.biometricLock.biometryDisplayName))", systemImage: "faceid")
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Виджеты, Пункт управления и Сири", systemImage: "sparkles")
+                            .font(.subheadline.weight(.medium))
+                        Text("Виджеты «Следующий урок» и «Домашка» (экран «Домой» и экран блокировки), кнопки в Пункте управления и команды Сири «Что задано на завтра в Дневнике».")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
                 }
 
                 Section("Нижняя панель") {
@@ -277,14 +316,16 @@ struct MoreAndSettingsView: View {
                         Label("Выйти из аккаунта", systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 } footer: {
-                    Text("Нативный клиент для dnevnik2.petersburgedu.ru · оптимизирован для iPhone 13 mini.")
+                    Text("Нативный клиент для dnevnik2.petersburgedu.ru · iPhone 13 mini.")
                 }
             }
-            .adaptiveSoftScrollEdge(.top)
-            .navigationTitle("Ещё и настройки")
-            .navigationBarTitleDisplayMode(.large)
+            .adaptiveSoftScrollEdge(.vertical)
+            .navigationTitle("Профиль")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                StudentHeaderToolbar(vm: vm)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
             }
             .onChange(of: prefs.showLiveLessonAccessory) { _, newValue in
                 vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
@@ -312,10 +353,16 @@ struct MoreAndSettingsView: View {
             .onChange(of: prefs.hapticsProfile) { _, _ in
                 vm.haptics.trigger(.navigation)
             }
+            .onChange(of: prefs.glassAppearance) { _, _ in
+                vm.haptics.trigger(.navigation)
+            }
             .alert("Выйти из аккаунта?", isPresented: $showLogoutAlert) {
                 Button("Остаться", role: .cancel) {}
                 Button("Выйти", role: .destructive) {
-                    Task { await vm.logout() }
+                    Task {
+                        dismiss()
+                        await vm.logout()
+                    }
                 }
             } message: {
                 Text("Сохранённый ключ доступа и локальный кэш будут удалены с устройства.")
@@ -335,10 +382,10 @@ struct MoreAndSettingsView: View {
     private func hiddenDestinationView(_ tab: DiaryTabID) -> some View {
         switch tab {
         case .diary: DiaryTabView(vm: vm, embedInNavigationStack: false)
+        case .planner: HomeworkPlannerView(vm: vm, embedInNavigationStack: false, isModal: false)
         case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
         case .schedule: ScheduleTabView(vm: vm, embedInNavigationStack: false)
         case .food: FoodTabView(vm: vm, embedInNavigationStack: false)
-        case .more: EmptyView()
         }
     }
 }

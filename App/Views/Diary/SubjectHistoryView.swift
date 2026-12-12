@@ -102,9 +102,10 @@ struct SubjectHistoryView: View {
                     .padding(.top, 6)
                     .padding(.bottom, 28)
                 }
-                .adaptiveSoftScrollEdge(.top)
+                .adaptiveSoftScrollEdge(.vertical)
             }
         }
+        .background(Color(.systemGroupedBackground))
         .searchable(text: $searchText, prompt: "Поиск предмета, темы или ДЗ")
         .onAppear {
             if selectedSubject == nil, let first = vm.studiedSubjects.first {

@@ -1,9 +1,23 @@
 import SwiftUI
 import DiaryCore
 
+// MARK: - Environment for System-Synced Adjustable Liquid Glass
+
+private struct DiaryGlassAppearanceKey: EnvironmentKey {
+    static let defaultValue: DiaryGlassAppearance = .system
+}
+
+public extension EnvironmentValues {
+    var diaryGlassAppearance: DiaryGlassAppearance {
+        get { self[DiaryGlassAppearanceKey.self] }
+        set { self[DiaryGlassAppearanceKey.self] = newValue }
+    }
+}
+
 /// Centralized iOS 26+ Liquid Glass primitives with strict 2-layer discipline,
-/// `accessibilityReduceTransparency` / `accessibilityReduceMotion` support,
-/// and graceful iOS 18–25 fallbacks.
+/// system Clear/Tinted compliance, `accessibilityReduceTransparency` /
+/// `accessibilityReduceMotion` / `colorSchemeContrast` support,
+/// and crisp iOS 18–25 fallbacks.
 public struct GlassControlGroup<Content: View>: View {
     private let spacing: CGFloat
     private let content: () -> Content
@@ -33,17 +47,33 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
     let tint: Color?
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.diaryGlassAppearance) private var glassAppearance
+
+    private var effectiveTint: Color? {
+        guard let tint else {
+            return glassAppearance == .tinted ? Color.primary.opacity(0.08) : nil
+        }
+        switch glassAppearance {
+        case .system: return tint
+        case .clear: return tint.opacity(0.68)
+        case .tinted: return tint.opacity(0.95)
+        }
+    }
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
-            if let tint {
-                let glass = interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint)
-                content.glassEffect(glass, in: .capsule)
-            } else {
-                let glass = interactive ? Glass.regular.interactive() : Glass.regular
-                content.glassEffect(glass, in: .capsule)
-            }
+            let base: Glass = (glassAppearance == .clear && tint == nil) ? .clear : .regular
+            let tinted = effectiveTint.map { base.tint($0) } ?? base
+            let finalGlass = interactive ? tinted.interactive() : tinted
+            content
+                .glassEffect(finalGlass, in: .capsule)
+                .overlay {
+                    if contrast == .increased {
+                        Capsule().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+                    }
+                }
         } else {
             fallback(content)
         }
@@ -64,22 +94,61 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
     }
 }
 
-private struct FloatingGlassRoundedModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    let tint: Color?
+/// Clear Liquid Glass strictly for controls floating over visually rich dark/gradient surfaces
+/// (Apple HIG `Materials › Liquid Glass` variant guidance, e.g. Apple Wallet pass card).
+private struct FloatingGlassClearCapsuleModifier: ViewModifier {
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
-            if let tint {
-                let glass = interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint)
-                content.glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
-            } else {
-                let glass = interactive ? Glass.regular.interactive() : Glass.regular
-                content.glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
-            }
+            let glass = interactive ? Glass.clear.interactive() : Glass.clear
+            content.glassEffect(glass, in: .capsule)
+        } else {
+            content
+                .background(Color.white.opacity(0.22), in: Capsule())
+        }
+#else
+        content
+            .background(Color.white.opacity(0.22), in: Capsule())
+#endif
+    }
+}
+
+private struct FloatingGlassRoundedModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let tint: Color?
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.diaryGlassAppearance) private var glassAppearance
+
+    private var effectiveTint: Color? {
+        guard let tint else {
+            return glassAppearance == .tinted ? Color.primary.opacity(0.08) : nil
+        }
+        switch glassAppearance {
+        case .system: return tint
+        case .clear: return tint.opacity(0.68)
+        case .tinted: return tint.opacity(0.95)
+        }
+    }
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            let base: Glass = (glassAppearance == .clear && tint == nil) ? .clear : .regular
+            let tinted = effectiveTint.map { base.tint($0) } ?? base
+            let finalGlass = interactive ? tinted.interactive() : tinted
+            content
+                .glassEffect(finalGlass, in: .rect(cornerRadius: cornerRadius))
+                .overlay {
+                    if contrast == .increased {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+                    }
+                }
         } else {
             fallback(content)
         }
@@ -186,6 +255,10 @@ public extension View {
         modifier(FloatingGlassCapsuleModifier(tint: tint, interactive: interactive))
     }
 
+    func floatingGlassClearCapsule(interactive: Bool = true) -> some View {
+        modifier(FloatingGlassClearCapsuleModifier(interactive: interactive))
+    }
+
     func floatingGlassRounded(cornerRadius: CGFloat = 14, tint: Color? = nil, interactive: Bool = true) -> some View {
         modifier(FloatingGlassRoundedModifier(cornerRadius: cornerRadius, tint: tint, interactive: interactive))
     }
@@ -198,7 +271,7 @@ public extension View {
         modifier(AdaptiveGlassButtonModifier(prominent: prominent))
     }
 
-    func adaptiveSoftScrollEdge(_ edges: Edge.Set = .top) -> some View {
+    func adaptiveSoftScrollEdge(_ edges: Edge.Set = .vertical) -> some View {
         modifier(AdaptiveSoftScrollEdgeModifier(edges: edges))
     }
 

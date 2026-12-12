@@ -154,6 +154,9 @@ def audit_files() -> tuple[list[str], int]:
                         errors.append(f"{norm_rel}: deprecated .navigationBarHidden( found")
                     if "showsIndicators: false" in txt:
                         errors.append(f"{norm_rel}: use .scrollIndicators(.hidden) instead of showsIndicators: false")
+                    for banned in ("UIScreen.main", "ObservableObject", "NavigationView"):
+                        if banned in txt:
+                            errors.append(f"{norm_rel}: Apple HIG / Swift 6 audit forbids '{banned}'")
                 if norm_rel.startswith("App/Views/") or norm_rel.startswith("App/System/"):
                     for eng in ("Live Activity", "Live Activities", "CoreHaptics", "Taptic Engine"):
                         if eng in txt:
@@ -181,6 +184,10 @@ def audit_platform_and_hig() -> list[str]:
     for token in (
         "accessibilityReduceTransparency",
         "accessibilityReduceMotion",
+        "colorSchemeContrast",
+        "diaryGlassAppearance",
+        "floatingGlassClearCapsule",
+        "Glass.clear",
         "#if compiler(>=6.2)",
         "if #available(iOS 26.0, *)",
         "GlassEffectContainer",
@@ -197,15 +204,17 @@ def audit_platform_and_hig() -> list[str]:
 
     required_tokens_by_file = {
         "App/Views/Planner/HomeworkPlannerView.swift": ["swipeActions", "contentTransition(.numericText())"],
-        "App/Views/Grades/GradesTabView.swift": [".searchable(", "contentTransition(.numericText())", "adaptiveSheetChrome", "thresholds.minForFive"],
+        "App/Views/Grades/GradesTabView.swift": [".searchable(", "contentTransition(.numericText())", "adaptiveSheetChrome", "thresholds.minForFive", "SubjectDetailView"],
+        "App/Views/Grades/SubjectDetailView.swift": [".chartXSelection(", "thresholds.minForFive", "adaptiveSoftScrollEdge"],
         "App/Views/Grades/GradeSheets.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "GradeThresholds"],
         "App/Views/Diary/SubjectHistoryView.swift": [".searchable(", "ContentUnavailableView.search"],
-        "App/Views/Diary/DiaryTabView.swift": ["DatePicker", ".datePickerStyle(.graphical)", "embedInNavigationStack"],
-        "App/Views/Food/FoodTabView.swift": ["AdaptiveTickSlider", "adaptiveSheetChrome", "embedInNavigationStack"],
-        "App/Views/More/MoreAndSettingsView.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "DiaryAccentTheme", "embedInNavigationStack: false", "gradeRoundingCutoff"],
+        "App/Views/Diary/DiaryTabView.swift": ["DatePicker", ".datePickerStyle(.graphical)", "embedInNavigationStack", "stepDiaryDay"],
+        "App/Views/Schedule/ScheduleTabView.swift": ["flightyLiveHeroCard", "BreakTimelinePill", "adaptiveSoftScrollEdge"],
+        "App/Views/Food/FoodTabView.swift": ["AdaptiveTickSlider", "adaptiveSheetChrome", "embedInNavigationStack", "floatingGlassClearCapsule", "appleWalletPassCard"],
+        "App/Views/More/MoreAndSettingsView.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "DiaryAccentTheme", "DiaryGlassAppearance", "embedInNavigationStack: false", "gradeRoundingCutoff"],
         "App/Views/Auth/ESIAWebLoginView.swift": ["WKUIDelegate", "createWebViewWith"],
         "App/State/AppViewModel.swift": ["import Observation", "@Observable"],
-        "App/State/DiaryPreferences.swift": ["import Observation", "@Observable", "DiaryAccentTheme", "hapticsIntensity", "gradeRoundingCutoff"],
+        "App/State/DiaryPreferences.swift": ["import Observation", "@Observable", "DiaryAccentTheme", "DiaryGlassAppearance", "hapticsIntensity", "gradeRoundingCutoff"],
         "App/System/LessonLiveActivityController.swift": ["import Observation", "@Observable"],
         "App/System/BiometricLockManager.swift": ["import Observation", "@Observable"],
         "Sources/DiaryCore/Networking/DiaryAPIClient.swift": ["getJournalAllPages", "forceRefreshToken", "formatTransferAmount"],

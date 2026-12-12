@@ -134,6 +134,7 @@ private struct RootContainerView: View {
             }
         }
         .tint(vm.preferences.accentTheme.color)
+        .environment(\.diaryGlassAppearance, vm.preferences.glassAppearance)
         .animation(.easeInOut(duration: 0.2), value: vm.biometricLock.isLocked)
     }
 }

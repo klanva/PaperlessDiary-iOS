@@ -5,34 +5,34 @@ import DiaryCore
 
 public enum DiaryTabID: String, CaseIterable, Codable, Identifiable, Sendable {
     case diary = "diary"
+    case planner = "planner"
     case grades = "grades"
     case schedule = "schedule"
     case food = "food"
-    case more = "more"
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .diary: return "Дневник"
+        case .planner: return "План"
         case .grades: return "Оценки"
         case .schedule: return "Уроки"
         case .food: return "Питание"
-        case .more: return "Ещё"
         }
     }
 
     public var systemImage: String {
         switch self {
         case .diary: return "book.closed"
-        case .grades: return "chart.bar.xaxis"
-        case .schedule: return "calendar"
-        case .food: return "fork.knife"
-        case .more: return "ellipsis.circle"
+        case .planner: return "checklist"
+        case .grades: return "chart.xyaxis.line"
+        case .schedule: return "clock"
+        case .food: return "creditcard"
         }
     }
 
-    public var canHide: Bool { self != .more }
+    public var canHide: Bool { self != .diary }
 }
 
 public enum HapticsProfile: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -47,6 +47,22 @@ public enum HapticsProfile: String, CaseIterable, Codable, Identifiable, Sendabl
         case .crisp: return "Чёткий"
         case .gentle: return "Мягкий"
         case .system: return "Системный"
+        }
+    }
+}
+
+public enum DiaryGlassAppearance: String, CaseIterable, Codable, Identifiable, Sendable {
+    case system = "system"
+    case clear = "clear"
+    case tinted = "tinted"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "Система"
+        case .clear: return "Прозрачное"
+        case .tinted: return "Тонированное"
         }
     }
 }
@@ -141,6 +157,9 @@ public final class DiaryPreferences {
     public var accentTheme: DiaryAccentTheme {
         didSet { defaults.set(accentTheme.rawValue, forKey: "accentTheme") }
     }
+    public var glassAppearance: DiaryGlassAppearance {
+        didSet { defaults.set(glassAppearance.rawValue, forKey: "glassAppearance") }
+    }
     public var biometricLockEnabled: Bool {
         didSet { defaults.set(biometricLockEnabled, forKey: "biometricLockEnabled") }
     }
@@ -153,7 +172,7 @@ public final class DiaryPreferences {
     public var visiblePrimaryTabs: [DiaryTabID] {
         didSet {
             let raw = visiblePrimaryTabs.map(\.rawValue)
-            defaults.set(raw, forKey: "visiblePrimaryTabs")
+            defaults.set(raw, forKey: "visiblePrimaryTabsV2")
         }
     }
     public var plannerCompletedMap: [Int: Set<String>] {
@@ -200,15 +219,20 @@ public final class DiaryPreferences {
         let rawAccent = defaults.string(forKey: "accentTheme") ?? DiaryAccentTheme.blue.rawValue
         self.accentTheme = DiaryAccentTheme(rawValue: rawAccent) ?? .blue
 
+        let rawGlass = defaults.string(forKey: "glassAppearance") ?? DiaryGlassAppearance.system.rawValue
+        self.glassAppearance = DiaryGlassAppearance(rawValue: rawGlass) ?? .system
+
         self.biometricLockEnabled = defaults.object(forKey: "biometricLockEnabled") as? Bool ?? false
         self.showLiveLessonAccessory = defaults.object(forKey: "showLiveLessonAccessory") as? Bool ?? true
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")
 
-        if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabs") {
-            let parsed = rawTabs.compactMap(DiaryTabID.init(rawValue:)).filter(\.canHide)
-            self.visiblePrimaryTabs = parsed.isEmpty ? [.diary, .grades, .schedule, .food] : parsed
+        if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabsV2") {
+            let parsed = rawTabs.compactMap(DiaryTabID.init(rawValue:))
+            var ordered = parsed.contains(.diary) ? parsed : ([.diary] + parsed)
+            if ordered.isEmpty { ordered = DiaryTabID.allCases }
+            self.visiblePrimaryTabs = ordered
         } else {
-            self.visiblePrimaryTabs = [.diary, .grades, .schedule, .food]
+            self.visiblePrimaryTabs = DiaryTabID.allCases
         }
 
         if let data = defaults.data(forKey: "plannerCompletedMap"),
@@ -250,14 +274,15 @@ public final class DiaryPreferences {
     }
 
     public func isTabVisible(_ tab: DiaryTabID) -> Bool {
-        tab == .more || visiblePrimaryTabs.contains(tab)
+        tab == .diary || visiblePrimaryTabs.contains(tab)
     }
 
     public func setTabVisible(_ tab: DiaryTabID, visible: Bool) {
         guard tab.canHide else { return }
         if visible {
             if !visiblePrimaryTabs.contains(tab) {
-                visiblePrimaryTabs.append(tab)
+                let desired = Set(visiblePrimaryTabs + [tab])
+                visiblePrimaryTabs = DiaryTabID.allCases.filter { desired.contains($0) }
             }
         } else {
             visiblePrimaryTabs.removeAll { $0 == tab }

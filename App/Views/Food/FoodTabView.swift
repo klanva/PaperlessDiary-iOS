@@ -1,11 +1,19 @@
 import SwiftUI
 import DiaryCore
 
+/// Apple Wallet-inspired Food & School Turnstile view with rich cobalt pass card,
+/// clear Liquid Glass transfer CTA, categorized purchases, and turnstile timeline.
 struct FoodTabView: View {
     let vm: AppViewModel
     var embedInNavigationStack: Bool = true
 
     @State private var showTransferSheet = false
+
+    private var totalBalance: Decimal {
+        vm.foodAccounts.reduce(Decimal.zero) { acc, item in
+            acc + (item.numericBalance ?? .zero)
+        }
+    }
 
     var body: some View {
         if embedInNavigationStack {
@@ -19,52 +27,66 @@ struct FoodTabView: View {
 
     private var foodContent: some View {
         List {
+            // Apple Wallet Hero Pass Card
             Section {
                 if vm.foodAccounts.isEmpty {
                     if vm.isLoadingFood {
-                        ProgressView("Загружаем счета…")
+                        HStack {
+                            Spacer()
+                            ProgressView("Загружаем школьную карту…")
+                                .padding(.vertical, 28)
+                            Spacer()
+                        }
                     } else {
-                        Text("Счета питания не найдены")
-                            .foregroundStyle(.secondary)
+                        ContentUnavailableView(
+                            "Счета питания не найдены",
+                            systemImage: "creditcard",
+                            description: Text("Потяните вниз для обновления данных")
+                        )
+                        .padding(.vertical, 16)
                     }
                 } else {
+                    appleWalletPassCard
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
+
+            if !vm.foodAccounts.isEmpty {
+                Section("Кошельки") {
                     ForEach(vm.foodAccounts) { account in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
+                        let style = walletIconStyle(for: account.displayTitle)
+                        HStack(spacing: 12) {
+                            Image(systemName: style.symbol)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(style.color.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(account.displayTitle)
                                     .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
                                 if !account.customerName.isEmpty {
                                     Text(account.customerName)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                             }
-                            Spacer()
+
+                            Spacer(minLength: 8)
+
                             Text("\(formatMoney(account.balanceText)) ₽")
-                                .font(.headline.bold())
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(.primary)
+                                .fixedSize()
                         }
                         .padding(.vertical, 2)
                     }
-
-                    if vm.foodAccounts.count >= 2 {
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            showTransferSheet = true
-                        } label: {
-                            Label("Перевод между счетами", systemImage: "arrow.left.arrow.right")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .adaptiveGlassButton(prominent: true)
-                        .controlSize(.regular)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    }
                 }
-            } header: {
-                Text("Школьное питание")
             }
 
             Section("История покупок") {
@@ -73,24 +95,39 @@ struct FoodTabView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(vm.foodSales) { sale in
-                        HStack(alignment: .top) {
+                        let cat = mealCategoryStyle(for: sale.productName)
+                        HStack(alignment: .center, spacing: 12) {
+                            Image(systemName: cat.symbol)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(cat.color)
+                                .frame(width: 34, height: 34)
+                                .background(cat.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(sale.productName)
                                     .font(.subheadline.weight(.medium))
-                                HStack(spacing: 6) {
+                                    .lineLimit(2)
+
+                                HStack(spacing: 5) {
                                     Text(sale.dateCreation)
                                     if !sale.accountName.isEmpty {
                                         Text("· \(sale.accountName)")
+                                            .lineLimit(1)
                                     }
                                 }
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             }
-                            Spacer()
-                            Text("-\(formatMoney(sale.sum)) ₽")
-                                .font(.subheadline.weight(.semibold))
+
+                            Spacer(minLength: 8)
+
+                            Text("−\(formatMoney(sale.sum)) ₽")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
+                                .foregroundStyle(.primary)
+                                .fixedSize()
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -102,32 +139,38 @@ struct FoodTabView: View {
                 } else {
                     ForEach(vm.gatewayEvents) { event in
                         let isExit = event.direction.lowercased().contains("out") || event.direction.lowercased().contains("выход")
-                        HStack {
+                        HStack(spacing: 12) {
                             Image(systemName: isExit ? "arrow.up.right.circle.fill" : "arrow.down.left.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(isExit ? .orange : .green)
-                            Text(isExit ? "Выход" : "Вход")
+
+                            Text(isExit ? "Вышел из школы" : "Вошёл в школу")
                                 .font(.subheadline.weight(.medium))
-                            Spacer()
+
+                            Spacer(minLength: 8)
+
                             Text(event.datetime)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, 1)
                     }
                 }
             }
         }
-        .adaptiveSoftScrollEdge(.top)
+        .listStyle(.insetGrouped)
+        .adaptiveSoftScrollEdge(.vertical)
         .navigationTitle("Питание")
         .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
         .toolbar {
-            if embedInNavigationStack {
-                StudentHeaderToolbar(vm: vm)
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Обновить", systemImage: "arrow.clockwise") {
                     vm.haptics.trigger(.tap)
                     Task { await vm.refreshFoodNow() }
                 }
+            }
+            if embedInNavigationStack {
+                StudentHeaderToolbar(vm: vm)
             }
         }
         .refreshable {
@@ -139,18 +182,174 @@ struct FoodTabView: View {
         }
     }
 
-    private func formatMoney(_ raw: String) -> String {
-        let clean = raw.replacingOccurrences(of: "\u{00A0}", with: "")
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        guard let dec = Decimal(string: clean) else { return raw }
+    // MARK: - Apple Wallet Pass Card
+
+    private var appleWalletPassCard: some View {
+        ZStack(alignment: .topTrailing) {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.10, green: 0.19, blue: 0.46),
+                            Color(red: 0.16, green: 0.34, blue: 0.72),
+                            Color(red: 0.08, green: 0.14, blue: 0.34)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+            // Subtle Apple Card metallic sheen arc
+            Circle()
+                .fill(Color.white.opacity(0.08))
+                .frame(width: 210, height: 210)
+                .offset(x: 75, y: -85)
+                .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "creditcard.fill")
+                            .font(.caption.weight(.bold))
+                        Text("ШКОЛЬНАЯ КАРТА")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .tracking(0.8)
+                    }
+                    .foregroundStyle(.white.opacity(0.82))
+
+                    Spacer()
+
+                    Image(systemName: "wave.3.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Общий баланс")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.72))
+                    Text("\(formatDecimalMoney(totalBalance)) ₽")
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.white)
+                }
+
+                if vm.foodAccounts.count > 1 {
+                    FlowWrapStack(spacing: 6) {
+                        ForEach(vm.foodAccounts) { acc in
+                            Text("\(acc.displayTitle) · \(formatMoney(acc.balanceText)) ₽")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                        }
+                    }
+                }
+
+                HStack(alignment: .bottom, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let student = vm.selectedStudent {
+                            Text(student.shortName)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if !student.institutionName.isEmpty {
+                                Text(student.institutionName)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if vm.foodAccounts.count >= 2 {
+                        Button {
+                            vm.haptics.trigger(.tap)
+                            showTransferSheet = true
+                        } label: {
+                            Label("Перевести", systemImage: "arrow.left.arrow.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.plain)
+                        .floatingGlassClearCapsule(interactive: true)
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+        }
+    }
+
+    // MARK: - Formatting & Smart Category Icons
+
+    private func walletIconStyle(for title: String) -> (symbol: String, color: Color) {
+        let low = title.lowercased()
+        if low.contains("горяч") || low.contains("основ") {
+            return ("fork.knife", .orange)
+        }
+        if low.contains("буфет") || low.contains("доп") {
+            return ("cup.and.saucer.fill", .teal)
+        }
+        return ("wallet.bifold.fill", .indigo)
+    }
+
+    private func mealCategoryStyle(for name: String) -> (symbol: String, color: Color) {
+        let low = name.lowercased()
+        if low.contains("чай") || low.contains("кофе") || low.contains("сок") || low.contains("вода") || low.contains("компот") || low.contains("напит") || low.contains("какао") || low.contains("морс") {
+            return ("cup.and.saucer.fill", .teal)
+        }
+        if low.contains("суп") || low.contains("борщ") || low.contains("обед") || low.contains("завтрак") || low.contains("горяч") || low.contains("котлет") || low.contains("плов") || low.contains("макарон") || low.contains("каша") || low.contains("гуляш") {
+            return ("fork.knife", .orange)
+        }
+        if low.contains("бул") || low.contains("пирож") || low.contains("пицц") || low.contains("ватруш") || low.contains("круас") || low.contains("выпеч") || low.contains("сосиск") || low.contains("сэндвич") || low.contains("слойк") {
+            return ("takeoutbag.and.cup.and.straw.fill", .amberOrOrange)
+        }
+        if low.contains("салат") || low.contains("яблок") || low.contains("фрукт") || low.contains("овощ") {
+            return ("leaf.fill", .green)
+        }
+        return ("bag.fill", .indigo)
+    }
+
+    private func formatDecimalMoney(_ dec: Decimal) -> String {
         let nf = NumberFormatter()
         nf.numberStyle = .decimal
         nf.minimumFractionDigits = 2
         nf.maximumFractionDigits = 2
         nf.decimalSeparator = ","
         nf.groupingSeparator = " "
-        return nf.string(from: NSDecimalNumber(decimal: dec)) ?? raw
+        return nf.string(from: NSDecimalNumber(decimal: dec)) ?? "0,00"
+    }
+
+    private func formatMoney(_ raw: String) -> String {
+        let clean = raw.replacingOccurrences(of: "\u{00A0}", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: ",", with: ".")
+        guard let dec = Decimal(string: clean) else { return raw }
+        return formatDecimalMoney(dec)
+    }
+}
+
+private extension Color {
+    static var amberOrOrange: Color {
+        Color(red: 0.90, green: 0.56, blue: 0.14)
     }
 }
 

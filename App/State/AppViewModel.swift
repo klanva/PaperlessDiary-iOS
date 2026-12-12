@@ -45,8 +45,21 @@ public final class AppViewModel {
     public var loginError: String?
     public var activeTab: DiaryTabID = .diary
     public var showPlannerModal = false
+    public var showSettingsSheet = false
     public var globalBannerError: String?
     public var isRefreshingAll = false
+
+    public var studentMonogram: String {
+        guard let s = selectedStudent else { return "Д" }
+        let f = s.firstName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)
+        let l = s.surname.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)
+        let combined = "\(f)\(l)".uppercased()
+        return combined.isEmpty ? "Д" : combined
+    }
+
+    public var tomorrowRemainingCount: Int {
+        latestSnapshot?.tomorrowRemainingCount ?? 0
+    }
 
     // Student Scope
     public var students: [StudentProfile] = []
@@ -449,8 +462,13 @@ public final class AppViewModel {
                 Task { await jumpToDate(date) }
             }
         case .planner:
-            activeTab = .diary
-            showPlannerModal = true
+            if preferences.isTabVisible(.planner) {
+                activeTab = .planner
+                showPlannerModal = false
+            } else {
+                activeTab = .diary
+                showPlannerModal = true
+            }
         case .grades:
             activeTab = .grades
             showPlannerModal = false
@@ -461,7 +479,7 @@ public final class AppViewModel {
             activeTab = .food
             showPlannerModal = false
         case .more:
-            activeTab = .more
+            showSettingsSheet = true
             showPlannerModal = false
         case .toggleLiveActivity:
             activeTab = .schedule
@@ -478,8 +496,13 @@ public final class AppViewModel {
             showPlannerModal = false
             selectedDiaryDate = PlannerEngine.preparationDay(sections: diarySections)
         case "com.andrewbpc.paperlessdiary.planner":
-            activeTab = .diary
-            showPlannerModal = true
+            if preferences.isTabVisible(.planner) {
+                activeTab = .planner
+                showPlannerModal = false
+            } else {
+                activeTab = .diary
+                showPlannerModal = true
+            }
         case "com.andrewbpc.paperlessdiary.grades":
             activeTab = .grades
             showPlannerModal = false

@@ -16,13 +16,16 @@ struct MainTabView: View {
         ZStack(alignment: .bottom) {
             TabView(selection: $vm.activeTab) {
                 ForEach(prefs.visiblePrimaryTabs) { tab in
-                    Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                        tabContent(for: tab)
+                    if tab == .planner {
+                        Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                            HomeworkPlannerView(vm: vm, embedInNavigationStack: true, isModal: false)
+                        }
+                        .badge(vm.tomorrowRemainingCount)
+                    } else {
+                        Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                            tabContent(for: tab)
+                        }
                     }
-                }
-
-                Tab(DiaryTabID.more.title, systemImage: DiaryTabID.more.systemImage, value: DiaryTabID.more) {
-                    MoreAndSettingsView(vm: vm)
                 }
             }
             .adaptiveTabBarMinimize()
@@ -65,9 +68,13 @@ struct MainTabView: View {
         .quickLookPreview($vm.downloadedPreviewURL)
         .sheet(isPresented: $vm.showPlannerModal) {
             NavigationStack {
-                HomeworkPlannerView(vm: vm)
+                HomeworkPlannerView(vm: vm, embedInNavigationStack: false, isModal: true)
             }
             .adaptiveSheetChrome(detents: [.large])
+        }
+        .sheet(isPresented: $vm.showSettingsSheet) {
+            MoreAndSettingsView(vm: vm)
+                .adaptiveSheetChrome(detents: [.large])
         }
         .alert("Вложение", isPresented: Binding(
             get: { vm.attachmentError != nil },
@@ -78,8 +85,8 @@ struct MainTabView: View {
             Text(vm.attachmentError ?? "")
         }
         .onChange(of: prefs.visiblePrimaryTabs) { _, newTabs in
-            if vm.activeTab != .more && !newTabs.contains(vm.activeTab) {
-                vm.activeTab = newTabs.first ?? .more
+            if !newTabs.contains(vm.activeTab) {
+                vm.activeTab = newTabs.first ?? .diary
             }
         }
     }
@@ -88,21 +95,21 @@ struct MainTabView: View {
     private func tabContent(for tab: DiaryTabID) -> some View {
         switch tab {
         case .diary: DiaryTabView(vm: vm)
+        case .planner: HomeworkPlannerView(vm: vm, embedInNavigationStack: true, isModal: false)
         case .grades: GradesTabView(vm: vm)
         case .schedule: ScheduleTabView(vm: vm)
         case .food: FoodTabView(vm: vm)
-        case .more: MoreAndSettingsView(vm: vm)
         }
     }
 }
 
-/// Minimal shared toolbar for switching students across root screens.
+/// Apple Health / App Store-style profile monogram button + optional multi-student switcher.
 struct StudentHeaderToolbar: ToolbarContent {
     let vm: AppViewModel
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            if vm.students.count > 1 {
+        if vm.students.count > 1 {
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     ForEach(vm.students) { student in
                         Button {
@@ -124,11 +131,21 @@ struct StudentHeaderToolbar: ToolbarContent {
                     }
                 }
                 .accessibilityLabel("Выбор ученика")
-            } else if let name = vm.selectedStudent?.firstName {
-                Text(name)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
             }
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                vm.haptics.trigger(.tap)
+                vm.showSettingsSheet = true
+            } label: {
+                Text(vm.studentMonogram)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 30, height: 30)
+                    .background(Color.accentColor.opacity(0.14), in: Circle())
+            }
+            .accessibilityLabel("Профиль и настройки")
         }
     }
 }

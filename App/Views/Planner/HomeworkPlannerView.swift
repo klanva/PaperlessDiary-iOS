@@ -9,6 +9,9 @@ private enum PlannerPeriodMode: String, CaseIterable, Identifiable {
 
 struct HomeworkPlannerView: View {
     let vm: AppViewModel
+    var embedInNavigationStack: Bool = true
+    var isModal: Bool = false
+
     @Environment(\.dismiss) private var dismiss
 
     @State private var mode: PlannerPeriodMode = .day
@@ -32,9 +35,19 @@ struct HomeworkPlannerView: View {
     }
 
     var body: some View {
+        if embedInNavigationStack {
+            NavigationStack {
+                plannerContent
+            }
+        } else {
+            plannerContent
+        }
+    }
+
+    private var plannerContent: some View {
         @Bindable var prefs = vm.preferences
 
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             Picker("Режим плана", selection: $mode) {
                 ForEach(PlannerPeriodMode.allCases) { m in
                     Text(m.rawValue).tag(m)
@@ -42,7 +55,7 @@ struct HomeworkPlannerView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, 6)
 
             if mode == .day {
                 plannerDayRibbon
@@ -53,10 +66,12 @@ struct HomeworkPlannerView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("План ДЗ")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Готово") { dismiss() }
+            if isModal {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -82,6 +97,9 @@ struct HomeworkPlannerView: View {
                     Label("Фильтр", systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
+            if embedInNavigationStack && !isModal {
+                StudentHeaderToolbar(vm: vm)
+            }
         }
         .onAppear {
             if !initializedDay {
@@ -91,6 +109,7 @@ struct HomeworkPlannerView: View {
         }
     }
 
+    // Apple Calendar-style circular day strip
     private var plannerDayRibbon: some View {
         ScrollView(.horizontal) {
             GlassControlGroup(spacing: 8) {
@@ -103,37 +122,35 @@ struct HomeworkPlannerView: View {
                                 selectedDay = day.date
                             }
                         } label: {
-                            VStack(spacing: 3) {
-                                Text(day.date.ruWeekdayShort)
-                                    .font(.caption)
-                                    .foregroundStyle(isSelected ? .white.opacity(0.92) : .secondary)
-                                Text("\(day.date.day)")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(isSelected ? .white : .primary)
-                                Text(day.remainingCount == 0 ? "✓" : "\(day.remainingCount)")
-                                    .font(.caption2.bold())
-                                    .contentTransition(.numericText())
-                                    .foregroundStyle(isSelected ? .white : (day.remainingCount == 0 ? .green : Color.accentColor))
-                            }
-                            .frame(width: 48, height: 56)
-                            .background {
-                                if !isSelected {
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color(.secondarySystemGroupedBackground))
+                            VStack(spacing: 4) {
+                                Text(day.date.ruWeekdayShort.uppercased())
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+
+                                ZStack {
+                                    Text("\(day.date.day)")
+                                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                                        .foregroundStyle(isSelected ? .white : .primary)
                                 }
+                                .frame(width: 38, height: 38)
+                                .modifier(ConditionalGlassCapsuleSelection(
+                                    isSelected: isSelected,
+                                    id: "plannerSelectedDay",
+                                    namespace: plannerDayNamespace
+                                ))
+
+                                Text(day.remainingCount == 0 ? "✓" : "\(day.remainingCount)")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .contentTransition(.numericText())
+                                    .foregroundStyle(day.remainingCount == 0 ? .green : Color.accentColor)
                             }
-                            .modifier(ConditionalGlassRoundedSelection(
-                                isSelected: isSelected,
-                                cornerRadius: 12,
-                                id: "plannerSelectedDay",
-                                namespace: plannerDayNamespace
-                            ))
+                            .frame(width: 48, height: 70)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.vertical, 6)
             }
         }
         .scrollIndicators(.hidden)
@@ -144,7 +161,7 @@ struct HomeworkPlannerView: View {
         if let summary = activeDaySummary {
             List {
                 Section {
-                    progressHeader(for: summary)
+                    appleRemindersHeroHeader(for: summary)
                 }
 
                 if summary.tasks.isEmpty {
@@ -154,7 +171,7 @@ struct HomeworkPlannerView: View {
                             .padding(.vertical, 24)
                     }
                 } else {
-                    Section("Задания на день") {
+                    Section("Задания на \(summary.date.ruShortDateTitle)") {
                         ForEach(summary.tasks) { item in
                             PlannerTaskRow(
                                 item: item,
@@ -193,7 +210,7 @@ struct HomeworkPlannerView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .adaptiveSoftScrollEdge(.top)
+            .adaptiveSoftScrollEdge(.vertical)
         } else {
             ContentUnavailableView(
                 "Заданий на этот день нет",
@@ -261,34 +278,42 @@ struct HomeworkPlannerView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
-                .adaptiveSoftScrollEdge(.top)
+                .adaptiveSoftScrollEdge(.vertical)
             }
         }
     }
 
-    private func progressHeader(for summary: PlannerDaySummary) -> some View {
+    private func appleRemindersHeroHeader(for summary: PlannerDaySummary) -> some View {
         let fraction = summary.totalCount > 0 ? Double(summary.completedCount) / Double(summary.totalCount) : 1.0
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(summary.date.ruWeekdayName), \(summary.date.ruShortDateTitle)")
-                        .font(.headline)
-                    Text("Осталось \(summary.remainingCount) из \(summary.totalCount)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                }
-                Spacer()
+        let ringColor: Color = summary.remainingCount == 0 ? .green : Color.accentColor
+
+        return HStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .stroke(ringColor.opacity(0.16), lineWidth: 7)
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(ringColor.gradient, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.spring(duration: 0.45), value: fraction)
                 Text("\(Int((fraction * 100).rounded()))%")
-                    .font(.title3.bold())
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                    .foregroundStyle(summary.remainingCount == 0 ? .green : Color.accentColor)
             }
-            ProgressView(value: fraction)
-                .tint(summary.remainingCount == 0 ? .green : Color.accentColor)
+            .frame(width: 56, height: 56)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(summary.date.ruWeekdayName), \(summary.date.ruShortDateTitle)")
+                    .font(.headline)
+                Text(summary.remainingCount == 0 ? "Всё выполнено — можно отдыхать" : "Осталось \(summary.remainingCount) из \(summary.totalCount)")
+                    .font(.subheadline)
+                    .foregroundStyle(summary.remainingCount == 0 ? .green : .secondary)
+                    .contentTransition(.numericText())
+            }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 }
 
@@ -301,7 +326,7 @@ private struct PlannerTaskRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: onToggle) {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 11) {
                     Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                         .foregroundStyle(item.isCompleted ? .green : Color.accentColor)
@@ -337,7 +362,7 @@ private struct PlannerTaskRow: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.leading, 30)
+                .padding(.leading, 32)
             }
         }
         .padding(.vertical, 4)

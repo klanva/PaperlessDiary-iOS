@@ -7,7 +7,9 @@ struct DiaryTabView: View {
 
     @State private var showDatePickerSheet = false
     @State private var pickerDate: Date = CalendarDay.today.toDate()
+    @State private var selectedLessonDetail: LessonDetailSheetContext?
     @Namespace private var dateRibbonNamespace
+    @Namespace private var sheetMorphNamespace
 
     private var currentSection: HomeworkDaySection? {
         vm.diarySections.first(where: { $0.date == vm.selectedDiaryDate }) ?? vm.diarySections.first
@@ -69,6 +71,7 @@ struct DiaryTabView: View {
                     pickerDate = vm.selectedDiaryDate.toDate()
                     showDatePickerSheet = true
                 }
+                .adaptiveZoomTransitionSource("calendarSheet", in: sheetMorphNamespace)
 
                 Menu {
                     Toggle("ДЗ к следующему уроку", isOn: $prefs.isTransferHwEnabled)
@@ -87,7 +90,7 @@ struct DiaryTabView: View {
                 }
             }
             if embedInNavigationStack {
-                StudentHeaderToolbar(vm: vm)
+                StudentHeaderToolbar(vm: vm, tab: .diary)
             }
         }
         .onChange(of: prefs.isTransferHwEnabled) { _, newValue in
@@ -132,6 +135,12 @@ struct DiaryTabView: View {
                 }
             }
             .adaptiveSheetChrome(detents: [.medium, .large])
+            .adaptiveZoomSheetTransition(sourceID: "calendarSheet", in: sheetMorphNamespace)
+        }
+        .sheet(item: $selectedLessonDetail) { ctx in
+            LessonDetailSheet(context: ctx, vm: vm)
+                .adaptiveSheetChrome(detents: [.medium, .large])
+                .adaptiveZoomSheetTransition(sourceID: ctx.id, in: sheetMorphNamespace)
         }
     }
 
@@ -171,6 +180,7 @@ struct DiaryTabView: View {
                                 let isSelected = sec.date == vm.selectedDiaryDate
                                 let isToday = sec.date == .today
                                 let realCount = sec.items.filter { !$0.isPlaceholder }.count
+                                let hasGrades = sec.items.contains { !$0.estimates.isEmpty }
 
                                 Button {
                                     vm.haptics.trigger(.navigation)
@@ -202,9 +212,17 @@ struct DiaryTabView: View {
                                             }
                                         }
 
-                                        Circle()
-                                            .fill(realCount > 0 ? Color.accentColor.opacity(isSelected ? 0.9 : 0.45) : Color.clear)
-                                            .frame(width: 5, height: 5)
+                                        HStack(spacing: 3) {
+                                            Circle()
+                                                .fill(realCount > 0 ? Color.accentColor.opacity(isSelected ? 0.9 : 0.5) : Color.clear)
+                                                .frame(width: 5, height: 5)
+                                            if hasGrades {
+                                                Circle()
+                                                    .fill(Color(red: 0.12, green: 0.65, blue: 0.34))
+                                                    .frame(width: 5, height: 5)
+                                            }
+                                        }
+                                        .frame(height: 5)
                                     }
                                     .frame(width: 46, height: 68)
                                 }
@@ -265,12 +283,24 @@ struct DiaryTabView: View {
                         let daySlots = slotsForDate(sec.date)
                         ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, card in
                             let matchedSlot = matchSlot(for: card, in: daySlots)
+                            let detailCtx = LessonDetailSheetContext(
+                                card: card,
+                                sectionDate: sec.date,
+                                startTime: matchedSlot?.startTimeLabel,
+                                endTime: matchedSlot?.endTimeLabel
+                            )
                             TimelineHomeworkRow(
                                 card: card,
                                 sectionDate: sec.date,
                                 startTime: matchedSlot?.startTimeLabel,
                                 isLast: idx == visibleItems.count - 1,
-                                vm: vm
+                                vm: vm,
+                                zoomSourceID: detailCtx.id,
+                                zoomNamespace: sheetMorphNamespace,
+                                onOpenDetail: {
+                                    vm.haptics.trigger(.tap)
+                                    selectedLessonDetail = detailCtx
+                                }
                             )
                             .padding(.horizontal, 16)
                         }
@@ -364,11 +394,9 @@ struct DiaryTabView: View {
                             .contentTransition(.numericText())
                             .foregroundStyle(doneCards == total ? .green : .primary)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color(.secondarySystemGroupedBackground), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .adaptiveGlassButton(prominent: false)
+                .buttonBorderShape(.capsule)
             }
         }
     }
@@ -428,9 +456,13 @@ private struct TimelineHomeworkRow: View {
     let startTime: String?
     let isLast: Bool
     let vm: AppViewModel
+    let zoomSourceID: String
+    let zoomNamespace: Namespace.ID
+    let onOpenDetail: () -> Void
 
     var body: some View {
         let isDone = vm.isDiaryCardCompleted(card, on: sectionDate)
+        let vis = SubjectVisuals.visual(for: card.subject)
 
         HStack(alignment: .top, spacing: 10) {
             // Left Structured-style time & vertical rail column
@@ -451,7 +483,7 @@ private struct TimelineHomeworkRow: View {
                 }
 
                 Circle()
-                    .fill(isDone ? Color.green : (card.isPlaceholder ? Color.secondary.opacity(0.3) : Color.accentColor))
+                    .fill(isDone ? Color.green : (card.isPlaceholder ? Color.secondary.opacity(0.3) : vis.color))
                     .frame(width: 8, height: 8)
 
                 if !isLast {
@@ -464,9 +496,11 @@ private struct TimelineHomeworkRow: View {
             .frame(width: 40)
             .padding(.top, 10)
 
-            // Right clean Apple inset card
+            // Right clean Apple inset card (tappable -> zoom morph into LessonDetailSheet)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 8) {
+                    SubjectIconBadge(subjectName: card.subject, size: 28)
+
                     Text(card.subject)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(card.isPlaceholder ? .secondary : .primary)
@@ -573,7 +607,10 @@ private struct TimelineHomeworkRow: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .onTapGesture(perform: onOpenDetail)
+            .adaptiveZoomTransitionSource(zoomSourceID, in: zoomNamespace)
             .contextMenu {
                 if !card.isPlaceholder {
                     let copyable = HomeworkTextFormatter.copyableText(for: card)

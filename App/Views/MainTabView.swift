@@ -4,6 +4,7 @@ import QuickLook
 
 struct MainTabView: View {
     @Bindable var vm: AppViewModel
+    @Namespace private var profileMorphNamespace
 
     private var bellDates: [Date] {
         SharedDiarySnapshotStore.bellBoundaryDates(from: vm.latestSnapshot?.todayLessons ?? [])
@@ -49,6 +50,7 @@ struct MainTabView: View {
                 vm.haptics.trigger(.navigation)
                 vm.dismissCopyToastImmediately()
             }
+            .environment(\.profileMorphNamespace, profileMorphNamespace)
 
             // Top Apple-native floating status / toast pills (zero overlap with bottom Liquid Glass Tab Bar)
             VStack(spacing: 8) {
@@ -112,6 +114,10 @@ struct MainTabView: View {
         .sheet(isPresented: $vm.showSettingsSheet) {
             MoreAndSettingsView(vm: vm)
                 .adaptiveSheetChrome(detents: [.large])
+                .adaptiveZoomSheetTransition(
+                    sourceID: "profile_\(vm.activeTab.rawValue)",
+                    in: profileMorphNamespace
+                )
         }
         .alert("Вложение", isPresented: Binding(
             get: { vm.attachmentError != nil },
@@ -150,6 +156,8 @@ struct MainTabView: View {
 /// iOS 26/27 Liquid Glass toolbar platter, plus optional multi-student switcher.
 struct StudentHeaderToolbar: ToolbarContent {
     let vm: AppViewModel
+    var tab: DiaryTabID = .diary
+    @Environment(\.profileMorphNamespace) private var profileMorphNamespace
 
     var body: some ToolbarContent {
         if vm.students.count > 1 {
@@ -187,6 +195,7 @@ struct StudentHeaderToolbar: ToolbarContent {
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.accentColor)
             }
+            .adaptiveZoomTransitionSource("profile_\(tab.rawValue)", in: profileMorphNamespace)
             .accessibilityLabel("Профиль и настройки")
         }
     }

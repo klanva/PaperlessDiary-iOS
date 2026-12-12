@@ -68,6 +68,7 @@ struct SubjectDetailView: View {
     @State private var selectedPointIndex: Int?
     @State private var showCalculator = false
     @State private var showCorrection = false
+    @Namespace private var sheetMorphNamespace
 
     private var useWeights: Bool { vm.preferences.isUsedWeight }
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
@@ -107,40 +108,51 @@ struct SubjectDetailView: View {
                         interactiveStocksChart(accent: accent)
                     }
 
-                    HStack(spacing: 10) {
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            showCalculator = true
-                        } label: {
-                            Label("Калькулятор", systemImage: "plus.forwardslash.minus")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .adaptiveGlassButton(prominent: false)
+                    GlassControlGroup(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                vm.haptics.trigger(.tap)
+                                showCalculator = true
+                            } label: {
+                                Label("Калькулятор", systemImage: "plus.forwardslash.minus")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .adaptiveGlassButton(prominent: false)
+                            .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
 
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            showCorrection = true
-                        } label: {
-                            Label("Исправить", systemImage: "wand.and.stars")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
+                            Button {
+                                vm.haptics.trigger(.tap)
+                                showCorrection = true
+                            } label: {
+                                Label("Исправить", systemImage: "wand.and.stars")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .adaptiveGlassButton(prominent: true)
+                            .adaptiveZoomTransitionSource("corrSheet", in: sheetMorphNamespace)
                         }
-                        .adaptiveGlassButton(prominent: true)
                     }
                     .padding(.top, 2)
                 }
                 .padding(.vertical, 6)
             }
 
-            // Section 2: Apple Health Proportional Grade Breakdown
+            // Section 2: Quick Action Plan to Reach Target Grade
+            if let avg = currentAverage, avg + 1e-6 < thresholds.minForFive, !summary.evaluatedMarks.isEmpty {
+                Section("План до следующей оценки") {
+                    quickTargetPlanCard(currentAvg: avg)
+                }
+            }
+
+            // Section 3: Apple Health Proportional Grade Breakdown
             if !summary.evaluatedMarks.isEmpty {
                 Section("Распределение оценок") {
                     distributionCard
                 }
             }
 
-            // Section 3: Chronological Marks History
+            // Section 4: Chronological Marks History
             Section("Оценки (\(summary.evaluatedMarks.count))") {
                 if summary.evaluatedMarks.isEmpty {
                     Text("Оценок по предмету пока нет")
@@ -187,6 +199,16 @@ struct SubjectDetailView: View {
                     }
                 }
             }
+
+            Section("Уроки") {
+                NavigationLink {
+                    SubjectHistoryView(vm: vm, initialSubjectName: summary.subjectName)
+                        .navigationTitle(summary.subjectName)
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    Label("История тем и ДЗ по предмету", systemImage: "books.vertical")
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .adaptiveSoftScrollEdge(.vertical)
@@ -205,6 +227,7 @@ struct SubjectDetailView: View {
                 haptics: vm.haptics
             )
             .adaptiveSheetChrome(detents: [.large])
+            .adaptiveZoomSheetTransition(sourceID: "calcSheet", in: sheetMorphNamespace)
         }
         .sheet(isPresented: $showCorrection) {
             GradeCorrectionSheet(
@@ -214,6 +237,7 @@ struct SubjectDetailView: View {
                 haptics: vm.haptics
             )
             .adaptiveSheetChrome(detents: [.large])
+            .adaptiveZoomSheetTransition(sourceID: "corrSheet", in: sheetMorphNamespace)
         }
     }
 
@@ -221,21 +245,24 @@ struct SubjectDetailView: View {
 
     private func heroHeader(displayedAvg: Double?, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                SubjectIconBadge(subjectName: summary.subjectName, size: 42)
+
                 Text(GradeCalculator.formatAverage(displayedAvg))
-                    .font(.system(size: 38, weight: .bold, design: .rounded))
+                    .font(.system(size: 36, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .foregroundStyle(accent)
 
                 if let avg = displayedAvg {
-                    Text("Итог: \(thresholds.roundedGrade(for: avg))")
+                    Text("→ \(thresholds.roundedGrade(for: avg))")
                         .font(.subheadline.bold())
                         .foregroundStyle(accent)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(accent.opacity(0.14), in: Capsule())
                         .contentTransition(.numericText())
+                        .fixedSize()
                 }
 
                 Spacer(minLength: 4)
@@ -367,6 +394,63 @@ struct SubjectDetailView: View {
                     .foregroundStyle(.green)
             }
         }
+    }
+
+    // MARK: - Quick Target Plan Card
+
+    private func quickTargetPlanCard(currentAvg: Double) -> some View {
+        let target = thresholds.suggestedTarget(from: currentAvg)
+        let targetGrade = thresholds.roundedGrade(for: target)
+        let regularNeed = GradeCalculator.countNeeded(
+            currentMarks: summary.evaluatedMarks,
+            addingGrade: 5,
+            workWeight: 1.0,
+            targetAverage: target,
+            useWeights: useWeights
+        )
+        let controlNeed = GradeCalculator.countNeeded(
+            currentMarks: summary.evaluatedMarks,
+            addingGrade: 5,
+            workWeight: 1.5,
+            targetAverage: target,
+            useWeights: useWeights
+        )
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Цель «\(targetGrade)» (\(GradeCalculator.formatAverage(target)))", systemImage: "target")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(GradeColorPalette.color(forGrade: targetGrade))
+                Spacer()
+                Text("+\(GradeCalculator.formatAverage(max(0, target - currentAvg)))")
+                    .font(.caption.monospacedDigit().bold())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 12) {
+                planMetricPill(title: "Обычных «5» (×1)", count: regularNeed)
+                if useWeights {
+                    planMetricPill(title: "Контрольных «5» (×1,5)", count: controlNeed)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func planMetricPill(title: String, count: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(count.map { $0 == 0 ? "Готово" : "\($0) шт." } ?? "> 25")
+                .font(.subheadline.monospacedDigit().bold())
+                .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Apple Health Grade Distribution

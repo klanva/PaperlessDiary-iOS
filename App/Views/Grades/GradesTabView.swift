@@ -2,8 +2,17 @@ import SwiftUI
 import Charts
 import DiaryCore
 
+private enum GradesSortOrder: String, CaseIterable, Identifiable {
+    case alphabetical = "А–Я"
+    case lowestFirst = "Сначала подтянуть"
+    case highestFirst = "Сначала лучшие"
+    case mostMarks = "Больше оценок"
+    var id: String { rawValue }
+}
+
 /// Apple Health + Apple Stocks-inspired Grades overview with circular GPA ring,
-/// inline sparklines, swipe actions, and native push navigation into SubjectDetailView.
+/// smart near-threshold insights, sorting, inline sparklines, swipe actions,
+/// and native push navigation into SubjectDetailView.
 struct GradesTabView: View {
     let vm: AppViewModel
     var embedInNavigationStack: Bool = true
@@ -11,14 +20,65 @@ struct GradesTabView: View {
     @State private var calculatorSubject: SubjectGradesSummary?
     @State private var correctionSubject: SubjectGradesSummary?
     @State private var searchText = ""
+    @State private var sortOrder: GradesSortOrder = .alphabetical
     @Namespace private var periodNamespace
 
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
 
+    private var sortedSubjects: [SubjectGradesSummary] {
+        let useW = vm.preferences.isUsedWeight
+        switch sortOrder {
+        case .alphabetical:
+            return vm.subjectGrades.sorted { $0.subjectName < $1.subjectName }
+        case .lowestFirst:
+            return vm.subjectGrades.sorted {
+                let a = $0.displayedAverage(useWeights: useW) ?? 6.0
+                let b = $1.displayedAverage(useWeights: useW) ?? 6.0
+                return a != b ? a < b : $0.subjectName < $1.subjectName
+            }
+        case .highestFirst:
+            return vm.subjectGrades.sorted {
+                let a = $0.displayedAverage(useWeights: useW) ?? -1.0
+                let b = $1.displayedAverage(useWeights: useW) ?? -1.0
+                return a != b ? a > b : $0.subjectName < $1.subjectName
+            }
+        case .mostMarks:
+            return vm.subjectGrades.sorted {
+                let c0 = $0.evaluatedMarks.count
+                let c1 = $1.evaluatedMarks.count
+                return c0 != c1 ? c0 > c1 : $0.subjectName < $1.subjectName
+            }
+        }
+    }
+
     private var filteredSubjects: [SubjectGradesSummary] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return vm.subjectGrades }
-        return vm.subjectGrades.filter { $0.subjectName.localizedCaseInsensitiveContains(q) }
+        guard !q.isEmpty else { return sortedSubjects }
+        return sortedSubjects.filter { $0.subjectName.localizedCaseInsensitiveContains(q) }
+    }
+
+    /// Subjects within 0.25 points below the next grade boundary (e.g. 4.35–4.59 for a 4.60 school).
+    private var nearThresholdInsights: [(summary: SubjectGradesSummary, targetGrade: Int, neededFives: Int)] {
+        let useW = vm.preferences.isUsedWeight
+        var out: [(SubjectGradesSummary, Int, Int)] = []
+        for s in vm.subjectGrades {
+            guard !s.evaluatedMarks.isEmpty,
+                  let avg = s.displayedAverage(useWeights: useW),
+                  avg + 1e-6 < thresholds.minForFive else { continue }
+            let target = thresholds.suggestedTarget(from: avg)
+            let gap = target - avg
+            guard gap > 0.001 && gap <= 0.28 else { continue }
+            if let needed = GradeCalculator.countNeeded(
+                currentMarks: s.evaluatedMarks,
+                addingGrade: 5,
+                workWeight: 1.0,
+                targetAverage: target,
+                useWeights: useW
+            ), needed > 0 && needed <= 3 {
+                out.append((s, thresholds.roundedGrade(for: target), needed))
+            }
+        }
+        return out.sorted { $0.2 < $1.2 }.prefix(2).map { $0 }
     }
 
     private var overallAverage: Double? {
@@ -58,6 +118,14 @@ struct GradesTabView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Picker("Сортировка", selection: $sortOrder) {
+                        ForEach(GradesSortOrder.allCases) { order in
+                            Text(order.rawValue).tag(order)
+                        }
+                    }
+
+                    Divider()
+
                     Toggle("Учитывать вес оценок", isOn: $prefs.isUsedWeight)
 
                     Picker("Порог оценки «5»", selection: $prefs.gradeRoundingCutoff) {
@@ -88,7 +156,7 @@ struct GradesTabView: View {
                 }
             }
             if embedInNavigationStack {
-                StudentHeaderToolbar(vm: vm)
+                StudentHeaderToolbar(vm: vm, tab: .grades)
             }
         }
         .onChange(of: prefs.isUsedWeight) { _, newValue in
@@ -119,64 +187,98 @@ struct GradesTabView: View {
         }
     }
 
-    // MARK: - Single-Selection Liquid Glass Period Ribbon
+    // MARK: - Native Draggable Liquid Glass Segmented Lens (<=4 periods) / Morphing Ribbon Fallback
 
+    private var segmentedPeriodBinding: Binding<GradesSelectionMode> {
+        Binding(
+            get: {
+                vm.selectedGradeMode ?? vm.periods.first.map { .period($0) } ?? .finalGrades
+            },
+            set: { newMode in
+                guard newMode != vm.selectedGradeMode else { return }
+                Task { await vm.selectGradeMode(newMode) }
+            }
+        )
+    }
+
+    private func shortPeriodLabel(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "четверть", with: "четв.", options: .caseInsensitive)
+            .replacingOccurrences(of: "полугодие", with: "полуг.", options: .caseInsensitive)
+            .replacingOccurrences(of: "триместр", with: "трим.", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @ViewBuilder
     private var periodRibbon: some View {
-        ScrollView(.horizontal) {
-            GlassControlGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(vm.periods) { period in
-                        let mode = GradesSelectionMode.period(period)
-                        let selected = vm.selectedGradeMode == mode
+        if !vm.periods.isEmpty && vm.periods.count <= 4 {
+            Picker("Период", selection: segmentedPeriodBinding) {
+                ForEach(vm.periods) { period in
+                    Text(shortPeriodLabel(period.name))
+                        .tag(GradesSelectionMode.period(period))
+                }
+                Text("Итог")
+                    .tag(GradesSelectionMode.finalGrades)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        } else {
+            ScrollView(.horizontal) {
+                GlassControlGroup(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(vm.periods) { period in
+                            let mode = GradesSelectionMode.period(period)
+                            let selected = vm.selectedGradeMode == mode
+                            Button {
+                                Task { await vm.selectGradeMode(mode) }
+                            } label: {
+                                Text(period.name)
+                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 8)
+                                    .foregroundStyle(selected ? .white : .primary)
+                                    .background {
+                                        if !selected {
+                                            Capsule().fill(Color(.secondarySystemGroupedBackground))
+                                        }
+                                    }
+                                    .modifier(ConditionalGlassCapsuleSelection(
+                                        isSelected: selected,
+                                        id: "selectedGradePeriod",
+                                        namespace: periodNamespace
+                                    ))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        let finalSelected = vm.selectedGradeMode == .finalGrades
                         Button {
-                            Task { await vm.selectGradeMode(mode) }
+                            Task { await vm.selectGradeMode(.finalGrades) }
                         } label: {
-                            Text(period.name)
-                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                            Text("Итоговые")
+                                .font(.subheadline.weight(finalSelected ? .semibold : .regular))
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 8)
-                                .foregroundStyle(selected ? .white : .primary)
+                                .foregroundStyle(finalSelected ? .white : .primary)
                                 .background {
-                                    if !selected {
+                                    if !finalSelected {
                                         Capsule().fill(Color(.secondarySystemGroupedBackground))
                                     }
                                 }
                                 .modifier(ConditionalGlassCapsuleSelection(
-                                    isSelected: selected,
+                                    isSelected: finalSelected,
                                     id: "selectedGradePeriod",
                                     namespace: periodNamespace
                                 ))
                         }
                         .buttonStyle(.plain)
                     }
-
-                    let finalSelected = vm.selectedGradeMode == .finalGrades
-                    Button {
-                        Task { await vm.selectGradeMode(.finalGrades) }
-                    } label: {
-                        Text("Итоговые")
-                            .font(.subheadline.weight(finalSelected ? .semibold : .regular))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(finalSelected ? .white : .primary)
-                            .background {
-                                if !finalSelected {
-                                    Capsule().fill(Color(.secondarySystemGroupedBackground))
-                                }
-                            }
-                            .modifier(ConditionalGlassCapsuleSelection(
-                                isSelected: finalSelected,
-                                id: "selectedGradePeriod",
-                                namespace: periodNamespace
-                            ))
-                    }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
             }
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
     }
 
     // MARK: - Apple Health + Stocks List
@@ -201,6 +303,39 @@ struct GradesTabView: View {
                     if searchText.isEmpty, let overall = overallAverage {
                         Section {
                             appleHealthHeroCard(overall: overall)
+                        }
+                    }
+
+                    if searchText.isEmpty, !nearThresholdInsights.isEmpty {
+                        Section("Рядом с порогом") {
+                            ForEach(nearThresholdInsights, id: \.summary.id) { item in
+                                NavigationLink {
+                                    SubjectDetailView(summary: item.summary, vm: vm)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        SubjectIconBadge(subjectName: item.summary.subjectName, size: 32)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.summary.subjectName)
+                                                .font(.subheadline.weight(.semibold))
+                                                .lineLimit(1)
+                                            Text("До «\(item.targetGrade)» нужна \(item.neededFives == 1 ? "1 пятёрка" : "\(item.neededFives) пятёрки")")
+                                                .font(.caption)
+                                                .foregroundStyle(.orange)
+                                        }
+
+                                        Spacer(minLength: 6)
+
+                                        let avg = item.summary.displayedAverage(useWeights: vm.preferences.isUsedWeight)
+                                        Text(GradeCalculator.formatAverage(avg))
+                                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(GradeColorPalette.color(for: avg, thresholds: thresholds))
+                                            .fixedSize()
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
                         }
                     }
 
@@ -354,6 +489,8 @@ private struct SubjectStocksRow: View {
         let recent = Array(summary.evaluatedMarks.prefix(5))
 
         HStack(spacing: 10) {
+            SubjectIconBadge(subjectName: summary.subjectName, size: 32)
+
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.subjectName)
                     .font(.subheadline.weight(.semibold))

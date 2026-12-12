@@ -43,40 +43,16 @@ struct GradeCalculatorSheet: View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Текущий → Прогноз (порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive)))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                Text(GradeCalculator.formatAverage(baseAvg))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "arrow.right")
-                                    .foregroundStyle(.secondary)
-                                Text(GradeCalculator.formatAverage(projectedAvg))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
-                                    .contentTransition(.numericText())
-                                    .foregroundStyle(Color.accentColor)
-                                if let proj = projectedAvg {
-                                    Text("(\(thresholds.roundedGrade(for: proj)))")
-                                        .font(.subheadline.bold())
-                                        .contentTransition(.numericText())
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                    GradeForecastHeroRow(
+                        baseAvg: baseAvg,
+                        projectedAvg: projectedAvg,
+                        thresholds: thresholds,
+                        canReset: !addedMarks.isEmpty,
+                        onReset: {
+                            haptics.trigger(.tap)
+                            addedMarks.removeAll()
                         }
-                        Spacer()
-                        if !addedMarks.isEmpty {
-                            Button("Сбросить") {
-                                haptics.trigger(.tap)
-                                addedMarks.removeAll()
-                            }
-                            .adaptiveGlassButton(prominent: false)
-                        }
-                    }
+                    )
                 }
 
                 Section("Добавить оценку") {
@@ -245,40 +221,16 @@ struct GradeCorrectionSheet: View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Среднее в прогнозе (порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive)))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                Text(GradeCalculator.formatAverage(baseAvg))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "arrow.right")
-                                    .foregroundStyle(.secondary)
-                                Text(GradeCalculator.formatAverage(projectedAvg))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
-                                    .contentTransition(.numericText())
-                                    .foregroundStyle(Color.accentColor)
-                                if let proj = projectedAvg {
-                                    Text("(\(thresholds.roundedGrade(for: proj)))")
-                                        .font(.subheadline.bold())
-                                        .contentTransition(.numericText())
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                    GradeForecastHeroRow(
+                        baseAvg: baseAvg,
+                        projectedAvg: projectedAvg,
+                        thresholds: thresholds,
+                        canReset: !sim.isEmpty,
+                        onReset: {
+                            haptics.trigger(.tap)
+                            sim.reset()
                         }
-                        Spacer()
-                        if !sim.isEmpty {
-                            Button("Сброс") {
-                                haptics.trigger(.tap)
-                                sim.reset()
-                            }
-                            .adaptiveGlassButton(prominent: false)
-                        }
-                    }
+                    )
                 }
 
                 Section("Исправить существующие оценки") {
@@ -420,5 +372,88 @@ struct GradeCorrectionSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct GradeForecastHeroRow: View {
+    let baseAvg: Double?
+    let projectedAvg: Double?
+    let thresholds: GradeThresholds
+    let canReset: Bool
+    let onReset: () -> Void
+
+    private var delta: Double? {
+        guard let base = baseAvg, let proj = projectedAvg else { return nil }
+        let d = proj - base
+        return abs(d) >= 0.005 ? d : nil
+    }
+
+    var body: some View {
+        let accent = GradeColorPalette.color(for: projectedAvg ?? baseAvg, thresholds: thresholds)
+        let progress = min(1.0, max(0.0, (projectedAvg ?? baseAvg ?? 0) / 5.0))
+
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .stroke(accent.opacity(0.16), lineWidth: 6)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(accent.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.spring(duration: 0.35), value: progress)
+
+                if let proj = projectedAvg ?? baseAvg {
+                    Text("\(thresholds.roundedGrade(for: proj))")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(accent)
+                        .contentTransition(.numericText())
+                } else {
+                    Text("—")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 50, height: 50)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(GradeCalculator.formatAverage(baseAvg))
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.right")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Text(GradeCalculator.formatAverage(projectedAvg))
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(accent)
+
+                    if let delta {
+                        let sign = delta > 0 ? "+" : "−"
+                        Text("\(sign)\(GradeCalculator.formatAverage(abs(delta)))")
+                            .font(.caption2.monospacedDigit().bold())
+                            .foregroundStyle(delta > 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : .red)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background((delta > 0 ? Color.green : Color.red).opacity(0.14), in: Capsule())
+                            .contentTransition(.numericText())
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if canReset {
+                Button("Сброс", action: onReset)
+                    .font(.caption.weight(.semibold))
+                    .adaptiveGlassButton(prominent: false)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

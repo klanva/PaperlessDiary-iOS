@@ -98,7 +98,7 @@ struct HomeworkPlannerView: View {
                 }
             }
             if embedInNavigationStack && !isModal {
-                StudentHeaderToolbar(vm: vm)
+                StudentHeaderToolbar(vm: vm, tab: .planner)
             }
         }
         .onAppear {
@@ -176,8 +176,12 @@ struct HomeworkPlannerView: View {
                             PlannerTaskRow(
                                 item: item,
                                 onToggle: {
+                                    let wasLast = !item.isCompleted && summary.remainingCount == 1
                                     withAnimation(.spring(duration: 0.25)) {
                                         vm.togglePlannerTask(key: item.id, educationId: eduId)
+                                    }
+                                    if wasLast {
+                                        vm.haptics.trigger(.gradeUpgrade)
                                     }
                                 },
                                 onCopy: {
@@ -211,6 +215,17 @@ struct HomeworkPlannerView: View {
             }
             .listStyle(.insetGrouped)
             .adaptiveSoftScrollEdge(.vertical)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard value.startLocation.x > 24,
+                              abs(dx) > 64,
+                              abs(dx) > abs(dy) * 1.8 else { return }
+                        stepPlannerDay(by: dx < 0 ? 1 : -1)
+                    }
+            )
         } else {
             ContentUnavailableView(
                 "Заданий на этот день нет",
@@ -315,6 +330,16 @@ struct HomeworkPlannerView: View {
         }
         .padding(.vertical, 6)
     }
+
+    private func stepPlannerDay(by delta: Int) {
+        guard let idx = plannerDays.firstIndex(where: { $0.date == selectedDay }) else { return }
+        let target = idx + delta
+        guard plannerDays.indices.contains(target) else { return }
+        vm.haptics.trigger(.navigation)
+        withAnimation(.spring(duration: 0.26, bounce: 0.15)) {
+            selectedDay = plannerDays[target].date
+        }
+    }
 }
 
 private struct PlannerTaskRow: View {
@@ -324,20 +349,28 @@ private struct PlannerTaskRow: View {
     let onOpenFile: (AttachmentFileDTO) -> Void
 
     var body: some View {
+        let urls = item.urls
+        let vis = SubjectVisuals.visual(for: item.subject)
+
         VStack(alignment: .leading, spacing: 8) {
             Button(action: onToggle) {
                 HStack(alignment: .top, spacing: 11) {
                     Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(item.isCompleted ? .green : Color.accentColor)
+                        .foregroundStyle(item.isCompleted ? .green : vis.color)
                         .contentTransition(.symbolEffect(.replace))
                         .symbolEffect(.bounce, value: item.isCompleted)
-                        .padding(.top, 1)
+                        .padding(.top, 2)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.subject)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Image(systemName: vis.symbol)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(vis.color)
+                            Text(item.subject)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
                         Text(item.displayText)
                             .font(.subheadline)
                             .strikethrough(item.isCompleted)
@@ -348,6 +381,22 @@ private struct PlannerTaskRow: View {
                 }
             }
             .buttonStyle(.plain)
+
+            if !urls.isEmpty {
+                FlowWrapStack(spacing: 6) {
+                    ForEach(urls, id: \.absoluteString) { url in
+                        Link(destination: url) {
+                            Label(url.host ?? "Ссылка", systemImage: "link")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(vis.color.opacity(0.12), in: Capsule())
+                                .foregroundStyle(vis.color)
+                        }
+                    }
+                }
+                .padding(.leading, 32)
+            }
 
             if !item.files.isEmpty {
                 FlowWrapStack(spacing: 6) {

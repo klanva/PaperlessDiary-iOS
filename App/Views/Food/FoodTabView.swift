@@ -1,5 +1,12 @@
 import SwiftUI
+import Charts
 import DiaryCore
+
+private struct DailyFoodSpend: Identifiable {
+    let id: String
+    let label: String
+    let amount: Double
+}
 
 /// Apple Wallet-inspired Food & School Turnstile view with rich cobalt pass card,
 /// clear Liquid Glass transfer CTA, categorized purchases, and turnstile timeline.
@@ -8,11 +15,45 @@ struct FoodTabView: View {
     var embedInNavigationStack: Bool = true
 
     @State private var showTransferSheet = false
+    @Namespace private var sheetMorphNamespace
 
     private var totalBalance: Decimal {
         vm.foodAccounts.reduce(Decimal.zero) { acc, item in
             acc + (item.numericBalance ?? .zero)
         }
+    }
+
+    private var spendingChartData: [DailyFoodSpend] {
+        var totalsByDay: [CalendarDay: Double] = [:]
+        for sale in vm.foodSales {
+            guard let day = CalendarDay.parse(sale.dateCreation),
+                  let amount = parseSaleAmount(sale.sum),
+                  amount > 0 else { continue }
+            totalsByDay[day, default: 0] += amount
+        }
+        let sortedDays = totalsByDay.keys.sorted().suffix(7)
+        return sortedDays.map { day in
+            DailyFoodSpend(
+                id: day.isoString,
+                label: "\(day.day).\(String(format: "%02d", day.month))",
+                amount: totalsByDay[day] ?? 0
+            )
+        }
+    }
+
+    private var spentLast30Days: Double {
+        let cutoff = CalendarDay.today.addingDays(-30)
+        return vm.foodSales.reduce(0.0) { acc, sale in
+            guard let day = CalendarDay.parse(sale.dateCreation), day >= cutoff,
+                  let amount = parseSaleAmount(sale.sum), amount > 0 else { return acc }
+            return acc + amount
+        }
+    }
+
+    private var averagePurchaseAmount: Double {
+        let vals = vm.foodSales.compactMap { parseSaleAmount($0.sum) }.filter { $0 > 0 }
+        guard !vals.isEmpty else { return 0 }
+        return vals.reduce(0, +) / Double(vals.count)
     }
 
     var body: some View {
@@ -102,6 +143,12 @@ struct FoodTabView: View {
                 }
             }
 
+            if !spendingChartData.isEmpty {
+                Section("Активность трат") {
+                    appleCardSpendingWidget
+                }
+            }
+
             Section("История покупок") {
                 if vm.foodSales.isEmpty {
                     Text("Покупок за последние 60 дней нет")
@@ -183,7 +230,7 @@ struct FoodTabView: View {
                 }
             }
             if embedInNavigationStack {
-                StudentHeaderToolbar(vm: vm)
+                StudentHeaderToolbar(vm: vm, tab: .food)
             }
         }
         .refreshable {
@@ -192,6 +239,7 @@ struct FoodTabView: View {
         .sheet(isPresented: $showTransferSheet) {
             FoodTransferSheet(vm: vm)
                 .adaptiveSheetChrome(detents: [.medium, .large])
+                .adaptiveZoomSheetTransition(sourceID: "transferSheet", in: sheetMorphNamespace)
         }
     }
 
@@ -292,6 +340,7 @@ struct FoodTabView: View {
                         }
                         .buttonStyle(.plain)
                         .floatingGlassClearCapsule(interactive: true)
+                        .adaptiveZoomTransitionSource("transferSheet", in: sheetMorphNamespace)
                     }
                 }
             }
@@ -309,6 +358,81 @@ struct FoodTabView: View {
                     lineWidth: 1
                 )
         }
+    }
+
+    // MARK: - Apple Card-Style Spending Activity Chart
+
+    private var appleCardSpendingWidget: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("За 30 дней")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(formatDecimalMoney(Decimal(spentLast30Days))) ₽")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+
+                Divider()
+                    .frame(height: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Средний чек")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(formatDecimalMoney(Decimal(averagePurchaseAmount))) ₽")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            Chart(spendingChartData) { item in
+                BarMark(
+                    x: .value("День", item.label),
+                    y: .value("Сумма", item.amount)
+                )
+                .foregroundStyle(Color.accentColor.gradient)
+                .cornerRadius(6)
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(Color.secondary.opacity(0.2))
+                    AxisValueLabel {
+                        if let v = value.as(Double.self) {
+                            Text("\(Int(v.rounded())) ₽")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .chartXAxis {
+                AxisMarks { value in
+                    AxisValueLabel {
+                        if let lbl = value.as(String.self) {
+                            Text(lbl)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .frame(height: 112)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func parseSaleAmount(_ raw: String) -> Double? {
+        let clean = raw.replacingOccurrences(of: "\u{00A0}", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: ",", with: ".")
+        return Double(clean)
     }
 
     // MARK: - Formatting & Smart Category Icons

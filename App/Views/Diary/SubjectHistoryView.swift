@@ -3,6 +3,7 @@ import DiaryCore
 
 struct SubjectHistoryView: View {
     let vm: AppViewModel
+    var initialSubjectName: String? = nil
     @State private var selectedSubject: StudiedSubject?
     @State private var searchText = ""
     @Namespace private var subjectChipsNamespace
@@ -108,17 +109,25 @@ struct SubjectHistoryView: View {
         .background(Color(.systemGroupedBackground))
         .searchable(text: $searchText, prompt: "Поиск предмета, темы или ДЗ")
         .onAppear {
-            if selectedSubject == nil, let first = vm.studiedSubjects.first {
-                selectedSubject = first
-                Task { await vm.loadSubjectHistory(subject: first) }
-            }
+            selectInitialSubjectIfNeeded(from: vm.studiedSubjects)
         }
         .onChange(of: vm.studiedSubjects) { _, list in
-            if selectedSubject == nil, let first = list.first {
-                selectedSubject = first
-                Task { await vm.loadSubjectHistory(subject: first) }
+            selectInitialSubjectIfNeeded(from: list)
+        }
+    }
+
+    private func selectInitialSubjectIfNeeded(from list: [StudiedSubject]) {
+        guard selectedSubject == nil, !list.isEmpty else { return }
+        if let wanted = initialSubjectName {
+            let norm = HomeworkTransferEngine.normalizeName(wanted)
+            if let matched = list.first(where: { HomeworkTransferEngine.normalizeName($0.name) == norm }) {
+                selectedSubject = matched
+                Task { await vm.loadSubjectHistory(subject: matched) }
+                return
             }
         }
+        selectedSubject = list[0]
+        Task { await vm.loadSubjectHistory(subject: list[0]) }
     }
 }
 

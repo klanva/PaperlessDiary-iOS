@@ -65,7 +65,7 @@ struct ScheduleTabView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if let live = liveToday, live.phase != .finished {
-                            flightyLiveHeroCard(live)
+                            flightyLiveHeroCard(live, nowMinutes: nowMinutes)
                                 .padding(.horizontal, 16)
                                 .padding(.top, 6)
                                 .padding(.bottom, 14)
@@ -85,6 +85,7 @@ struct ScheduleTabView: View {
                             .padding(.top, 44)
                         } else {
                             let isTodayTab = (CalendarDay.today.isoWeekday - 1) == selectedDow
+                            let todayHwNorms = todayHomeworkSubjectSet()
 
                             ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
                                 let effectiveEnd = max(slot.endMinutes, slot.startMinutes + 45)
@@ -102,6 +103,7 @@ struct ScheduleTabView: View {
                                     isLive: isLive,
                                     isPast: isPast,
                                     isLast: isLast && nextBreakMinutes == nil,
+                                    hasHomeworkToday: isTodayTab && todayHwNorms.contains(slot.normName),
                                     liveState: isLive ? liveToday : nil
                                 )
                                 .padding(.horizontal, 16)
@@ -147,7 +149,7 @@ struct ScheduleTabView: View {
                 }
             }
             if embedInNavigationStack {
-                StudentHeaderToolbar(vm: vm)
+                StudentHeaderToolbar(vm: vm, tab: .schedule)
             }
         }
     }
@@ -173,9 +175,28 @@ struct ScheduleTabView: View {
         }
     }
 
+    private func todayHomeworkSubjectSet() -> Set<String> {
+        guard let sec = vm.diarySections.first(where: { $0.date == .today }) else { return [] }
+        return Set(sec.items.filter { !$0.isPlaceholder }.map(\.normalizedSubject))
+    }
+
+    private func remainingSchoolDayText(nowMinutes: Int) -> String? {
+        guard let lastSlot = vm.latestSnapshot?.todayLessons.max(by: { $0.startMinutes < $1.startMinutes }) else {
+            return nil
+        }
+        let endMin = lastSlot.endMinutes > lastSlot.startMinutes ? lastSlot.endMinutes : (lastSlot.startMinutes + 45)
+        let left = endMin - nowMinutes
+        guard left > 0 else { return nil }
+        let h = left / 60
+        let m = left % 60
+        if h > 0 && m > 0 { return "До конца дня: \(h) ч \(m) мин" }
+        if h > 0 { return "До конца дня: \(h) ч" }
+        return "До конца дня: \(m) мин"
+    }
+
     // MARK: - Flighty-Style Live Status Hero Card
 
-    private func flightyLiveHeroCard(_ live: LiveLessonState) -> some View {
+    private func flightyLiveHeroCard(_ live: LiveLessonState, nowMinutes: Int) -> some View {
         let isRunning = live.phase == .inProgress
         let statusColor: Color = isRunning ? .green : Color.accentColor
 
@@ -204,22 +225,32 @@ struct ScheduleTabView: View {
             }
 
             if let lesson = live.lesson {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(lesson.subjectName)
-                        .font(.title3.bold())
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
+                HStack(spacing: 12) {
+                    SubjectIconBadge(subjectName: lesson.subjectName, size: 42)
 
-                    HStack(spacing: 8) {
-                        Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(lesson.subjectName)
+                            .font(.title3.bold())
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
 
-                        if let next = live.nextLesson {
-                            Text("· Дальше: \(next.subjectName) (\(next.startTimeLabel))")
-                                .font(.caption)
+                        HStack(spacing: 6) {
+                            Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+
+                            if let next = live.nextLesson {
+                                Text("· Дальше: \(next.subjectName) (\(next.startTimeLabel))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        if let dayLeft = remainingSchoolDayText(nowMinutes: nowMinutes) {
+                            Text(dayLeft)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }
@@ -271,6 +302,7 @@ private struct StructuredScheduleRow: View {
     let isLive: Bool
     let isPast: Bool
     let isLast: Bool
+    let hasHomeworkToday: Bool
     let liveState: LiveLessonState?
 
     private var durationMinutes: Int {
@@ -279,6 +311,8 @@ private struct StructuredScheduleRow: View {
     }
 
     var body: some View {
+        let vis = SubjectVisuals.visual(for: slot.subjectName)
+
         HStack(alignment: .top, spacing: 10) {
             VStack(spacing: 4) {
                 Text(slot.startTimeLabel ?? "\(slot.number) ур.")
@@ -294,7 +328,7 @@ private struct StructuredScheduleRow: View {
                 }
 
                 Circle()
-                    .fill(isLive ? Color.green : (isPast ? Color.secondary.opacity(0.32) : Color.accentColor))
+                    .fill(isLive ? Color.green : (isPast ? Color.secondary.opacity(0.32) : vis.color))
                     .frame(width: isLive ? 10 : 8, height: isLive ? 10 : 8)
                     .padding(.top, 2)
 
@@ -310,13 +344,8 @@ private struct StructuredScheduleRow: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 10) {
-                    Text("\(slot.number > 0 ? slot.number : 0)")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(isLive ? .white : (isPast ? .secondary : Color.accentColor))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle().fill(isLive ? Color.green : (isPast ? Color(.tertiarySystemFill) : Color.accentColor.opacity(0.14)))
-                        )
+                    SubjectIconBadge(subjectName: slot.subjectName, size: 32)
+                        .opacity(isPast ? 0.55 : 1.0)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(slot.subjectName)
@@ -324,9 +353,20 @@ private struct StructuredScheduleRow: View {
                             .foregroundStyle(isPast ? .secondary : .primary)
                             .lineLimit(2)
 
-                        Text("\(durationMinutes) мин")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                        HStack(spacing: 6) {
+                            Text("\(slot.number > 0 ? "\(slot.number) ур." : "Урок") · \(durationMinutes) мин")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+
+                            if hasHomeworkToday {
+                                Text("ДЗ")
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .foregroundStyle(vis.color)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(vis.color.opacity(0.14), in: Capsule())
+                            }
+                        }
                     }
 
                     Spacer(minLength: 6)

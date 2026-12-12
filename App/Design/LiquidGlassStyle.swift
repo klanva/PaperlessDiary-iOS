@@ -1,6 +1,17 @@
 import SwiftUI
 import DiaryCore
 
+private struct ProfileMorphNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+public extension EnvironmentValues {
+    var profileMorphNamespace: Namespace.ID? {
+        get { self[ProfileMorphNamespaceKey.self] }
+        set { self[ProfileMorphNamespaceKey.self] = newValue }
+    }
+}
+
 /// Centralized iOS 26+ Liquid Glass primitives strictly following Apple HIG 2026:
 /// - Pure two-layer discipline (glass only on floating controls & navigation, never content cards).
 /// - 100% synced with iOS system Liquid Glass appearance (Clear/Tinted), Reduce Transparency,
@@ -263,11 +274,44 @@ public extension View {
 #endif
     }
 
+    @ViewBuilder
     func adaptiveSheetChrome(detents: Set<PresentationDetent> = [.large]) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            // Native iOS 26/27 floating concentric Liquid Glass sheet (no forced cornerRadius override)
+            self
+                .presentationDetents(detents)
+                .presentationDragIndicator(.visible)
+        } else {
+            self
+                .presentationDetents(detents)
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+        }
+#else
         self
             .presentationDetents(detents)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
+#endif
+    }
+
+    @ViewBuilder
+    func adaptiveZoomTransitionSource<ID: Hashable>(_ id: ID, in namespace: Namespace.ID?) -> some View {
+        if let namespace {
+            self.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func adaptiveZoomSheetTransition<ID: Hashable>(sourceID: ID, in namespace: Namespace.ID?) -> some View {
+        if let namespace {
+            self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            self
+        }
     }
 }
 

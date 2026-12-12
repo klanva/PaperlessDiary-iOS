@@ -52,6 +52,28 @@ struct MoreAndSettingsView: View {
                         }
                         .padding(.vertical, 4)
 
+                        // Apple Health-style Profile Snapshot Row
+                        HStack(spacing: 12) {
+                            profileStatTile(
+                                title: "Средний балл",
+                                value: vm.latestSnapshot?.overallAverageText ?? "—",
+                                color: GradeColorPalette.color(for: vm.latestSnapshot?.overallAverageValue, thresholds: thresholds)
+                            )
+                            Divider().frame(height: 28)
+                            profileStatTile(
+                                title: "ДЗ на завтра",
+                                value: vm.tomorrowRemainingCount == 0 ? "Готово" : "\(vm.tomorrowRemainingCount) ост.",
+                                color: vm.tomorrowRemainingCount == 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : Color.accentColor
+                            )
+                            Divider().frame(height: 28)
+                            profileStatTile(
+                                title: "Порог «5»",
+                                value: GradeCalculator.formatAverage(thresholds.minForFive),
+                                color: .primary
+                            )
+                        }
+                        .padding(.vertical, 2)
+
                         if vm.students.count > 1 {
                             ForEach(vm.students) { child in
                                 Button {
@@ -345,6 +367,21 @@ struct MoreAndSettingsView: View {
                 Text("Сохранённый ключ доступа и локальный кэш будут удалены с устройства.")
             }
         }
+    }
+
+    private func profileStatTile(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.subheadline.monospacedDigit().bold())
+                .contentTransition(.numericText())
+                .foregroundStyle(color)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func hapticTestPill(_ title: String, event: HapticEventKind) -> some View {

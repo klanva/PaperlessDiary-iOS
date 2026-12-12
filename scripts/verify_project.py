@@ -106,6 +106,8 @@ def audit_files() -> tuple[list[str], int]:
         if ".git" in dp or ".build" in dp:
             continue
         for fn in sorted(fns):
+            if fn.endswith((".png", ".jpg", ".jpeg", ".webp", ".ipa", ".car", ".p12", ".mobileprovision")):
+                continue
             fp = os.path.join(dp, fn)
             rel = os.path.relpath(fp, ROOT)
             with open(fp, "r", encoding="utf-8") as f:

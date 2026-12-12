@@ -275,17 +275,16 @@ private struct WebViewContainer: UIViewRepresentable {
                     self.pendingFinishWork = Task { @MainActor [weak self, weak webView] in
                         try? await Task.sleep(nanoseconds: 250_000_000)
                         guard let self, let webView, !self.finished else { return }
-                        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] latest in
-                            guard let self, !self.finished else { return }
-                            var merged = jar
-                            for c in latest where c.domain.lowercased().contains("petersburgedu.ru") && !c.value.isEmpty {
-                                merged[c.name] = c.value
-                            }
-                            let finalRaw = merged["X-JWT-Token"] ?? rawJWT
-                            let finalJWT = (finalRaw.removingPercentEncoding ?? finalRaw)
-                                .trimmingCharacters(in: .whitespacesAndNewlines)
-                            self.completeCapture(jwt: finalJWT, jar: merged)
+                        let latest = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+                        guard !self.finished else { return }
+                        var merged = jar
+                        for c in latest where c.domain.lowercased().contains("petersburgedu.ru") && !c.value.isEmpty {
+                            merged[c.name] = c.value
                         }
+                        let finalRaw = merged["X-JWT-Token"] ?? rawJWT
+                        let finalJWT = (finalRaw.removingPercentEncoding ?? finalRaw)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        self.completeCapture(jwt: finalJWT, jar: merged)
                     }
                 }
             }

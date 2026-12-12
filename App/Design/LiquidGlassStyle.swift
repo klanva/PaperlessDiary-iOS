@@ -212,8 +212,14 @@ public extension View {
         @ViewBuilder accessory: @escaping () -> Accessory
     ) -> some View {
 #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
             self.tabViewBottomAccessory(isEnabled: isEnabled, content: accessory)
+        } else if #available(iOS 26.0, *) {
+            if isEnabled {
+                self.tabViewBottomAccessory(content: accessory)
+            } else {
+                self
+            }
         } else {
             self
         }
@@ -343,26 +349,47 @@ public struct LiveLessonAccessoryView: View {
     public let live: LiveLessonState
     public let onTap: () -> Void
 
-#if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-#endif
-
     public init(live: LiveLessonState, onTap: @escaping () -> Void) {
         self.live = live
         self.onTap = onTap
     }
 
-    private var isInlinePlacement: Bool {
+    public var body: some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            return placement == .inline
+            LiveLessonAccessoryPlacementBridge(live: live, onTap: onTap)
+        } else {
+            LiveLessonAccessoryContent(live: live, isInlinePlacement: false, onTap: onTap)
         }
+#else
+        LiveLessonAccessoryContent(live: live, isInlinePlacement: false, onTap: onTap)
 #endif
-        return false
     }
+}
 
-    public var body: some View {
+#if compiler(>=6.2)
+@available(iOS 26.0, *)
+private struct LiveLessonAccessoryPlacementBridge: View {
+    let live: LiveLessonState
+    let onTap: () -> Void
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        LiveLessonAccessoryContent(
+            live: live,
+            isInlinePlacement: placement == .inline,
+            onTap: onTap
+        )
+    }
+}
+#endif
+
+private struct LiveLessonAccessoryContent: View {
+    let live: LiveLessonState
+    let isInlinePlacement: Bool
+    let onTap: () -> Void
+
+    var body: some View {
         if let lesson = live.lesson, let start = live.startDate, let end = live.endDate {
             Button(action: onTap) {
                 HStack(spacing: 10) {

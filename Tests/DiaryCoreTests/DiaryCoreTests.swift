@@ -317,4 +317,49 @@ final class DiaryCoreTests: XCTestCase {
 
         XCTAssertEqual(SessionTokenManager.safeCookieValue("abc%2Bdef%3D%3D"), "abc%2Bdef%3D%3D")
     }
+
+    func testInteractiveWidgetTaskToggleAndBellBoundaryDates() throws {
+        let suiteName = "group.com.andrewbpc.paperlessdiary.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let slots = [
+            SharedLessonSlot(number: 1, subjectName: "Алгебра", startMinutes: 540, endMinutes: 585, startTimeLabel: "09:00", endTimeLabel: "09:45"),
+            SharedLessonSlot(number: 2, subjectName: "Физика", startMinutes: 595, endMinutes: 640, startTimeLabel: "09:55", endTimeLabel: "10:40")
+        ]
+        let snap = SharedDiarySnapshot(
+            educationId: 617101,
+            studentName: "Андрей К.",
+            groupName: "9м",
+            todayIsoDate: "2026-10-19",
+            todayLessons: slots,
+            tomorrowTitle: "20 октября",
+            tomorrowIsoDate: "2026-10-20",
+            tomorrowRemainingCount: 2,
+            tomorrowTotalCount: 2,
+            tomorrowTasks: [
+                SharedHomeworkPreview(id: "task-a", subject: "Алгебра", text: "№ 12", isCompleted: false),
+                SharedHomeworkPreview(id: "task-b", subject: "Физика", text: "§ 8", isCompleted: false)
+            ],
+            overallAverageText: "4,68",
+            overallAverageValue: 4.68,
+            topSubjectAverages: [:]
+        )
+        SharedDiarySnapshotStore.save(snap, defaults: defaults)
+
+        let afterToggle = SharedDiarySnapshotStore.toggleTaskCompletion(taskId: "task-a", defaults: defaults)
+        XCTAssertEqual(afterToggle?.tomorrowRemainingCount, 1)
+        XCTAssertEqual(afterToggle?.tomorrowTasks.first(where: { $0.id == "task-a" })?.isCompleted, true)
+
+        let overrides = SharedDiarySnapshotStore.consumePendingWidgetOverrides(defaults: defaults)
+        XCTAssertEqual(overrides[617101]?["task-a"], true)
+        XCTAssertTrue(SharedDiarySnapshotStore.consumePendingWidgetOverrides(defaults: defaults).isEmpty)
+
+        let day = CalendarDay(year: 2026, month: 10, day: 19)
+        let morning = day.toDate(hour: 9, minute: 10, calendar: DiaryDates.moscowCalendar)
+        let boundaries = SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: morning, calendar: DiaryDates.moscowCalendar)
+        // Expected: 09:10 (now), 09:45 (end 1), 09:55 (start 2), 10:40 (end 2), next midnight 00:01
+        XCTAssertEqual(boundaries.count, 5)
+        XCTAssertEqual(boundaries.first, morning)
+    }
 }

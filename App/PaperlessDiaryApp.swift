@@ -72,6 +72,7 @@ struct PaperlessDiaryApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
+                        vm.syncPendingWidgetOverridesIfNeeded()
                         vm.consumePendingRouteIfNeeded()
                         vm.liveActivity.syncStatus()
                         processPendingQuickActionIfAny()
@@ -134,7 +135,6 @@ private struct RootContainerView: View {
             }
         }
         .tint(vm.preferences.accentTheme.color)
-        .environment(\.diaryGlassAppearance, vm.preferences.glassAppearance)
         .animation(.easeInOut(duration: 0.2), value: vm.biometricLock.isLocked)
     }
 }

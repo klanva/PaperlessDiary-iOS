@@ -105,6 +105,9 @@ public final class AppViewModel {
     public var copyToastText: String?
 
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var systemSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingSpotlightReindex = false
+    @ObservationIgnored private var hasPickedInitialDiaryDate = false
 
     public init() {
         let prefs = DiaryPreferences()
@@ -136,6 +139,7 @@ public final class AppViewModel {
         isLoadingSession = false
 
         if hasTok {
+            syncPendingWidgetOverridesIfNeeded()
             await loadCachedStudentsFirst()
             consumePendingRouteIfNeeded()
             liveActivity.syncStatus()
@@ -208,6 +212,8 @@ public final class AppViewModel {
         foodAccounts = []
         foodSales = []
         gatewayEvents = []
+        hasPickedInitialDiaryDate = false
+        systemSyncTask?.cancel()
         isAuthenticated = false
         globalBannerError = nil
     }
@@ -266,6 +272,7 @@ public final class AppViewModel {
         diaryRangeStart = CalendarDay.today.addingDays(-horizon)
         diaryRangeEnd = CalendarDay.today.addingDays(horizon)
         selectedDiaryDate = .today
+        hasPickedInitialDiaryDate = false
         rawLessons = await cache.loadLessons(educationId: profile.educationId) ?? []
         rawTimetable = await cache.loadTimetable(educationId: profile.educationId) ?? []
         studiedSubjects = await cache.loadSubjects(educationId: profile.educationId) ?? []
@@ -300,15 +307,37 @@ public final class AppViewModel {
         let idx = HomeworkTransferEngine.buildLessonIndex(lessons: rawLessons, timetable: rawTimetable)
         weeklySchedule = idx.effectiveWeekly
 
-        if let todaySec = sections.first(where: { $0.date == selectedDiaryDate }), !todaySec.items.isEmpty {
-            // keep selected date
-        } else if let nearest = sections.first(where: { $0.date >= .today && $0.items.contains(where: { !$0.isPlaceholder }) }) {
-            selectedDiaryDate = nearest.date
-        } else if let firstDay = sections.first?.date {
-            selectedDiaryDate = firstDay
+        let outOfRange = !sections.contains(where: { $0.date == selectedDiaryDate })
+        if !hasPickedInitialDiaryDate || outOfRange {
+            if let todaySec = sections.first(where: { $0.date == selectedDiaryDate }), !todaySec.items.isEmpty {
+                hasPickedInitialDiaryDate = true
+            } else if let nearest = sections.first(where: { $0.date >= .today && $0.items.contains(where: { !$0.isPlaceholder }) }) {
+                selectedDiaryDate = nearest.date
+                hasPickedInitialDiaryDate = true
+            } else if let firstDay = sections.first?.date {
+                selectedDiaryDate = firstDay
+            }
         }
 
-        publishSystemSnapshot()
+        publishSystemSnapshot(reindexSpotlight: true)
+    }
+
+    public func syncPendingWidgetOverridesIfNeeded() {
+        let overrides = SharedDiarySnapshotStore.consumePendingWidgetOverrides()
+        guard !overrides.isEmpty else { return }
+        for (eduId, map) in overrides {
+            let targetEdu = eduId > 0 ? eduId : (selectedStudent?.educationId ?? preferences.selectedEducationId)
+            guard targetEdu > 0 else { continue }
+            let completedKeys = map.filter { $0.value }.map(\.key)
+            let uncompletedKeys = map.filter { !$0.value }.map(\.key)
+            if !completedKeys.isEmpty {
+                preferences.setTasksCompleted(completedKeys, completed: true, educationId: targetEdu)
+            }
+            if !uncompletedKeys.isEmpty {
+                preferences.setTasksCompleted(uncompletedKeys, completed: false, educationId: targetEdu)
+            }
+        }
+        publishSystemSnapshot(reindexSpotlight: false)
     }
 
     public func togglePlannerTask(key: String, educationId: Int) {
@@ -373,7 +402,7 @@ public final class AppViewModel {
         }
     }
 
-    public func publishSystemSnapshot() {
+    public func publishSystemSnapshot(reindexSpotlight: Bool = false) {
         guard let student = selectedStudent else { return }
         let today = CalendarDay.today
         let dow = max(0, min(6, today.isoWeekday - 1))
@@ -417,6 +446,7 @@ public final class AppViewModel {
 
         let snapshot = SharedDiarySnapshot(
             updatedAt: Date(),
+            educationId: student.educationId,
             studentName: student.shortName,
             groupName: student.groupName,
             todayIsoDate: today.isoString,
@@ -434,12 +464,24 @@ public final class AppViewModel {
 
         SharedDiarySnapshotStore.save(snapshot)
         latestSnapshot = snapshot
+
+        if reindexSpotlight {
+            pendingSpotlightReindex = true
+        }
+        systemSyncTask?.cancel()
+        systemSyncTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
 #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
+            WidgetCenter.shared.reloadAllTimelines()
 #endif
-        SpotlightIndexer.index(sections: diarySections, grades: subjectGrades)
-        Task {
-            await liveActivity.syncActiveIfRunning(snapshot: snapshot)
+            if self.pendingSpotlightReindex {
+                self.pendingSpotlightReindex = false
+                SpotlightIndexer.index(sections: self.diarySections, grades: self.subjectGrades)
+            }
+            if let latest = self.latestSnapshot {
+                await self.liveActivity.syncActiveIfRunning(snapshot: latest)
+            }
         }
     }
 
@@ -742,7 +784,7 @@ public final class AppViewModel {
             marks = fetched
             subjectGrades = GradeCalculator.groupBySubject(fetched, excludePeriodSummaries: !isFinal)
             await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
-            publishSystemSnapshot()
+            publishSystemSnapshot(reindexSpotlight: true)
         } catch DiaryAPIError.unauthenticated {
             await handleUnauthenticated()
         } catch {
@@ -758,16 +800,25 @@ public final class AppViewModel {
         let toDay = CalendarDay.today
         let fromDay = toDay.addingDays(-60)
 
-        async let accTask = try? api.fetchFoodAccounts(regId: profile.regId)
+        async let accTask: Result<[FoodAccountDTO], Error> = {
+            do { return .success(try await api.fetchFoodAccounts(regId: profile.regId)) }
+            catch { return .failure(error) }
+        }()
         async let salesTask = try? api.fetchFoodSales(regId: profile.regId, fromDay: fromDay, toDay: toDay)
         async let gwTask = try? api.fetchGatewayEvents(educationId: profile.educationId, limit: 30)
 
-        let (accs, sales, gw) = await (accTask, salesTask, gwTask)
+        let (accResult, sales, gw) = await (accTask, salesTask, gwTask)
         guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
 
-        if let accs {
+        switch accResult {
+        case .success(let accs):
             foodAccounts = accs
+            foodError = nil
             await cache.saveFoodAccounts(accs, educationId: profile.educationId)
+        case .failure(let err):
+            if foodAccounts.isEmpty {
+                foodError = err.localizedDescription
+            }
         }
         if let sales {
             foodSales = sales

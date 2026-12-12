@@ -51,10 +51,9 @@ struct DiaryTabView: View {
                 } label: {
                     Label("Сегодня", systemImage: "arrow.uturn.left")
                         .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
                 }
-                .floatingGlassCapsule(tint: nil, interactive: true)
+                .adaptiveGlassButton(prominent: false)
+                .buttonBorderShape(.capsule)
                 .padding(.trailing, 16)
                 .padding(.bottom, 16)
                 .transition(.scale(scale: 0.9).combined(with: .opacity))

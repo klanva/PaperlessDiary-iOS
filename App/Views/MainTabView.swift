@@ -5,40 +5,42 @@ import QuickLook
 struct MainTabView: View {
     @Bindable var vm: AppViewModel
 
-    private var liveLessonState: LiveLessonState? {
-        guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
-        let live = SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons)
-        return live.phase == .finished ? nil : live
+    private var bellDates: [Date] {
+        SharedDiarySnapshotStore.bellBoundaryDates(from: vm.latestSnapshot?.todayLessons ?? [])
     }
 
     var body: some View {
         let prefs = vm.preferences
-        ZStack(alignment: .bottom) {
-            TabView(selection: $vm.activeTab) {
-                ForEach(prefs.visiblePrimaryTabs) { tab in
-                    if tab == .planner {
-                        Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                            HomeworkPlannerView(vm: vm, embedInNavigationStack: true, isModal: false)
-                        }
-                        .badge(vm.tomorrowRemainingCount)
-                    } else {
-                        Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                            tabContent(for: tab)
+        ZStack(alignment: .top) {
+            TimelineView(.explicit(bellDates)) { context in
+                let liveState = computeLive(at: context.date)
+
+                TabView(selection: $vm.activeTab) {
+                    ForEach(prefs.visiblePrimaryTabs) { tab in
+                        if tab == .planner {
+                            Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                                HomeworkPlannerView(vm: vm, embedInNavigationStack: true, isModal: false)
+                            }
+                            .badge(vm.tomorrowRemainingCount)
+                        } else {
+                            Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                                tabContent(for: tab)
+                            }
                         }
                     }
                 }
-            }
-            .adaptiveTabBarMinimize()
-            .adaptiveLessonBottomAccessory(
-                isEnabled: prefs.showLiveLessonAccessory && liveLessonState != nil
-            ) {
-                if let live = liveLessonState {
-                    LiveLessonAccessoryView(live: live) {
-                        vm.haptics.trigger(.navigation)
-                        if prefs.isTabVisible(.schedule) {
-                            vm.activeTab = .schedule
-                        } else {
-                            Task { await vm.toggleLiveLessonActivity() }
+                .adaptiveTabBarMinimize()
+                .adaptiveLessonBottomAccessory(
+                    isEnabled: prefs.showLiveLessonAccessory && liveState != nil
+                ) {
+                    if let live = liveState {
+                        LiveLessonAccessoryView(live: live) {
+                            vm.haptics.trigger(.navigation)
+                            if prefs.isTabVisible(.schedule) {
+                                vm.activeTab = .schedule
+                            } else {
+                                Task { await vm.toggleLiveLessonActivity() }
+                            }
                         }
                     }
                 }
@@ -48,23 +50,58 @@ struct MainTabView: View {
                 vm.dismissCopyToastImmediately()
             }
 
-            if let toast = vm.copyToastText {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.footnote.weight(.semibold))
-                    Text(toast)
-                        .font(.footnote.weight(.semibold))
+            // Top Apple-native floating status / toast pills (zero overlap with bottom Liquid Glass Tab Bar)
+            VStack(spacing: 8) {
+                if let err = vm.globalBannerError {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text(err)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Button("Повторить") {
+                            vm.haptics.trigger(.tap)
+                            Task { await vm.refreshAll(forceNetwork: true) }
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.accentColor)
+                        Button {
+                            vm.globalBannerError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .floatingGlassCapsule(tint: nil, interactive: true)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .floatingGlassCapsule(tint: .accentColor, interactive: false)
-                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
-                .padding(.bottom, (prefs.showLiveLessonAccessory && liveLessonState != nil) ? 108 : 68)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+
+                if let toast = vm.copyToastText {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.footnote.weight(.semibold))
+                        Text(toast)
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .floatingGlassCapsule(tint: .accentColor, interactive: false)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .padding(.top, 6)
         }
         .animation(.spring(duration: 0.28), value: vm.copyToastText)
+        .animation(.spring(duration: 0.28), value: vm.globalBannerError)
         .quickLookPreview($vm.downloadedPreviewURL)
         .sheet(isPresented: $vm.showPlannerModal) {
             NavigationStack {
@@ -91,6 +128,12 @@ struct MainTabView: View {
         }
     }
 
+    private func computeLive(at date: Date) -> LiveLessonState? {
+        guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
+        let live = SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons, now: date)
+        return live.phase == .finished ? nil : live
+    }
+
     @ViewBuilder
     private func tabContent(for tab: DiaryTabID) -> some View {
         switch tab {
@@ -103,7 +146,8 @@ struct MainTabView: View {
     }
 }
 
-/// Apple Health / App Store-style profile monogram button + optional multi-student switcher.
+/// Apple Health / App Store-style profile monogram button seated directly inside the native
+/// iOS 26/27 Liquid Glass toolbar platter, plus optional multi-student switcher.
 struct StudentHeaderToolbar: ToolbarContent {
     let vm: AppViewModel
 
@@ -142,8 +186,6 @@ struct StudentHeaderToolbar: ToolbarContent {
                 Text(vm.studentMonogram)
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 30, height: 30)
-                    .background(Color.accentColor.opacity(0.14), in: Circle())
             }
             .accessibilityLabel("Профиль и настройки")
         }

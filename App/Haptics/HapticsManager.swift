@@ -32,6 +32,15 @@ public final class HapticsManager {
     private var engineNeedsStart = true
     private var foregroundObserver: NSObjectProtocol?
 #endif
+#if canImport(UIKit)
+    private let selectionGen = UISelectionFeedbackGenerator()
+    private let notificationGen = UINotificationFeedbackGenerator()
+    private let lightImpactGen = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpactGen = UIImpactFeedbackGenerator(style: .medium)
+    private let heavyImpactGen = UIImpactFeedbackGenerator(style: .heavy)
+    private let softImpactGen = UIImpactFeedbackGenerator(style: .soft)
+    private let rigidImpactGen = UIImpactFeedbackGenerator(style: .rigid)
+#endif
 
     public init(prefs: DiaryPreferences) {
         self.prefs = prefs
@@ -246,34 +255,29 @@ public final class HapticsManager {
 #if canImport(UIKit)
         let intensity = CGFloat(min(1.0, max(0.30, prefs.hapticsIntensity)))
 
-        let impactStyle: UIImpactFeedbackGenerator.FeedbackStyle =
-            prefs.hapticsProfile == .gentle ? .soft : (prefs.hapticsProfile == .crisp ? .rigid : .light)
+        let impactGen: UIImpactFeedbackGenerator =
+            prefs.hapticsProfile == .gentle ? softImpactGen : (prefs.hapticsProfile == .crisp ? rigidImpactGen : lightImpactGen)
 
         switch event {
         case .navigation, .sliderDetent, .toggle, .toggleOn, .toggleOff, .refreshSnap:
-            let sel = UISelectionFeedbackGenerator()
-            sel.prepare()
-            sel.selectionChanged()
+            selectionGen.selectionChanged()
+            selectionGen.prepare()
         case .tap, .copySuccess:
-            let gen = UIImpactFeedbackGenerator(style: impactStyle)
-            gen.prepare()
-            gen.impactOccurred(intensity: intensity)
+            impactGen.impactOccurred(intensity: intensity)
+            impactGen.prepare()
         case .confirm:
-            let gen = UIImpactFeedbackGenerator(style: prefs.hapticsProfile == .gentle ? .medium : .heavy)
-            gen.prepare()
-            gen.impactOccurred(intensity: intensity)
+            let confirmGen = prefs.hapticsProfile == .gentle ? mediumImpactGen : heavyImpactGen
+            confirmGen.impactOccurred(intensity: intensity)
+            confirmGen.prepare()
         case .taskComplete, .gradeUpgrade, .success:
-            let gen = UINotificationFeedbackGenerator()
-            gen.prepare()
-            gen.notificationOccurred(.success)
+            notificationGen.notificationOccurred(.success)
+            notificationGen.prepare()
         case .warning:
-            let gen = UINotificationFeedbackGenerator()
-            gen.prepare()
-            gen.notificationOccurred(.warning)
+            notificationGen.notificationOccurred(.warning)
+            notificationGen.prepare()
         case .error:
-            let gen = UINotificationFeedbackGenerator()
-            gen.prepare()
-            gen.notificationOccurred(.error)
+            notificationGen.notificationOccurred(.error)
+            notificationGen.prepare()
         }
 #endif
     }

@@ -1,6 +1,35 @@
 import Foundation
 import AppIntents
 import DiaryCore
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+public struct ToggleHomeworkWidgetIntent: AppIntent {
+    public static var title: LocalizedStringResource = "Отметить ДЗ выполненным"
+    public static var description = IntentDescription("Переключает статус выполнения домашнего задания прямо с экрана «Домой».")
+    public static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Идентификатор задания")
+    public var taskId: String
+
+    public init() {
+        self.taskId = ""
+    }
+
+    public init(taskId: String) {
+        self.taskId = taskId
+    }
+
+    public func perform() async throws -> some IntentResult {
+        guard !taskId.isEmpty else { return .result() }
+        SharedDiarySnapshotStore.toggleTaskCompletion(taskId: taskId)
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "HomeworkWidget")
+#endif
+        return .result()
+    }
+}
 
 public struct OpenPlannerControlIntent: AppIntent {
     public static var title: LocalizedStringResource = "Открыть план ДЗ"

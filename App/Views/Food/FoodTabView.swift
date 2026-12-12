@@ -37,6 +37,19 @@ struct FoodTabView: View {
                                 .padding(.vertical, 28)
                             Spacer()
                         }
+                    } else if let err = vm.foodError {
+                        ContentUnavailableView {
+                            Label("Не удалось загрузить питание", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(err)
+                        } actions: {
+                            Button("Повторить") {
+                                vm.haptics.trigger(.tap)
+                                Task { await vm.refreshFoodNow() }
+                            }
+                            .adaptiveGlassButton(prominent: true)
+                        }
+                        .padding(.vertical, 12)
                     } else {
                         ContentUnavailableView(
                             "Счета питания не найдены",

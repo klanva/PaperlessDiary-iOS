@@ -1,15 +1,15 @@
 import SwiftUI
 import DiaryCore
 
-/// Flighty + Structured-inspired Bell Schedule with Live Hero Status card,
-/// circular Apple Calendar weekday strip, swipe navigation, vertical timeline,
-/// and automatic break pills between lessons.
+/// Flighty + Structured-inspired Bell Schedule featuring:
+/// - Native iOS 26/27 Liquid Glass segmented weekday picker with draggable magnifying lens
+/// - Zero-CPU `TimelineView(.explicit(...))` live bell transitions
+/// - Flighty Live Status Hero card + Structured vertical timeline with automatic break pills
 struct ScheduleTabView: View {
     let vm: AppViewModel
     var embedInNavigationStack: Bool = true
 
     @State private var selectedDow: Int = max(0, min(5, CalendarDay.today.isoWeekday - 1))
-    @Namespace private var weekdayNamespace
 
     private let dayNames = [
         (0, "Пн", "Понедельник"),
@@ -29,9 +29,8 @@ struct ScheduleTabView: View {
         dayNames.first(where: { $0.0 == selectedDow })?.2 ?? "Расписание"
     }
 
-    private var liveToday: LiveLessonState? {
-        guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
-        return SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons)
+    private var bellDates: [Date] {
+        SharedDiarySnapshotStore.bellBoundaryDates(from: vm.latestSnapshot?.todayLessons ?? [])
     }
 
     var body: some View {
@@ -46,81 +45,95 @@ struct ScheduleTabView: View {
 
     private var scheduleContent: some View {
         VStack(spacing: 0) {
-            circularWeekdayStrip
+            // Native iOS 26/27 segmented control with draggable Liquid Glass magnifying lens
+            Picker("День недели", selection: $selectedDow) {
+                ForEach(dayNames, id: \.0) { idx, shortName, _ in
+                    Text(shortName).tag(idx)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .onChange(of: selectedDow) { _, _ in
+                vm.haptics.trigger(.navigation)
+            }
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if let live = liveToday, live.phase != .finished {
-                        flightyLiveHeroCard(live)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                            .padding(.bottom, 14)
-                    }
+            TimelineView(.explicit(bellDates)) { context in
+                let liveToday = computeLive(at: context.date)
+                let nowMinutes = moscowMinutes(from: context.date)
 
-                    dayHeaderBar
-                        .padding(.horizontal, 18)
-                        .padding(.top, (liveToday != nil && liveToday?.phase != .finished) ? 2 : 10)
-                        .padding(.bottom, 10)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        if let live = liveToday, live.phase != .finished {
+                            flightyLiveHeroCard(live)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 6)
+                                .padding(.bottom, 14)
+                        }
 
-                    if currentSlots.isEmpty {
-                        ContentUnavailableView(
-                            "Уроков нет",
-                            systemImage: "calendar.badge.exclamationmark",
-                            description: Text("На \(selectedDayFullName.lowercased()) расписание пустое")
-                        )
-                        .padding(.top, 44)
-                    } else {
-                        let isTodayTab = (CalendarDay.today.isoWeekday - 1) == selectedDow
-                        let nowMinutes = currentMoscowMinutes()
+                        dayHeaderBar
+                            .padding(.horizontal, 18)
+                            .padding(.top, (liveToday != nil && liveToday?.phase != .finished) ? 2 : 8)
+                            .padding(.bottom, 10)
 
-                        ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
-                            let effectiveEnd = max(slot.endMinutes, slot.startMinutes + 45)
-                            let isLive = isTodayTab && slot.startMinutes <= nowMinutes && nowMinutes < effectiveEnd
-                            let isPast = isTodayTab && nowMinutes >= effectiveEnd
-                            let isLast = idx == currentSlots.count - 1
-                            let nextBreakMinutes: Int? = {
-                                guard idx + 1 < currentSlots.count else { return nil }
-                                let gap = currentSlots[idx + 1].startMinutes - effectiveEnd
-                                return (5...60).contains(gap) ? gap : nil
-                            }()
-
-                            StructuredScheduleRow(
-                                slot: slot,
-                                isLive: isLive,
-                                isPast: isPast,
-                                isLast: isLast && nextBreakMinutes == nil,
-                                liveState: isLive ? liveToday : nil
+                        if currentSlots.isEmpty {
+                            ContentUnavailableView(
+                                "Уроков нет",
+                                systemImage: "calendar.badge.exclamationmark",
+                                description: Text("На \(selectedDayFullName.lowercased()) расписание пустое")
                             )
-                            .padding(.horizontal, 16)
+                            .padding(.top, 44)
+                        } else {
+                            let isTodayTab = (CalendarDay.today.isoWeekday - 1) == selectedDow
 
-                            if let breakMins = nextBreakMinutes {
-                                BreakTimelinePill(minutes: breakMins)
-                                    .padding(.horizontal, 16)
+                            ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
+                                let effectiveEnd = max(slot.endMinutes, slot.startMinutes + 45)
+                                let isLive = isTodayTab && slot.startMinutes <= nowMinutes && nowMinutes < effectiveEnd
+                                let isPast = isTodayTab && nowMinutes >= effectiveEnd
+                                let isLast = idx == currentSlots.count - 1
+                                let nextBreakMinutes: Int? = {
+                                    guard idx + 1 < currentSlots.count else { return nil }
+                                    let gap = currentSlots[idx + 1].startMinutes - effectiveEnd
+                                    return (5...60).contains(gap) ? gap : nil
+                                }()
+
+                                StructuredScheduleRow(
+                                    slot: slot,
+                                    isLive: isLive,
+                                    isPast: isPast,
+                                    isLast: isLast && nextBreakMinutes == nil,
+                                    liveState: isLive ? liveToday : nil
+                                )
+                                .padding(.horizontal, 16)
+
+                                if let breakMins = nextBreakMinutes {
+                                    BreakTimelinePill(minutes: breakMins)
+                                        .padding(.horizontal, 16)
+                                }
                             }
                         }
                     }
+                    .padding(.bottom, 32)
                 }
-                .padding(.bottom, 32)
-            }
-            .adaptiveSoftScrollEdge(.vertical)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        guard value.startLocation.x > 24,
-                              abs(dx) > 60,
-                              abs(dx) > abs(dy) * 1.8 else { return }
-                        let next = selectedDow + (dx < 0 ? 1 : -1)
-                        guard (0...5).contains(next) else { return }
-                        vm.haptics.trigger(.navigation)
-                        withAnimation(.spring(duration: 0.28, bounce: 0.15)) {
-                            selectedDow = next
+                .adaptiveSoftScrollEdge(.vertical)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                        .onEnded { value in
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard value.startLocation.x > 24,
+                                  abs(dx) > 60,
+                                  abs(dx) > abs(dy) * 1.8 else { return }
+                            let next = selectedDow + (dx < 0 ? 1 : -1)
+                            guard (0...5).contains(next) else { return }
+                            withAnimation(.spring(duration: 0.28, bounce: 0.15)) {
+                                selectedDow = next
+                            }
                         }
-                    }
-            )
-            .refreshable {
-                await vm.refreshAll(forceNetwork: true)
+                )
+                .refreshable {
+                    await vm.refreshAll(forceNetwork: true)
+                }
             }
         }
         .background(Color(.systemGroupedBackground))
@@ -139,60 +152,9 @@ struct ScheduleTabView: View {
         }
     }
 
-    // MARK: - Apple Calendar Circular Weekday Strip
-
-    private var circularWeekdayStrip: some View {
-        VStack(spacing: 0) {
-            GlassControlGroup(spacing: 8) {
-                HStack(spacing: 0) {
-                    ForEach(dayNames, id: \.0) { idx, shortName, _ in
-                        let selected = selectedDow == idx
-                        let isToday = (CalendarDay.today.isoWeekday - 1) == idx
-                        let count = (0..<vm.weeklySchedule.count).contains(idx) ? vm.weeklySchedule[idx].count : 0
-
-                        Button {
-                            vm.haptics.trigger(.navigation)
-                            withAnimation(.spring(duration: 0.26, bounce: 0.16)) {
-                                selectedDow = idx
-                            }
-                        } label: {
-                            VStack(spacing: 4) {
-                                ZStack {
-                                    Text(shortName)
-                                        .font(.system(size: 14, weight: selected || isToday ? .bold : .medium, design: .rounded))
-                                        .foregroundStyle(selected ? .white : (isToday ? Color.accentColor : .primary))
-                                }
-                                .frame(width: 40, height: 40)
-                                .modifier(ConditionalGlassCapsuleSelection(
-                                    isSelected: selected,
-                                    id: "selectedScheduleWeekday",
-                                    namespace: weekdayNamespace
-                                ))
-                                .overlay {
-                                    if isToday && !selected {
-                                        Circle()
-                                            .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5)
-                                    }
-                                }
-
-                                Circle()
-                                    .fill(count > 0 ? Color.accentColor.opacity(selected ? 0.9 : 0.35) : Color.clear)
-                                    .frame(width: 4, height: 4)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 52)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-            }
-
-            Divider()
-                .opacity(0.45)
-        }
+    private func computeLive(at date: Date) -> LiveLessonState? {
+        guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
+        return SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons, now: date)
     }
 
     private var dayHeaderBar: some View {
@@ -296,8 +258,8 @@ struct ScheduleTabView: View {
         }
     }
 
-    private func currentMoscowMinutes() -> Int {
-        let comps = DiaryDates.moscowCalendar.dateComponents([.hour, .minute], from: Date())
+    private func moscowMinutes(from date: Date) -> Int {
+        let comps = DiaryDates.moscowCalendar.dateComponents([.hour, .minute], from: date)
         return (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
     }
 }
@@ -318,7 +280,6 @@ private struct StructuredScheduleRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            // Left time & rail column
             VStack(spacing: 4) {
                 Text(slot.startTimeLabel ?? "\(slot.number) ур.")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -347,7 +308,6 @@ private struct StructuredScheduleRow: View {
             .frame(width: 46)
             .padding(.top, 10)
 
-            // Right clean inset lesson card
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 10) {
                     Text("\(slot.number > 0 ? slot.number : 0)")

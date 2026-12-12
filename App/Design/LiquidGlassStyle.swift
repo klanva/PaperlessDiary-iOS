@@ -1,23 +1,11 @@
 import SwiftUI
 import DiaryCore
 
-// MARK: - Environment for System-Synced Adjustable Liquid Glass
-
-private struct DiaryGlassAppearanceKey: EnvironmentKey {
-    static let defaultValue: DiaryGlassAppearance = .system
-}
-
-public extension EnvironmentValues {
-    var diaryGlassAppearance: DiaryGlassAppearance {
-        get { self[DiaryGlassAppearanceKey.self] }
-        set { self[DiaryGlassAppearanceKey.self] = newValue }
-    }
-}
-
-/// Centralized iOS 26+ Liquid Glass primitives with strict 2-layer discipline,
-/// system Clear/Tinted compliance, `accessibilityReduceTransparency` /
-/// `accessibilityReduceMotion` / `colorSchemeContrast` support,
-/// and crisp iOS 18–25 fallbacks.
+/// Centralized iOS 26+ Liquid Glass primitives strictly following Apple HIG 2026:
+/// - Pure two-layer discipline (glass only on floating controls & navigation, never content cards).
+/// - 100% synced with iOS system Liquid Glass appearance (Clear/Tinted), Reduce Transparency,
+///   Increase Contrast, and Reduce Motion — zero duplicate in-app glass transparency settings.
+/// - Interactive touch deformation (`.interactive()`) on all tappable glass controls.
 public struct GlassControlGroup<Content: View>: View {
     private let spacing: CGFloat
     private let content: () -> Content
@@ -48,24 +36,11 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.diaryGlassAppearance) private var glassAppearance
-
-    private var effectiveTint: Color? {
-        guard let tint else {
-            return glassAppearance == .tinted ? Color.primary.opacity(0.08) : nil
-        }
-        switch glassAppearance {
-        case .system: return tint
-        case .clear: return tint.opacity(0.68)
-        case .tinted: return tint.opacity(0.95)
-        }
-    }
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
-            let base: Glass = (glassAppearance == .clear && tint == nil) ? .clear : .regular
-            let tinted = effectiveTint.map { base.tint($0) } ?? base
+            let tinted = tint.map { Glass.regular.tint($0) } ?? Glass.regular
             let finalGlass = interactive ? tinted.interactive() : tinted
             content
                 .glassEffect(finalGlass, in: .capsule)
@@ -94,8 +69,8 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
     }
 }
 
-/// Clear Liquid Glass strictly for controls floating over visually rich dark/gradient surfaces
-/// (Apple HIG `Materials › Liquid Glass` variant guidance, e.g. Apple Wallet pass card).
+/// Clear Liquid Glass reserved strictly for interactive controls floating over visually rich
+/// dark/gradient surfaces (Apple HIG `Materials › Liquid Glass` variant rule, e.g. Apple Wallet card).
 private struct FloatingGlassClearCapsuleModifier: ViewModifier {
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -122,24 +97,11 @@ private struct FloatingGlassRoundedModifier: ViewModifier {
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.diaryGlassAppearance) private var glassAppearance
-
-    private var effectiveTint: Color? {
-        guard let tint else {
-            return glassAppearance == .tinted ? Color.primary.opacity(0.08) : nil
-        }
-        switch glassAppearance {
-        case .system: return tint
-        case .clear: return tint.opacity(0.68)
-        case .tinted: return tint.opacity(0.95)
-        }
-    }
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
-            let base: Glass = (glassAppearance == .clear && tint == nil) ? .clear : .regular
-            let tinted = effectiveTint.map { base.tint($0) } ?? base
+            let tinted = tint.map { Glass.regular.tint($0) } ?? Glass.regular
             let finalGlass = interactive ? tinted.interactive() : tinted
             content
                 .glassEffect(finalGlass, in: .rect(cornerRadius: cornerRadius))
@@ -309,7 +271,7 @@ public extension View {
     }
 }
 
-/// Native iOS 26 Liquid Glass slider with magnetic tick marks and crisp iOS 18–25 fallback.
+/// Native iOS 26 Liquid Glass slider with magnetic tick marks and live magnifying glass thumb.
 public struct AdaptiveTickSlider: View {
     public let title: String
     @Binding public var value: Double

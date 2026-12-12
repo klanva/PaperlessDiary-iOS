@@ -64,8 +64,6 @@ struct LessonLiveActivityWidget: Widget {
                 }
             }
             .padding(14)
-            .activityBackgroundTint(.black.opacity(0.68))
-            .activitySystemActionForegroundColor(.white)
             .widgetURL(URL(string: "paperlessdiary://schedule"))
         } dynamicIsland: { context in
             DynamicIsland {

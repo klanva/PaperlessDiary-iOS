@@ -50,6 +50,7 @@ public struct SharedHomeworkPreview: Codable, Hashable, Sendable, Identifiable {
 
 public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public let updatedAt: Date
+    public let educationId: Int
     public let studentName: String
     public let groupName: String
     public let todayIsoDate: String
@@ -66,6 +67,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
 
     public init(
         updatedAt: Date = Date(),
+        educationId: Int = 0,
         studentName: String,
         groupName: String,
         todayIsoDate: String,
@@ -81,6 +83,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         gradeCutoff: Double = GradeThresholds.defaultCutoff
     ) {
         self.updatedAt = updatedAt
+        self.educationId = educationId
         self.studentName = studentName
         self.groupName = groupName
         self.todayIsoDate = todayIsoDate
@@ -97,7 +100,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case updatedAt, studentName, groupName, todayIsoDate, todayLessons
+        case updatedAt, educationId, studentName, groupName, todayIsoDate, todayLessons
         case tomorrowTitle, tomorrowIsoDate, tomorrowRemainingCount, tomorrowTotalCount, tomorrowTasks
         case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff
     }
@@ -105,6 +108,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        self.educationId = try c.decodeIfPresent(Int.self, forKey: .educationId) ?? 0
         self.studentName = try c.decode(String.self, forKey: .studentName)
         self.groupName = try c.decode(String.self, forKey: .groupName)
         self.todayIsoDate = try c.decode(String.self, forKey: .todayIsoDate)
@@ -155,6 +159,7 @@ public struct LiveLessonState: Equatable, Sendable {
 public enum SharedDiarySnapshotStore {
     private static let snapshotKey = "shared_diary_snapshot_v1"
     private static let pendingRouteKey = "pending_deep_link_v1"
+    private static let pendingWidgetOverridesKey = "pending_widget_task_overrides_v1"
 
     public static func save(_ snapshot: SharedDiarySnapshot, defaults: UserDefaults = DiaryAppGroup.sharedDefaults) {
         let encoder = JSONEncoder()
@@ -173,6 +178,7 @@ public enum SharedDiarySnapshotStore {
     public static func clear(defaults: UserDefaults = DiaryAppGroup.sharedDefaults) {
         defaults.removeObject(forKey: snapshotKey)
         defaults.removeObject(forKey: pendingRouteKey)
+        defaults.removeObject(forKey: pendingWidgetOverridesKey)
     }
 
     public static func savePendingRoute(_ urlString: String, defaults: UserDefaults = DiaryAppGroup.sharedDefaults) {
@@ -183,6 +189,108 @@ public enum SharedDiarySnapshotStore {
         guard let raw = defaults.string(forKey: pendingRouteKey), !raw.isEmpty else { return nil }
         defaults.removeObject(forKey: pendingRouteKey)
         return URL(string: raw)
+    }
+
+    /// Toggles a homework item directly from an interactive Home Screen widget and records
+    /// the override for the main app to merge on next activation.
+    @discardableResult
+    public static func toggleTaskCompletion(
+        taskId: String,
+        defaults: UserDefaults = DiaryAppGroup.sharedDefaults
+    ) -> SharedDiarySnapshot? {
+        guard let current = load(defaults: defaults),
+              let idx = current.tomorrowTasks.firstIndex(where: { $0.id == taskId }) else {
+            return nil
+        }
+
+        var updatedTasks = current.tomorrowTasks
+        let target = updatedTasks[idx]
+        let newCompleted = !target.isCompleted
+        updatedTasks[idx] = SharedHomeworkPreview(
+            id: target.id,
+            subject: target.subject,
+            text: target.text,
+            isCompleted: newCompleted
+        )
+
+        let delta = newCompleted ? -1 : 1
+        let newRemaining = min(current.tomorrowTotalCount, max(0, current.tomorrowRemainingCount + delta))
+
+        let updated = SharedDiarySnapshot(
+            updatedAt: Date(),
+            educationId: current.educationId,
+            studentName: current.studentName,
+            groupName: current.groupName,
+            todayIsoDate: current.todayIsoDate,
+            todayLessons: current.todayLessons,
+            tomorrowTitle: current.tomorrowTitle,
+            tomorrowIsoDate: current.tomorrowIsoDate,
+            tomorrowRemainingCount: newRemaining,
+            tomorrowTotalCount: current.tomorrowTotalCount,
+            tomorrowTasks: updatedTasks,
+            overallAverageText: current.overallAverageText,
+            overallAverageValue: current.overallAverageValue,
+            topSubjectAverages: current.topSubjectAverages,
+            gradeCutoff: current.gradeCutoff
+        )
+        save(updated, defaults: defaults)
+
+        var overrides = loadPendingWidgetOverrides(defaults: defaults)
+        var eduMap = overrides[String(current.educationId)] ?? [:]
+        eduMap[taskId] = newCompleted
+        overrides[String(current.educationId)] = eduMap
+        if let data = try? JSONEncoder().encode(overrides) {
+            defaults.set(data, forKey: pendingWidgetOverridesKey)
+        }
+        return updated
+    }
+
+    public static func consumePendingWidgetOverrides(
+        defaults: UserDefaults = DiaryAppGroup.sharedDefaults
+    ) -> [Int: [String: Bool]] {
+        let raw = loadPendingWidgetOverrides(defaults: defaults)
+        guard !raw.isEmpty else { return [:] }
+        defaults.removeObject(forKey: pendingWidgetOverridesKey)
+        var result: [Int: [String: Bool]] = [:]
+        for (eduKey, map) in raw {
+            if let eduId = Int(eduKey) {
+                result[eduId] = map
+            }
+        }
+        return result
+    }
+
+    private static func loadPendingWidgetOverrides(defaults: UserDefaults) -> [String: [String: Bool]] {
+        guard let data = defaults.data(forKey: pendingWidgetOverridesKey),
+              let decoded = try? JSONDecoder().decode([String: [String: Bool]].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    /// Exact transition timestamps for `TimelineView(.explicit(...))` so live lesson UI
+    /// switches on the exact second each bell rings with zero background polling.
+    public static func bellBoundaryDates(
+        from slots: [SharedLessonSlot],
+        now: Date = Date(),
+        calendar: Calendar = DiaryDates.moscowCalendar
+    ) -> [Date] {
+        var dates: [Date] = [now]
+        let day = CalendarDay(date: now, calendar: calendar)
+        for slot in slots {
+            if slot.startMinutes > 0 {
+                let startDt = day.toDate(hour: slot.startMinutes / 60, minute: slot.startMinutes % 60, calendar: calendar)
+                if startDt > now { dates.append(startDt) }
+            }
+            let effectiveEnd = slot.endMinutes > slot.startMinutes ? slot.endMinutes : (slot.startMinutes + 45)
+            if effectiveEnd > 0 {
+                let endDt = day.toDate(hour: effectiveEnd / 60, minute: effectiveEnd % 60, calendar: calendar)
+                if endDt > now { dates.append(endDt) }
+            }
+        }
+        let nextMidnight = day.addingDays(1).toDate(hour: 0, minute: 1, calendar: calendar)
+        if nextMidnight > now { dates.append(nextMidnight) }
+        return Array(Set(dates)).sorted()
     }
 
     public static func computeLiveLesson(

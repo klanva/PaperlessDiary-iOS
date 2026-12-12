@@ -214,19 +214,25 @@ private struct HomeworkWidgetView: View {
 
             if let tasks = snap?.tomorrowTasks, !tasks.isEmpty {
                 ForEach(tasks.prefix(4)) { item in
-                    HStack(spacing: 6) {
-                        Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                            .font(.caption)
-                            .foregroundStyle(item.isCompleted ? .green : Color.accentColor)
-                        Text(item.subject)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        Text(item.text)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .strikethrough(item.isCompleted)
-                            .lineLimit(1)
+                    Button(intent: ToggleHomeworkWidgetIntent(taskId: item.id)) {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
+                                .font(.caption)
+                                .foregroundStyle(item.isCompleted ? .green : Color.accentColor)
+                            Text(item.subject)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(item.text)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .strikethrough(item.isCompleted)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             } else {
                 Spacer()

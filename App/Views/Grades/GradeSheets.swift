@@ -86,27 +86,28 @@ struct GradeCalculatorSheet: View {
                         }
                     }
 
-                    HStack(spacing: 8) {
-                        ForEach([5, 4, 3, 2], id: \.self) { val in
-                            Button {
-                                let prevAvg = projectedAvg ?? 0
-                                addedMarks.append(EvaluatedMark(
-                                    id: UUID().uuidString,
-                                    numericValue: val,
-                                    weight: selectedWork.weight,
-                                    workTypeName: selectedWork.name,
-                                    isHypothetical: true
-                                ))
-                                let nextAvg = GradeCalculator.computeAverage(subject.evaluatedMarks + addedMarks, useWeights: useWeights) ?? 0
-                                haptics.trigger(nextAvg > prevAvg && val >= 4 ? .gradeUpgrade : .tap)
-                            } label: {
-                                Text("\(val)")
-                                    .font(.headline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 44)
-                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                    GlassControlGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach([5, 4, 3, 2], id: \.self) { val in
+                                Button {
+                                    let prevAvg = projectedAvg ?? 0
+                                    addedMarks.append(EvaluatedMark(
+                                        id: UUID().uuidString,
+                                        numericValue: val,
+                                        weight: selectedWork.weight,
+                                        workTypeName: selectedWork.name,
+                                        isHypothetical: true
+                                    ))
+                                    let nextAvg = GradeCalculator.computeAverage(subject.evaluatedMarks + addedMarks, useWeights: useWeights) ?? 0
+                                    haptics.trigger(nextAvg > prevAvg && val >= 4 ? .gradeUpgrade : .tap)
+                                } label: {
+                                    Text("\(val)")
+                                        .font(.headline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                }
+                                .adaptiveGlassButton(prominent: false)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.vertical, 4)
@@ -364,27 +365,28 @@ struct GradeCorrectionSheet: View {
                         }
                     }
 
-                    HStack(spacing: 8) {
-                        ForEach([5, 4, 3, 2], id: \.self) { val in
-                            Button {
-                                let prev = projectedAvg ?? 0
-                                sim.addedWorks.append(EvaluatedMark(
-                                    id: UUID().uuidString,
-                                    numericValue: val,
-                                    weight: newWorkType.weight,
-                                    workTypeName: newWorkType.name,
-                                    isHypothetical: true
-                                ))
-                                let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
-                                haptics.trigger(next > prev && val >= 4 ? .gradeUpgrade : .tap)
-                            } label: {
-                                Text("+\(val)")
-                                    .font(.headline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 40)
-                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                    GlassControlGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach([5, 4, 3, 2], id: \.self) { val in
+                                Button {
+                                    let prev = projectedAvg ?? 0
+                                    sim.addedWorks.append(EvaluatedMark(
+                                        id: UUID().uuidString,
+                                        numericValue: val,
+                                        weight: newWorkType.weight,
+                                        workTypeName: newWorkType.name,
+                                        isHypothetical: true
+                                    ))
+                                    let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
+                                    haptics.trigger(next > prev && val >= 4 ? .gradeUpgrade : .tap)
+                                } label: {
+                                    Text("+\(val)")
+                                        .font(.headline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 34)
+                                }
+                                .adaptiveGlassButton(prominent: false)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
 

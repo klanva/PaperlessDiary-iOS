@@ -129,22 +129,6 @@ struct MoreAndSettingsView: View {
                     .padding(.vertical, 4)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Прозрачность стекла")
-                            .font(.subheadline)
-                        Picker("Прозрачность стекла", selection: $prefs.glassAppearance) {
-                            ForEach(DiaryGlassAppearance.allCases) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        Text("В режиме «Система» прозрачность и контрастность автоматически подстраиваются под настройки экрана iOS.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-
-                    VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Глубина дневника") {
                             Text("±\(prefs.diaryHorizonDays) дн.")
                                 .font(.subheadline.monospacedDigit().weight(.semibold))
@@ -173,7 +157,6 @@ struct MoreAndSettingsView: View {
                     Toggle("ДЗ на следующий урок", isOn: $prefs.isTransferHwEnabled)
                     Toggle("Вес оценок в среднем", isOn: $prefs.isUsedWeight)
                     Toggle("Подсветка оценок цветом", isOn: $prefs.highlightMarks)
-                    Toggle("Всплывашка «ДЗ скопировано»", isOn: $prefs.showCopyToast)
 
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Порог оценки «5»") {
@@ -316,7 +299,7 @@ struct MoreAndSettingsView: View {
                         Label("Выйти из аккаунта", systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 } footer: {
-                    Text("Нативный клиент для dnevnik2.petersburgedu.ru · iPhone 13 mini.")
+                    Text("Нативный клиент Петербургского Дневника · dnevnik2.petersburgedu.ru")
                 }
             }
             .adaptiveSoftScrollEdge(.vertical)
@@ -344,16 +327,10 @@ struct MoreAndSettingsView: View {
             .onChange(of: prefs.highlightMarks) { _, newValue in
                 vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
             }
-            .onChange(of: prefs.showCopyToast) { _, newValue in
-                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-            }
             .onChange(of: prefs.hapticsEnabled) { _, newValue in
                 if newValue { vm.haptics.trigger(.toggleOn) }
             }
             .onChange(of: prefs.hapticsProfile) { _, _ in
-                vm.haptics.trigger(.navigation)
-            }
-            .onChange(of: prefs.glassAppearance) { _, _ in
                 vm.haptics.trigger(.navigation)
             }
             .alert("Выйти из аккаунта?", isPresented: $showLogoutAlert) {

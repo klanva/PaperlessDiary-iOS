@@ -51,22 +51,6 @@ public enum HapticsProfile: String, CaseIterable, Codable, Identifiable, Sendabl
     }
 }
 
-public enum DiaryGlassAppearance: String, CaseIterable, Codable, Identifiable, Sendable {
-    case system = "system"
-    case clear = "clear"
-    case tinted = "tinted"
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .system: return "Система"
-        case .clear: return "Прозрачное"
-        case .tinted: return "Тонированное"
-        }
-    }
-}
-
 public enum DiaryAccentTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case blue = "blue"
     case indigo = "indigo"
@@ -157,9 +141,6 @@ public final class DiaryPreferences {
     public var accentTheme: DiaryAccentTheme {
         didSet { defaults.set(accentTheme.rawValue, forKey: "accentTheme") }
     }
-    public var glassAppearance: DiaryGlassAppearance {
-        didSet { defaults.set(glassAppearance.rawValue, forKey: "glassAppearance") }
-    }
     public var biometricLockEnabled: Bool {
         didSet { defaults.set(biometricLockEnabled, forKey: "biometricLockEnabled") }
     }
@@ -218,9 +199,6 @@ public final class DiaryPreferences {
 
         let rawAccent = defaults.string(forKey: "accentTheme") ?? DiaryAccentTheme.blue.rawValue
         self.accentTheme = DiaryAccentTheme(rawValue: rawAccent) ?? .blue
-
-        let rawGlass = defaults.string(forKey: "glassAppearance") ?? DiaryGlassAppearance.system.rawValue
-        self.glassAppearance = DiaryGlassAppearance(rawValue: rawGlass) ?? .system
 
         self.biometricLockEnabled = defaults.object(forKey: "biometricLockEnabled") as? Bool ?? false
         self.showLiveLessonAccessory = defaults.object(forKey: "showLiveLessonAccessory") as? Bool ?? true

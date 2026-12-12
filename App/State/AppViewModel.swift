@@ -3,6 +3,9 @@ import DiaryCore
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 public enum GradesSelectionMode: Hashable, Identifiable, Sendable {
     case period(PeriodItemDTO)
@@ -29,6 +32,8 @@ public final class AppViewModel: ObservableObject {
     public let haptics: HapticsManager
     public let tokenManager: SessionTokenManager
     public let api: DiaryAPIClient
+    public let liveActivity = LessonLiveActivityController()
+    public let biometricLock = BiometricLockManager()
     private let cache: LocalCacheStore
     private let scopeGuard = StudentScopeGuard()
 
@@ -37,7 +42,7 @@ public final class AppViewModel: ObservableObject {
     @Published public var isLoadingSession = true
     @Published public var loginError: String?
     @Published public var activeTab: DiaryTabID = .diary
-    @Published public var hiddenDestinationTab: DiaryTabID?
+    @Published public var showPlannerModal = false
     @Published public var globalBannerError: String?
     @Published public var isRefreshingAll = false
 
@@ -66,8 +71,9 @@ public final class AppViewModel: ObservableObject {
     @Published public var subjectGrades: [SubjectGradesSummary] = []
     @Published public var isLoadingMarks = false
 
-    // Schedule
+    // Schedule & System Snapshot
     @Published public var weeklySchedule: [[ScheduleSlot]] = Array(repeating: [], count: 7)
+    @Published public var latestSnapshot: SharedDiarySnapshot?
 
     // Food & Turnstile
     @Published public var foodAccounts: [FoodAccountDTO] = []
@@ -98,16 +104,23 @@ public final class AppViewModel: ObservableObject {
         self.tokenManager = tm
         self.api = DiaryAPIClient(tokenManager: tm)
         self.cache = LocalCacheStore()
+        self.latestSnapshot = SharedDiarySnapshotStore.load()
     }
 
     public func bootstrap() async {
         isLoadingSession = true
         let hasTok = await tokenManager.hasSession()
         isAuthenticated = hasTok
+        if hasTok && preferences.biometricLockEnabled {
+            biometricLock.lockIfEnabled(enabled: true)
+            await biometricLock.authenticate()
+        }
         isLoadingSession = false
 
         if hasTok {
             await loadCachedStudentsFirst()
+            consumePendingRouteIfNeeded()
+            liveActivity.syncStatus()
             await refreshAll(forceNetwork: true)
         }
     }
@@ -120,7 +133,7 @@ public final class AppViewModel: ObservableObject {
             isAuthenticated = true
             await refreshAll(forceNetwork: true)
         } catch {
-            haptics.trigger(.warning)
+            haptics.trigger(.error)
             loginError = error.localizedDescription
         }
     }
@@ -155,6 +168,13 @@ public final class AppViewModel: ObservableObject {
 
     public func logout() async {
         haptics.trigger(.confirm)
+        await liveActivity.endAll()
+        SharedDiarySnapshotStore.clear()
+        SpotlightIndexer.clearIndex()
+        latestSnapshot = nil
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
         _ = await scopeGuard.reset()
         await tokenManager.logout()
         await cache.clearAll()
@@ -198,6 +218,7 @@ public final class AppViewModel: ObservableObject {
                 let desiredId = selectedStudent?.educationId ?? preferences.selectedEducationId
                 let target = fetchedStudents.first(where: { $0.educationId == desiredId }) ?? fetchedStudents[0]
                 await activateStudent(target, fetchRemote: forceNetwork)
+                haptics.trigger(.refreshSnap)
             } else if selectedStudent == nil {
                 globalBannerError = "Сервер не вернул список учеников"
             }
@@ -223,7 +244,6 @@ public final class AppViewModel: ObservableObject {
         preferences.selectedEducationId = profile.educationId
         let ticket = await scopeGuard.selectStudent(educationId: profile.educationId)
 
-        // Reset visible state to cached snapshot of this exact student
         diaryRangeStart = CalendarDay.today.addingDays(-14)
         diaryRangeEnd = CalendarDay.today.addingDays(14)
         selectedDiaryDate = .today
@@ -267,6 +287,154 @@ public final class AppViewModel: ObservableObject {
             selectedDiaryDate = nearest.date
         } else if let firstDay = sections.first?.date {
             selectedDiaryDate = firstDay
+        }
+
+        publishSystemSnapshot()
+    }
+
+    public func togglePlannerTask(key: String, educationId: Int) {
+        let wasCompleted = preferences.completedKeys(for: educationId).contains(key)
+        preferences.toggleTaskCompleted(key, educationId: educationId)
+        haptics.trigger(wasCompleted ? .toggleOff : .taskComplete)
+        publishSystemSnapshot()
+    }
+
+    public func toggleLiveLessonActivity() async {
+        haptics.trigger(.confirm)
+        publishSystemSnapshot()
+        await liveActivity.toggle(snapshot: latestSnapshot)
+        if let msg = liveActivity.lastStatusMessage {
+            showToast(msg)
+        }
+    }
+
+    public func publishSystemSnapshot() {
+        guard let student = selectedStudent else { return }
+        let today = CalendarDay.today
+        let dow = max(0, min(6, today.isoWeekday - 1))
+        let todaySlotsRaw: [ScheduleSlot] = (0..<weeklySchedule.count).contains(dow) ? weeklySchedule[dow] : []
+        let todayLessons = todaySlotsRaw.map { slot in
+            SharedLessonSlot(
+                number: slot.number,
+                subjectName: slot.subjectName,
+                startMinutes: slot.startMinutes,
+                endMinutes: slot.endMinutes,
+                startTimeLabel: slot.startTimeLabel ?? "",
+                endTimeLabel: slot.endTimeLabel ?? ""
+            )
+        }
+
+        let prepDay = PlannerEngine.preparationDay(today: today, sections: diarySections)
+        let plannerDays = PlannerEngine.buildPlannerDays(
+            sections: diarySections,
+            educationId: student.educationId,
+            completedKeys: preferences.completedKeys(for: student.educationId),
+            behavior: .strike
+        )
+        let prepSummary = plannerDays.first(where: { $0.date == prepDay }) ?? plannerDays.first(where: { $0.date >= today })
+        let tomorrowTasks = (prepSummary?.tasks ?? []).prefix(6).map { task in
+            SharedHomeworkPreview(
+                id: task.id,
+                subject: task.subject,
+                text: task.displayText,
+                isCompleted: task.isCompleted
+            )
+        }
+
+        let avgs = subjectGrades.compactMap { $0.displayedAverage(useWeights: preferences.isUsedWeight) }
+        let overallVal: Double? = avgs.isEmpty ? nil : (avgs.reduce(0, +) / Double(avgs.count))
+        var topMap: [String: Double] = [:]
+        for item in subjectGrades.prefix(12) {
+            if let v = item.displayedAverage(useWeights: preferences.isUsedWeight) {
+                topMap[item.subjectName] = v
+            }
+        }
+
+        let snapshot = SharedDiarySnapshot(
+            updatedAt: Date(),
+            studentName: student.shortName,
+            groupName: student.groupName,
+            todayIsoDate: today.isoString,
+            todayLessons: todayLessons,
+            tomorrowTitle: (prepSummary?.date ?? prepDay).ruShortDateTitle,
+            tomorrowIsoDate: (prepSummary?.date ?? prepDay).isoString,
+            tomorrowRemainingCount: prepSummary?.remainingCount ?? 0,
+            tomorrowTotalCount: prepSummary?.totalCount ?? 0,
+            tomorrowTasks: tomorrowTasks,
+            overallAverageText: overallVal.map { GradeCalculator.formatAverage($0) },
+            overallAverageValue: overallVal,
+            topSubjectAverages: topMap
+        )
+
+        SharedDiarySnapshotStore.save(snapshot)
+        latestSnapshot = snapshot
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
+        SpotlightIndexer.index(sections: diarySections, grades: subjectGrades)
+        Task {
+            await liveActivity.syncActiveIfRunning(snapshot: snapshot)
+        }
+    }
+
+    // MARK: - Deep Links & Quick Actions
+
+    public func consumePendingRouteIfNeeded() {
+        if let pending = SharedDiarySnapshotStore.consumePendingRoute() {
+            handleDeepLink(pending)
+        }
+    }
+
+    public func handleDeepLink(_ url: URL) {
+        guard let route = DiaryDeepLink.parse(url) else { return }
+        haptics.trigger(.navigation)
+        switch route {
+        case .diary(let date):
+            activeTab = .diary
+            showPlannerModal = false
+            if let date {
+                selectedDiaryDate = date
+            }
+        case .planner:
+            activeTab = .diary
+            showPlannerModal = true
+        case .grades:
+            activeTab = .grades
+            showPlannerModal = false
+        case .schedule:
+            activeTab = .schedule
+            showPlannerModal = false
+        case .food:
+            activeTab = .food
+            showPlannerModal = false
+        case .more:
+            activeTab = .more
+            showPlannerModal = false
+        case .toggleLiveActivity:
+            activeTab = .schedule
+            showPlannerModal = false
+            Task { await toggleLiveLessonActivity() }
+        }
+    }
+
+    public func handleQuickAction(type: String) {
+        haptics.trigger(.navigation)
+        switch type {
+        case "com.andrewbpc.paperlessdiary.tomorrow":
+            activeTab = .diary
+            showPlannerModal = false
+            selectedDiaryDate = PlannerEngine.preparationDay(sections: diarySections)
+        case "com.andrewbpc.paperlessdiary.planner":
+            activeTab = .diary
+            showPlannerModal = true
+        case "com.andrewbpc.paperlessdiary.grades":
+            activeTab = .grades
+            showPlannerModal = false
+        case "com.andrewbpc.paperlessdiary.schedule":
+            activeTab = .schedule
+            showPlannerModal = false
+        default:
+            break
         }
     }
 
@@ -374,6 +542,7 @@ public final class AppViewModel: ObservableObject {
                     guard self.selectedStudent?.educationId == educationId else { return }
                     self.marks = cachedMarks
                     self.subjectGrades = GradeCalculator.groupBySubject(cachedMarks)
+                    self.publishSystemSnapshot()
                 }
             }
         } else if !periods.isEmpty {
@@ -433,6 +602,7 @@ public final class AppViewModel: ObservableObject {
            await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
             marks = cached
             subjectGrades = GradeCalculator.groupBySubject(cached)
+            publishSystemSnapshot()
         }
 
         do {
@@ -451,6 +621,7 @@ public final class AppViewModel: ObservableObject {
             marks = fetched
             subjectGrades = GradeCalculator.groupBySubject(fetched)
             await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
+            publishSystemSnapshot()
         } catch DiaryAPIError.unauthenticated {
             await handleUnauthenticated()
         } catch {
@@ -491,6 +662,7 @@ public final class AppViewModel: ObservableObject {
         guard let profile = selectedStudent else { return }
         let ticket = await scopeGuard.epoch
         await loadFoodAndGateway(for: profile, ticket: ticket)
+        haptics.trigger(.refreshSnap)
     }
 
     public func transferFoodMoney(fromId: String, toId: String, amount: Decimal) async throws {
@@ -541,12 +713,16 @@ public final class AppViewModel: ObservableObject {
 #if canImport(UIKit)
         UIPasteboard.general.string = text
 #endif
-        haptics.trigger(.tap)
+        haptics.trigger(.copySuccess)
         guard preferences.showCopyToast else { return }
+        showToast(label)
+    }
+
+    public func showToast(_ label: String) {
         copyToastText = label
         toastTask?.cancel()
         toastTask = Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
             guard !Task.isCancelled else { return }
             self.copyToastText = nil
         }

@@ -1,38 +1,195 @@
 import SwiftUI
+import DiaryCore
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(CoreSpotlight)
+import CoreSpotlight
+#endif
+
+extension Notification.Name {
+    static let diaryQuickActionTriggered = Notification.Name("DiaryQuickActionTriggered")
+}
+
+#if canImport(UIKit)
+final class DiaryAppDelegate: NSObject, UIApplicationDelegate {
+    static var pendingQuickActionType: String?
+
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem {
+            Self.pendingQuickActionType = shortcut.type
+        }
+        let config = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        config.delegateClass = DiarySceneDelegate.self
+        return config
+    }
+}
+
+final class DiarySceneDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        DiaryAppDelegate.pendingQuickActionType = shortcutItem.type
+        NotificationCenter.default.post(name: .diaryQuickActionTriggered, object: shortcutItem.type)
+        completionHandler(true)
+    }
+}
+#endif
 
 @main
 struct PaperlessDiaryApp: App {
+#if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(DiaryAppDelegate.self) private var appDelegate
+#endif
     @StateObject private var vm = AppViewModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootContainerView(vm: vm)
                 .task {
                     await vm.bootstrap()
+                    processPendingQuickActionIfAny()
                 }
+                .onOpenURL { url in
+                    vm.handleDeepLink(url)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .diaryQuickActionTriggered)) { note in
+                    if let actionType = note.object as? String {
+#if canImport(UIKit)
+                        DiaryAppDelegate.pendingQuickActionType = nil
+#endif
+                        vm.handleQuickAction(type: actionType)
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    switch phase {
+                    case .active:
+                        vm.consumePendingRouteIfNeeded()
+                        vm.liveActivity.syncStatus()
+                        processPendingQuickActionIfAny()
+                        if vm.biometricLock.isLocked {
+                            Task { await vm.biometricLock.authenticate() }
+                        }
+                    case .background:
+                        vm.biometricLock.lockIfEnabled(enabled: vm.preferences.biometricLockEnabled)
+                    default:
+                        break
+                    }
+                }
+#if canImport(CoreSpotlight)
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    if let uid = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                       let url = URL(string: uid) {
+                        vm.handleDeepLink(url)
+                    }
+                }
+#endif
         }
+    }
+
+    private func processPendingQuickActionIfAny() {
+#if canImport(UIKit)
+        if let pending = DiaryAppDelegate.pendingQuickActionType {
+            DiaryAppDelegate.pendingQuickActionType = nil
+            vm.handleQuickAction(type: pending)
+        }
+#endif
     }
 }
 
 private struct RootContainerView: View {
     @ObservedObject var vm: AppViewModel
+    @ObservedObject private var bioLock: BiometricLockManager
+
+    init(vm: AppViewModel) {
+        self.vm = vm
+        self._bioLock = ObservedObject(wrappedValue: vm.biometricLock)
+    }
 
     var body: some View {
-        Group {
-            if vm.isLoadingSession {
-                VStack(spacing: 14) {
-                    ProgressView()
-                    Text("Загрузка дневника…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        ZStack {
+            Group {
+                if vm.isLoadingSession {
+                    VStack(spacing: 14) {
+                        ProgressView()
+                        Text("Загрузка дневника…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(.systemGroupedBackground))
+                } else if vm.isAuthenticated {
+                    MainTabView(vm: vm)
+                } else {
+                    LoginView(vm: vm)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(.systemGroupedBackground))
-            } else if vm.isAuthenticated {
-                MainTabView(vm: vm)
-            } else {
-                LoginView(vm: vm)
+            }
+
+            if bioLock.isLocked {
+                BiometricLockOverlayView(lockManager: bioLock, haptics: vm.haptics)
+                    .transition(.opacity)
+                    .zIndex(10)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: bioLock.isLocked)
+    }
+}
+
+private struct BiometricLockOverlayView: View {
+    @ObservedObject var lockManager: BiometricLockManager
+    let haptics: HapticsManager
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 84, height: 84)
+                Image(systemName: "faceid")
+                    .font(.system(size: 38, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            VStack(spacing: 6) {
+                Text("Дневник защищён")
+                    .font(.title3.bold())
+                Text("Подтвердите личность через \(lockManager.biometryDisplayName)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            if let err = lockManager.authError {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+
+            Button {
+                haptics.trigger(.confirm)
+                Task { await lockManager.authenticate() }
+            } label: {
+                Label("Разблокировать", systemImage: "lock.open.fill")
+                    .fontWeight(.semibold)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+            }
+            .adaptiveGlassButton(prominent: true)
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.ultraThinMaterial)
     }
 }

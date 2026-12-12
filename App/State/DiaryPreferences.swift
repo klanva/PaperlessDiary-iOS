@@ -80,6 +80,12 @@ public final class DiaryPreferences: ObservableObject {
     @Published public var hapticsStrength: Int {
         didSet { defaults.set(hapticsStrength, forKey: "hapticsStrength") }
     }
+    @Published public var biometricLockEnabled: Bool {
+        didSet { defaults.set(biometricLockEnabled, forKey: "biometricLockEnabled") }
+    }
+    @Published public var showLiveLessonAccessory: Bool {
+        didSet { defaults.set(showLiveLessonAccessory, forKey: "showLiveLessonAccessory") }
+    }
     @Published public var selectedEducationId: Int {
         didSet { defaults.set(selectedEducationId, forKey: "selectedEducationId") }
     }
@@ -107,6 +113,8 @@ public final class DiaryPreferences: ObservableObject {
         self.hapticsProfile = HapticsProfile(rawValue: rawProfile) ?? .crisp
         let strength = defaults.integer(forKey: "hapticsStrength")
         self.hapticsStrength = (1...3).contains(strength) ? strength : 2
+        self.biometricLockEnabled = defaults.object(forKey: "biometricLockEnabled") as? Bool ?? false
+        self.showLiveLessonAccessory = defaults.object(forKey: "showLiveLessonAccessory") as? Bool ?? true
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")
 
         if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabs") {

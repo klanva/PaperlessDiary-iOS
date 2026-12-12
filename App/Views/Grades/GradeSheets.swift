@@ -51,7 +51,7 @@ struct GradeCalculatorSheet: View {
                                 haptics.trigger(.tap)
                                 addedMarks.removeAll()
                             }
-                            .buttonStyle(.bordered)
+                            .adaptiveGlassButton(prominent: false)
                         }
                     }
                 }
@@ -66,7 +66,7 @@ struct GradeCalculatorSheet: View {
                     HStack(spacing: 8) {
                         ForEach([5, 4, 3, 2], id: \.self) { val in
                             Button {
-                                haptics.trigger(.tap)
+                                let prevAvg = projectedAvg ?? 0
                                 addedMarks.append(EvaluatedMark(
                                     id: UUID().uuidString,
                                     numericValue: val,
@@ -74,6 +74,8 @@ struct GradeCalculatorSheet: View {
                                     workTypeName: selectedWork.name,
                                     isHypothetical: true
                                 ))
+                                let nextAvg = GradeCalculator.computeAverage(subject.evaluatedMarks + addedMarks, useWeights: useWeights) ?? 0
+                                haptics.trigger(nextAvg > prevAvg && val >= 4 ? .gradeUpgrade : .tap)
                             } label: {
                                 Text("\(val)")
                                     .font(.headline.bold())
@@ -206,7 +208,7 @@ struct GradeCorrectionSheet: View {
                                 haptics.trigger(.tap)
                                 sim.reset()
                             }
-                            .buttonStyle(.bordered)
+                            .adaptiveGlassButton(prominent: false)
                         }
                     }
                 }
@@ -232,13 +234,15 @@ struct GradeCorrectionSheet: View {
                                     }
                                     Spacer()
                                     Button {
-                                        haptics.trigger(.toggle)
+                                        let prev = projectedAvg ?? 0
                                         if isExcluded {
                                             sim.excludedMarkIds.remove(mark.id)
                                         } else {
                                             sim.excludedMarkIds.insert(mark.id)
                                             sim.editedMarks.removeValue(forKey: mark.id)
                                         }
+                                        let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
+                                        haptics.trigger(next > prev ? .gradeUpgrade : .toggle)
                                     } label: {
                                         Text(isExcluded ? "Вернуть" : "Исключить")
                                             .font(.caption.weight(.medium))
@@ -257,12 +261,14 @@ struct GradeCorrectionSheet: View {
                                         ForEach([5, 4, 3, 2], id: \.self) { targetVal in
                                             let selected = override == targetVal
                                             Button {
-                                                haptics.trigger(.tap)
+                                                let prev = projectedAvg ?? 0
                                                 if selected {
                                                     sim.editedMarks.removeValue(forKey: mark.id)
                                                 } else {
                                                     sim.editedMarks[mark.id] = targetVal
                                                 }
+                                                let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
+                                                haptics.trigger(next > prev ? .gradeUpgrade : .tap)
                                             } label: {
                                                 Text("\(targetVal)")
                                                     .font(.subheadline.bold())
@@ -294,7 +300,7 @@ struct GradeCorrectionSheet: View {
                     HStack(spacing: 8) {
                         ForEach([5, 4, 3, 2], id: \.self) { val in
                             Button {
-                                haptics.trigger(.tap)
+                                let prev = projectedAvg ?? 0
                                 sim.addedWorks.append(EvaluatedMark(
                                     id: UUID().uuidString,
                                     numericValue: val,
@@ -302,6 +308,8 @@ struct GradeCorrectionSheet: View {
                                     workTypeName: newWorkType.name,
                                     isHypothetical: true
                                 ))
+                                let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
+                                haptics.trigger(next > prev && val >= 4 ? .gradeUpgrade : .tap)
                             } label: {
                                 Text("+\(val)")
                                     .font(.headline.bold())

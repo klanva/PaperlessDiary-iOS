@@ -3,7 +3,14 @@ import DiaryCore
 
 struct ScheduleTabView: View {
     @ObservedObject var vm: AppViewModel
+    @ObservedObject private var liveActivity: LessonLiveActivityController
     @State private var selectedDow: Int = max(0, min(5, CalendarDay.today.isoWeekday - 1))
+    @Namespace private var weekdayNamespace
+
+    init(vm: AppViewModel) {
+        self.vm = vm
+        self._liveActivity = ObservedObject(wrappedValue: vm.liveActivity)
+    }
 
     private let dayNames = [
         (0, "Пн", "Понедельник"),
@@ -19,36 +26,51 @@ struct ScheduleTabView: View {
         return vm.weeklySchedule[selectedDow]
     }
 
+    private var liveToday: LiveLessonState? {
+        guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
+        return SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons)
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(dayNames, id: \.0) { idx, shortName, _ in
-                            let selected = selectedDow == idx
-                            let isToday = (CalendarDay.today.isoWeekday - 1) == idx
-                            Button {
-                                vm.haptics.trigger(.navigation)
-                                selectedDow = idx
-                            } label: {
-                                Text(shortName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(width: 48, height: 38)
-                                    .foregroundStyle(selected ? .white : (isToday ? Color.accentColor : .primary))
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(selected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
-                                    )
+                    GlassControlGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(dayNames, id: \.0) { idx, shortName, _ in
+                                let selected = selectedDow == idx
+                                let isToday = (CalendarDay.today.isoWeekday - 1) == idx
+                                Button {
+                                    vm.haptics.trigger(.navigation)
+                                    withAnimation(.spring(duration: 0.24)) {
+                                        selectedDow = idx
+                                    }
+                                } label: {
+                                    Text(shortName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(width: 48, height: 38)
+                                        .foregroundStyle(selected ? .white : (isToday ? Color.accentColor : .primary))
+                                        .floatingGlassRounded(
+                                            cornerRadius: 12,
+                                            tint: selected ? Color.accentColor : nil
+                                        )
+                                        .adaptiveGlassID(selected ? "selectedWeekday" : "wd_\(idx)", in: weekdayNamespace)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
                 }
 
                 ScrollView {
                     LazyVStack(spacing: 10) {
+                        if let live = liveToday, live.phase != .finished {
+                            liveActivityBanner(live)
+                                .padding(.horizontal, 14)
+                        }
+
                         if currentSlots.isEmpty {
                             ContentUnavailableView(
                                 "Уроков нет",
@@ -101,8 +123,9 @@ struct ScheduleTabView: View {
                         }
                     }
                     .padding(.top, 6)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 28)
                 }
+                .adaptiveSoftScrollEdge(.top)
                 .refreshable {
                     await vm.refreshAll(forceNetwork: true)
                 }
@@ -114,6 +137,50 @@ struct ScheduleTabView: View {
                 StudentHeaderToolbar(vm: vm)
             }
         }
+    }
+
+    @ViewBuilder
+    private func liveActivityBanner(_ live: LiveLessonState) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: liveActivity.isActive ? "timer.circle.fill" : "sparkles.rectangle.stack.fill")
+                    .font(.title2)
+                    .foregroundStyle(liveActivity.isActive ? .green : Color.accentColor)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if let lesson = live.lesson {
+                        Text(live.phase == .inProgress ? "Сейчас: \(lesson.subjectName)" : "Следующий: \(lesson.subjectName)")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    if let start = live.startDate, let end = live.endDate, end > start {
+                        HStack(spacing: 4) {
+                            Text(live.phase == .inProgress ? "До звонка:" : "Начало через:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(timerInterval: start...end, countsDown: true)
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(live.phase == .inProgress ? .green : Color.accentColor)
+                        }
+                    }
+                }
+                Spacer()
+            }
+
+            Button {
+                Task { await vm.toggleLiveLessonActivity() }
+            } label: {
+                Label(
+                    liveActivity.isActive ? "Остановить на экране блокировки" : "Вывести на экран блокировки",
+                    systemImage: liveActivity.isActive ? "stop.circle.fill" : "iphone.gen3.radiowaves.left.and.right"
+                )
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity)
+            }
+            .adaptiveGlassButton(prominent: true)
+            .controlSize(.regular)
+        }
+        .padding(13)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func currentMoscowMinutes() -> Int {

@@ -12,7 +12,7 @@ struct DiaryTabView: View {
     @ObservedObject var prefs: DiaryPreferences
 
     @State private var subMode: DiarySubMode = .byDays
-    @State private var showPlannerSheet = false
+    @Namespace private var dateRibbonNamespace
 
     init(vm: AppViewModel) {
         self.vm = vm
@@ -54,11 +54,21 @@ struct DiaryTabView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 StudentHeaderToolbar(vm: vm)
+                if subMode == .byDays && vm.selectedDiaryDate != .today {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Сегодня") {
+                            vm.haptics.trigger(.navigation)
+                            withAnimation(.spring(duration: 0.25)) {
+                                vm.selectedDiaryDate = .today
+                            }
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
                             vm.haptics.trigger(.tap)
-                            showPlannerSheet = true
+                            vm.showPlannerModal = true
                         } label: {
                             Label("План ДЗ", systemImage: "checklist")
                         }
@@ -66,7 +76,7 @@ struct DiaryTabView: View {
                         Toggle("ДЗ на следующий урок", isOn: Binding(
                             get: { prefs.isTransferHwEnabled },
                             set: { newValue in
-                                vm.haptics.trigger(.toggle)
+                                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
                                 prefs.isTransferHwEnabled = newValue
                                 vm.rebuildHomeworkAndSchedule()
                             }
@@ -75,7 +85,7 @@ struct DiaryTabView: View {
                         Toggle("Скрывать «Нет данных»", isOn: Binding(
                             get: { prefs.hideEmptySubjectsInDiary },
                             set: { newValue in
-                                vm.haptics.trigger(.toggle)
+                                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
                                 prefs.hideEmptySubjectsInDiary = newValue
                             }
                         ))
@@ -84,73 +94,77 @@ struct DiaryTabView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showPlannerSheet) {
-                NavigationStack {
-                    HomeworkPlannerView(vm: vm)
-                }
-            }
         }
     }
 
     private var dateRibbon: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    Button {
-                        vm.haptics.trigger(.tap)
-                        Task { await vm.loadEarlierHomework() }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 32, height: 50)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                    }
+                GlassControlGroup(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Button {
+                            vm.haptics.trigger(.tap)
+                            Task { await vm.loadEarlierHomework() }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 32, height: 50)
+                                .floatingGlassRounded(cornerRadius: 12)
+                        }
+                        .buttonStyle(.plain)
 
-                    ForEach(vm.diarySections) { sec in
-                        let isSelected = sec.date == vm.selectedDiaryDate
-                        let realCount = sec.items.filter { !$0.isPlaceholder }.count
-                        let isToday = sec.date == .today
+                        ForEach(vm.diarySections) { sec in
+                            let isSelected = sec.date == vm.selectedDiaryDate
+                            let realCount = sec.items.filter { !$0.isPlaceholder }.count
+                            let isToday = sec.date == .today
+
+                            Button {
+                                vm.haptics.trigger(.navigation)
+                                vm.dismissCopyToastImmediately()
+                                withAnimation(.spring(duration: 0.24)) {
+                                    vm.selectedDiaryDate = sec.date
+                                }
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Text(sec.date.ruWeekdayShort)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(isSelected ? .white.opacity(0.92) : .secondary)
+                                    Text("\(sec.date.day)")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(isSelected ? .white : (isToday ? Color.accentColor : .primary))
+                                    Circle()
+                                        .fill(realCount > 0 ? (isSelected ? Color.white : Color.accentColor) : Color.clear)
+                                        .frame(width: 5, height: 5)
+                                }
+                                .frame(width: 44, height: 52)
+                                .floatingGlassRounded(
+                                    cornerRadius: 12,
+                                    tint: isSelected ? Color.accentColor : nil
+                                )
+                                .adaptiveGlassID(isSelected ? "selectedDatePill" : sec.date.id, in: dateRibbonNamespace)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(isToday && !isSelected ? Color.accentColor.opacity(0.55) : .clear, lineWidth: 1.2)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .id(sec.date.id)
+                        }
 
                         Button {
-                            vm.haptics.trigger(.navigation)
-                            vm.dismissCopyToastImmediately()
-                            vm.selectedDiaryDate = sec.date
+                            vm.haptics.trigger(.tap)
+                            Task { await vm.loadLaterHomework() }
                         } label: {
-                            VStack(spacing: 3) {
-                                Text(sec.date.ruWeekdayShort)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(isSelected ? .white.opacity(0.9) : .secondary)
-                                Text("\(sec.date.day)")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(isSelected ? .white : (isToday ? Color.accentColor : .primary))
-                                Circle()
-                                    .fill(realCount > 0 ? (isSelected ? Color.white : Color.accentColor) : Color.clear)
-                                    .frame(width: 5, height: 5)
-                            }
-                            .frame(width: 44, height: 52)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(isToday && !isSelected ? Color.accentColor.opacity(0.5) : .clear, lineWidth: 1.2)
-                            )
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 32, height: 50)
+                                .floatingGlassRounded(cornerRadius: 12)
                         }
-                        .id(sec.date.id)
+                        .buttonStyle(.plain)
                     }
-
-                    Button {
-                        vm.haptics.trigger(.tap)
-                        Task { await vm.loadLaterHomework() }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 32, height: 50)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 2)
                 }
-                .padding(.horizontal, 14)
             }
             .onChange(of: vm.selectedDiaryDate) { _, target in
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -206,8 +220,9 @@ struct DiaryTabView: View {
                         .padding(.top, 50)
                 }
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
+        .adaptiveSoftScrollEdge(.top)
         .simultaneousGesture(
             DragGesture(minimumDistance: 6).onChanged { _ in
                 vm.dismissCopyToastImmediately()
@@ -325,10 +340,15 @@ private struct HomeworkLessonCardView: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contextMenu {
             if !card.isPlaceholder {
+                let copyable = HomeworkTextFormatter.copyableText(for: card)
                 Button {
-                    vm.copyHomeworkText(HomeworkTextFormatter.copyableText(for: card))
+                    vm.copyHomeworkText(copyable)
                 } label: {
                     Label("Копировать ДЗ", systemImage: "doc.on.doc")
+                }
+
+                ShareLink(item: copyable) {
+                    Label("Поделиться ДЗ", systemImage: "square.and.arrow.up")
                 }
             }
         }

@@ -15,6 +15,7 @@ struct HomeworkPlannerView: View {
     @State private var mode: PlannerPeriodMode = .day
     @State private var selectedDay: CalendarDay = .today
     @State private var initializedDay = false
+    @Namespace private var plannerDayNamespace
 
     init(vm: AppViewModel) {
         self.vm = vm
@@ -79,35 +80,40 @@ struct HomeworkPlannerView: View {
 
     private var plannerDayRibbon: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(plannerDays) { day in
-                    let isSelected = day.date == selectedDay
-                    Button {
-                        vm.haptics.trigger(.navigation)
-                        selectedDay = day.date
-                    } label: {
-                        VStack(spacing: 3) {
-                            Text(day.date.ruWeekdayShort)
-                                .font(.caption2)
-                                .foregroundStyle(isSelected ? .white.opacity(0.9) : .secondary)
-                            Text("\(day.date.day)")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(isSelected ? .white : .primary)
-                            Text(day.remainingCount == 0 ? "✓" : "\(day.remainingCount)")
-                                .font(.caption2.bold())
-                                .foregroundStyle(isSelected ? .white : (day.remainingCount == 0 ? .green : Color.accentColor))
+            GlassControlGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(plannerDays) { day in
+                        let isSelected = day.date == selectedDay
+                        Button {
+                            vm.haptics.trigger(.navigation)
+                            withAnimation(.spring(duration: 0.24)) {
+                                selectedDay = day.date
+                            }
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text(day.date.ruWeekdayShort)
+                                    .font(.caption2)
+                                    .foregroundStyle(isSelected ? .white.opacity(0.92) : .secondary)
+                                Text("\(day.date.day)")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(isSelected ? .white : .primary)
+                                Text(day.remainingCount == 0 ? "✓" : "\(day.remainingCount)")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(isSelected ? .white : (day.remainingCount == 0 ? .green : Color.accentColor))
+                            }
+                            .frame(width: 48, height: 56)
+                            .floatingGlassRounded(
+                                cornerRadius: 12,
+                                tint: isSelected ? Color.accentColor : nil
+                            )
+                            .adaptiveGlassID(isSelected ? "plannerSelectedDay" : day.id, in: plannerDayNamespace)
                         }
-                        .frame(width: 48, height: 56)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
-                        )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
         }
     }
 
@@ -124,18 +130,27 @@ struct HomeworkPlannerView: View {
                             .padding(.top, 36)
                     } else {
                         ForEach(summary.tasks) { item in
-                            PlannerTaskRow(item: item) {
-                                vm.haptics.trigger(.toggle)
-                                prefs.toggleTaskCompleted(item.id, educationId: eduId)
-                            } onOpenFile: { file in
-                                Task { await vm.openAttachment(file) }
-                            }
+                            PlannerTaskRow(
+                                item: item,
+                                onToggle: {
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        vm.togglePlannerTask(key: item.id, educationId: eduId)
+                                    }
+                                },
+                                onCopy: {
+                                    vm.copyHomeworkText("\(item.subject): \(item.displayText)")
+                                },
+                                onOpenFile: { file in
+                                    Task { await vm.openAttachment(file) }
+                                }
+                            )
                             .padding(.horizontal, 14)
                         }
                     }
                 }
                 .padding(.bottom, 24)
             }
+            .adaptiveSoftScrollEdge(.top)
         } else {
             ContentUnavailableView(
                 "Заданий на этот день нет",
@@ -167,12 +182,20 @@ struct HomeworkPlannerView: View {
                             .padding(.horizontal, 14)
 
                             ForEach(day.tasks) { item in
-                                PlannerTaskRow(item: item) {
-                                    vm.haptics.trigger(.toggle)
-                                    prefs.toggleTaskCompleted(item.id, educationId: eduId)
-                                } onOpenFile: { file in
-                                    Task { await vm.openAttachment(file) }
-                                }
+                                PlannerTaskRow(
+                                    item: item,
+                                    onToggle: {
+                                        withAnimation(.spring(duration: 0.25)) {
+                                            vm.togglePlannerTask(key: item.id, educationId: eduId)
+                                        }
+                                    },
+                                    onCopy: {
+                                        vm.copyHomeworkText("\(item.subject): \(item.displayText)")
+                                    },
+                                    onOpenFile: { file in
+                                        Task { await vm.openAttachment(file) }
+                                    }
+                                )
                                 .padding(.horizontal, 14)
                             }
                         }
@@ -182,6 +205,7 @@ struct HomeworkPlannerView: View {
             }
             .padding(.bottom, 24)
         }
+        .adaptiveSoftScrollEdge(.top)
     }
 
     private func progressHeader(for summary: PlannerDaySummary) -> some View {
@@ -211,6 +235,7 @@ struct HomeworkPlannerView: View {
 private struct PlannerTaskRow: View {
     let item: PlannerTaskItem
     let onToggle: () -> Void
+    let onCopy: () -> Void
     let onOpenFile: (AttachmentFileDTO) -> Void
 
     var body: some View {
@@ -255,5 +280,16 @@ private struct PlannerTaskRow: View {
         }
         .padding(12)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contextMenu {
+            Button(action: onToggle) {
+                Label(item.isCompleted ? "Вернуть в работу" : "Отметить выполненным", systemImage: item.isCompleted ? "arrow.uturn.backward" : "checkmark")
+            }
+            Button(action: onCopy) {
+                Label("Копировать ДЗ", systemImage: "doc.on.doc")
+            }
+            ShareLink(item: "\(item.subject): \(item.displayText)") {
+                Label("Поделиться", systemImage: "square.and.arrow.up")
+            }
+        }
     }
 }

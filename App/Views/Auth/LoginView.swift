@@ -79,10 +79,10 @@ struct LoginView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity)
-                            .frame(height: 50)
+                            .frame(height: 44)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .adaptiveGlassButton(prominent: true)
+                        .controlSize(.large)
                         .disabled(isSubmitting || email.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
                     }
 
@@ -117,10 +117,10 @@ struct LoginView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity)
-                            .frame(height: 48)
+                            .frame(height: 42)
                         }
-                        .buttonStyle(.bordered)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .adaptiveGlassButton(prominent: false)
+                        .controlSize(.large)
                     }
 
                     DisclosureGroup("Вход по JWT-токену (для отладки)", isExpanded: $showManualToken) {
@@ -136,7 +136,7 @@ struct LoginView: View {
                             Button("Войти по токену") {
                                 Task { await vm.completeManualTokenLogin(manualToken) }
                             }
-                            .buttonStyle(.bordered)
+                            .adaptiveGlassButton(prominent: false)
                             .frame(maxWidth: .infinity)
                         }
                         .padding(.top, 8)

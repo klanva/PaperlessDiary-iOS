@@ -8,11 +8,16 @@ on:
 jobs:
   build:
     name: Build PaperlessDiary (.ipa)
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Inspect Apple toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
 
       - name: Run DiaryCore unit tests
         run: swift test
@@ -23,7 +28,7 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build unsigned Release app (arm64 iphoneos)
+      - name: Build unsigned Release app + widgets (arm64 iphoneos)
         run: |
           xcodebuild \
             -project PaperlessDiary.xcodeproj \
@@ -31,17 +36,19 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CONFIGURATION_BUILD_DIR="$PWD/build-ios" \
             build
 
       - name: Package PaperlessDiary-unsigned.ipa
         run: |
           rm -rf Payload PaperlessDiary-unsigned.ipa
           mkdir -p Payload
-          cp -R "$PWD/build-ios/PaperlessDiary.app" Payload/
+          APP_PATH="$PWD/DerivedData/Build/Products/Release-iphoneos/PaperlessDiary.app"
+          cp -R "$APP_PATH" Payload/
           rm -rf Payload/PaperlessDiary.app/_CodeSignature
+          find Payload/PaperlessDiary.app/PlugIns -name "_CodeSignature" -exec rm -rf {} + 2>/dev/null || true
           zip -qry PaperlessDiary-unsigned.ipa Payload
 
       - name: Optional — Sign IPA if certificate secrets are set
@@ -61,6 +68,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k buildpass build.keychain
           IDENTITY=$(security find-identity -v -p codesigning build.keychain | head -n 1 | awk -F '"' '{print $2}')
           /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /dev/stdin <<< "$(security cms -D -i embedded.mobileprovision)" > entitlements.plist
+          find Payload/PaperlessDiary.app/PlugIns -maxdepth 1 -name "*.appex" -exec codesign --force --sign "$IDENTITY" --entitlements entitlements.plist --timestamp=none {} \; 2>/dev/null || true
           codesign --force --sign "$IDENTITY" --entitlements entitlements.plist --timestamp=none Payload/PaperlessDiary.app
           zip -qry PaperlessDiary-signed.ipa Payload
 

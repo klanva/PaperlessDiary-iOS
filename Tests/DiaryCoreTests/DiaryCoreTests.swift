@@ -171,4 +171,68 @@ final class DiaryCoreTests: XCTestCase {
         XCTAssertEqual(decoded.data.items[0].lessonId, 242203610)
         XCTAssertEqual(decoded.data.items[0].estimateTypeCode, "32")
     }
+
+    func testSharedSnapshotRoundTripAndLiveLessonComputation() throws {
+        let suiteName = "group.com.andrewbpc.paperlessdiary.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let slots = [
+            SharedLessonSlot(number: 1, subjectName: "Алгебра", startMinutes: 540, endMinutes: 585, startTimeLabel: "09:00", endTimeLabel: "09:45"),
+            SharedLessonSlot(number: 2, subjectName: "Физика", startMinutes: 595, endMinutes: 640, startTimeLabel: "09:55", endTimeLabel: "10:40")
+        ]
+        let snap = SharedDiarySnapshot(
+            studentName: "Иван И.",
+            groupName: "9А",
+            todayIsoDate: "2026-10-19",
+            todayLessons: slots,
+            tomorrowTitle: "20 октября",
+            tomorrowIsoDate: "2026-10-20",
+            tomorrowRemainingCount: 1,
+            tomorrowTotalCount: 2,
+            tomorrowTasks: [
+                SharedHomeworkPreview(id: "t1", subject: "Алгебра", text: "№ 10", isCompleted: false),
+                SharedHomeworkPreview(id: "t2", subject: "История", text: "§ 5", isCompleted: true)
+            ],
+            overallAverageText: "4,75",
+            overallAverageValue: 4.75,
+            topSubjectAverages: ["Алгебра": 4.8]
+        )
+
+        SharedDiarySnapshotStore.save(snap, defaults: defaults)
+        let loaded = SharedDiarySnapshotStore.load(defaults: defaults)
+        XCTAssertEqual(loaded?.studentName, "Иван И.")
+        XCTAssertEqual(loaded?.tomorrowTasks.count, 2)
+        XCTAssertEqual(loaded?.overallAverageText, "4,75")
+
+        let day = CalendarDay(year: 2026, month: 10, day: 19)
+        let duringFirst = day.toDate(hour: 9, minute: 15, calendar: DiaryDates.moscowCalendar)
+        let liveDuring = SharedDiarySnapshotStore.computeLiveLesson(from: slots, now: duringFirst, calendar: DiaryDates.moscowCalendar)
+        XCTAssertEqual(liveDuring.phase, .inProgress)
+        XCTAssertEqual(liveDuring.lesson?.subjectName, "Алгебра")
+        XCTAssertEqual(liveDuring.nextLesson?.subjectName, "Физика")
+
+        let duringBreak = day.toDate(hour: 9, minute: 50, calendar: DiaryDates.moscowCalendar)
+        let liveBreak = SharedDiarySnapshotStore.computeLiveLesson(from: slots, now: duringBreak, calendar: DiaryDates.moscowCalendar)
+        XCTAssertEqual(liveBreak.phase, .upcoming)
+        XCTAssertEqual(liveBreak.lesson?.subjectName, "Физика")
+
+        let afterSchool = day.toDate(hour: 15, minute: 0, calendar: DiaryDates.moscowCalendar)
+        let liveDone = SharedDiarySnapshotStore.computeLiveLesson(from: slots, now: afterSchool, calendar: DiaryDates.moscowCalendar)
+        XCTAssertEqual(liveDone.phase, .finished)
+        XCTAssertNil(liveDone.lesson)
+    }
+
+    func testDeepLinkParsing() {
+        XCTAssertEqual(DiaryDeepLink.parse(URL(string: "paperlessdiary://planner")!), .planner)
+        XCTAssertEqual(DiaryDeepLink.parse(URL(string: "paperlessdiary://grades")!), .grades)
+        XCTAssertEqual(DiaryDeepLink.parse(URL(string: "paperlessdiary://schedule")!), .schedule)
+        XCTAssertEqual(DiaryDeepLink.parse(URL(string: "paperlessdiary://food")!), .food)
+        XCTAssertEqual(DiaryDeepLink.parse(URL(string: "paperlessdiary://live-activity/toggle")!), .toggleLiveActivity)
+        XCTAssertEqual(
+            DiaryDeepLink.parse(URL(string: "paperlessdiary://diary?date=2026-10-20")!),
+            .diary(CalendarDay(year: 2026, month: 10, day: 20))
+        )
+        XCTAssertNil(DiaryDeepLink.parse(URL(string: "https://example.com/diary")!))
+    }
 }

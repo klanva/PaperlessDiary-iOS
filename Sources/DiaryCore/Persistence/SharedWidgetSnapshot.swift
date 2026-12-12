@@ -1,0 +1,266 @@
+import Foundation
+
+public enum DiaryAppGroup {
+    public static let suiteName = "group.com.andrewbpc.paperlessdiary"
+
+    public static var sharedDefaults: UserDefaults {
+        UserDefaults(suiteName: suiteName) ?? .standard
+    }
+}
+
+public struct SharedLessonSlot: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { "\(number)-\(startMinutes)-\(subjectName)" }
+    public let number: Int
+    public let subjectName: String
+    public let startMinutes: Int
+    public let endMinutes: Int
+    public let startTimeLabel: String
+    public let endTimeLabel: String
+
+    public init(
+        number: Int,
+        subjectName: String,
+        startMinutes: Int,
+        endMinutes: Int,
+        startTimeLabel: String,
+        endTimeLabel: String
+    ) {
+        self.number = number
+        self.subjectName = subjectName
+        self.startMinutes = startMinutes
+        self.endMinutes = endMinutes
+        self.startTimeLabel = startTimeLabel
+        self.endTimeLabel = endTimeLabel
+    }
+}
+
+public struct SharedHomeworkPreview: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let subject: String
+    public let text: String
+    public let isCompleted: Bool
+
+    public init(id: String, subject: String, text: String, isCompleted: Bool) {
+        self.id = id
+        self.subject = subject
+        self.text = text
+        self.isCompleted = isCompleted
+    }
+}
+
+public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
+    public let updatedAt: Date
+    public let studentName: String
+    public let groupName: String
+    public let todayIsoDate: String
+    public let todayLessons: [SharedLessonSlot]
+    public let tomorrowTitle: String
+    public let tomorrowIsoDate: String
+    public let tomorrowRemainingCount: Int
+    public let tomorrowTotalCount: Int
+    public let tomorrowTasks: [SharedHomeworkPreview]
+    public let overallAverageText: String?
+    public let overallAverageValue: Double?
+    public let topSubjectAverages: [String: Double]
+
+    public init(
+        updatedAt: Date = Date(),
+        studentName: String,
+        groupName: String,
+        todayIsoDate: String,
+        todayLessons: [SharedLessonSlot],
+        tomorrowTitle: String,
+        tomorrowIsoDate: String,
+        tomorrowRemainingCount: Int,
+        tomorrowTotalCount: Int,
+        tomorrowTasks: [SharedHomeworkPreview],
+        overallAverageText: String?,
+        overallAverageValue: Double?,
+        topSubjectAverages: [String: Double]
+    ) {
+        self.updatedAt = updatedAt
+        self.studentName = studentName
+        self.groupName = groupName
+        self.todayIsoDate = todayIsoDate
+        self.todayLessons = todayLessons
+        self.tomorrowTitle = tomorrowTitle
+        self.tomorrowIsoDate = tomorrowIsoDate
+        self.tomorrowRemainingCount = tomorrowRemainingCount
+        self.tomorrowTotalCount = tomorrowTotalCount
+        self.tomorrowTasks = tomorrowTasks
+        self.overallAverageText = overallAverageText
+        self.overallAverageValue = overallAverageValue
+        self.topSubjectAverages = topSubjectAverages
+    }
+}
+
+public struct LiveLessonState: Equatable, Sendable {
+    public enum Phase: String, Codable, Sendable {
+        case inProgress
+        case upcoming
+        case finished
+    }
+
+    public let phase: Phase
+    public let lesson: SharedLessonSlot?
+    public let nextLesson: SharedLessonSlot?
+    public let startDate: Date?
+    public let endDate: Date?
+    public let progress: Double
+
+    public init(
+        phase: Phase,
+        lesson: SharedLessonSlot?,
+        nextLesson: SharedLessonSlot?,
+        startDate: Date?,
+        endDate: Date?,
+        progress: Double
+    ) {
+        self.phase = phase
+        self.lesson = lesson
+        self.nextLesson = nextLesson
+        self.startDate = startDate
+        self.endDate = endDate
+        self.progress = progress
+    }
+}
+
+public enum SharedDiarySnapshotStore {
+    private static let snapshotKey = "shared_diary_snapshot_v1"
+    private static let pendingRouteKey = "pending_deep_link_v1"
+
+    public static func save(_ snapshot: SharedDiarySnapshot, defaults: UserDefaults = DiaryAppGroup.sharedDefaults) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(snapshot) else { return }
+        defaults.set(data, forKey: snapshotKey)
+    }
+
+    public static func load(defaults: UserDefaults = DiaryAppGroup.sharedDefaults) -> SharedDiarySnapshot? {
+        guard let data = defaults.data(forKey: snapshotKey) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(SharedDiarySnapshot.self, from: data)
+    }
+
+    public static func clear(defaults: UserDefaults = DiaryAppGroup.sharedDefaults) {
+        defaults.removeObject(forKey: snapshotKey)
+        defaults.removeObject(forKey: pendingRouteKey)
+    }
+
+    public static func savePendingRoute(_ urlString: String, defaults: UserDefaults = DiaryAppGroup.sharedDefaults) {
+        defaults.set(urlString, forKey: pendingRouteKey)
+    }
+
+    public static func consumePendingRoute(defaults: UserDefaults = DiaryAppGroup.sharedDefaults) -> URL? {
+        guard let raw = defaults.string(forKey: pendingRouteKey), !raw.isEmpty else { return nil }
+        defaults.removeObject(forKey: pendingRouteKey)
+        return URL(string: raw)
+    }
+
+    public static func computeLiveLesson(
+        from slots: [SharedLessonSlot],
+        now: Date = Date(),
+        calendar: Calendar = DiaryDates.moscowCalendar
+    ) -> LiveLessonState {
+        let sorted = slots
+            .filter { $0.startMinutes > 0 || $0.endMinutes > 0 }
+            .sorted {
+                if $0.startMinutes != $1.startMinutes { return $0.startMinutes < $1.startMinutes }
+                return $0.number < $1.number
+            }
+
+        guard !sorted.isEmpty else {
+            return LiveLessonState(phase: .finished, lesson: nil, nextLesson: nil, startDate: nil, endDate: nil, progress: 1.0)
+        }
+
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
+        let nowMinutes = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        let nowSeconds = nowMinutes * 60 + (comps.second ?? 0)
+        let day = CalendarDay(year: comps.year ?? 1970, month: comps.month ?? 1, day: comps.day ?? 1)
+
+        for (index, slot) in sorted.enumerated() {
+            let effectiveEnd = slot.endMinutes > slot.startMinutes ? slot.endMinutes : (slot.startMinutes + 45)
+            let nextSlot = (index + 1 < sorted.count) ? sorted[index + 1] : nil
+
+            if nowMinutes >= slot.startMinutes && nowMinutes < effectiveEnd {
+                let startDt = day.toDate(hour: slot.startMinutes / 60, minute: slot.startMinutes % 60, calendar: calendar)
+                let endDt = day.toDate(hour: effectiveEnd / 60, minute: effectiveEnd % 60, calendar: calendar)
+                let totalSec = max(60, (effectiveEnd - slot.startMinutes) * 60)
+                let elapsedSec = max(0, nowSeconds - slot.startMinutes * 60)
+                let progress = min(1.0, max(0.0, Double(elapsedSec) / Double(totalSec)))
+                return LiveLessonState(
+                    phase: .inProgress,
+                    lesson: slot,
+                    nextLesson: nextSlot,
+                    startDate: startDt,
+                    endDate: endDt,
+                    progress: progress
+                )
+            }
+
+            if nowMinutes < slot.startMinutes {
+                let startDt = now
+                let targetDt = day.toDate(hour: slot.startMinutes / 60, minute: slot.startMinutes % 60, calendar: calendar)
+                return LiveLessonState(
+                    phase: .upcoming,
+                    lesson: slot,
+                    nextLesson: nextSlot,
+                    startDate: startDt,
+                    endDate: targetDt,
+                    progress: 0.0
+                )
+            }
+        }
+
+        return LiveLessonState(phase: .finished, lesson: nil, nextLesson: nil, startDate: nil, endDate: nil, progress: 1.0)
+    }
+}
+
+public enum DiaryDeepLink {
+    public enum Route: Equatable, Sendable {
+        case diary(CalendarDay?)
+        case planner
+        case grades
+        case schedule
+        case food
+        case more
+        case toggleLiveActivity
+    }
+
+    public static func parse(_ url: URL) -> Route? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "paperlessdiary" else {
+            return nil
+        }
+
+        let host = (url.host ?? "").lowercased()
+        let pathParts = url.pathComponents.filter { $0 != "/" }.map { $0.lowercased() }
+
+        switch host {
+        case "diary":
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let dateVal = comps.queryItems?.first(where: { $0.name == "date" })?.value,
+               let day = CalendarDay.parse(dateVal) {
+                return .diary(day)
+            }
+            return .diary(nil)
+        case "planner":
+            return .planner
+        case "grades":
+            return .grades
+        case "schedule":
+            return .schedule
+        case "food":
+            return .food
+        case "more":
+            return .more
+        case "live-activity":
+            if pathParts.first == "toggle" || pathParts.isEmpty {
+                return .toggleLiveActivity
+            }
+            return .schedule
+        default:
+            return nil
+        }
+    }
+}

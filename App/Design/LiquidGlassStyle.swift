@@ -1,0 +1,304 @@
+import SwiftUI
+import DiaryCore
+
+/// Centralized iOS 26+ Liquid Glass primitives with strict 2-layer discipline,
+/// `accessibilityReduceTransparency` / `accessibilityReduceMotion` support,
+/// and graceful iOS 18–25 fallbacks.
+public struct GlassControlGroup<Content: View>: View {
+    private let spacing: CGFloat
+    private let content: () -> Content
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    public init(spacing: CGFloat = 10, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    public var body: some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+#else
+        content()
+#endif
+    }
+}
+
+private struct FloatingGlassCapsuleModifier: ViewModifier {
+    let tint: Color?
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            if let tint {
+                let glass = interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint)
+                content.glassEffect(glass, in: .capsule)
+            } else {
+                let glass = interactive ? Glass.regular.interactive() : Glass.regular
+                content.glassEffect(glass, in: .capsule)
+            }
+        } else {
+            fallback(content)
+        }
+#else
+        fallback(content)
+#endif
+    }
+
+    @ViewBuilder
+    private func fallback(_ content: Content) -> some View {
+        if let tint {
+            content
+                .background(tint.gradient, in: Capsule())
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+}
+
+private struct FloatingGlassRoundedModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let tint: Color?
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            if let tint {
+                let glass = interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint)
+                content.glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
+            } else {
+                let glass = interactive ? Glass.regular.interactive() : Glass.regular
+                content.glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
+            }
+        } else {
+            fallback(content)
+        }
+#else
+        fallback(content)
+#endif
+    }
+
+    @ViewBuilder
+    private func fallback(_ content: Content) -> some View {
+        if let tint {
+            content
+                .background(tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            content
+                .background(
+                    Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+        }
+    }
+}
+
+private struct AdaptiveGlassIDModifier<ID: Hashable & Sendable>: ViewModifier {
+    let id: ID
+    let namespace: Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceMotion, !reduceTransparency {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
+private struct AdaptiveGlassButtonModifier: ViewModifier {
+    let prominent: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            if prominent {
+                content.buttonStyle(.glassProminent)
+            } else {
+                content.buttonStyle(.glass)
+            }
+        } else {
+            if prominent {
+                content.buttonStyle(.borderedProminent)
+            } else {
+                content.buttonStyle(.bordered)
+            }
+        }
+#else
+        if prominent {
+            content.buttonStyle(.borderedProminent)
+        } else {
+            content.buttonStyle(.bordered)
+        }
+#endif
+    }
+}
+
+private struct AdaptiveSoftScrollEdgeModifier: ViewModifier {
+    let edges: Edge.Set
+
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
+private struct AdaptiveTabBarMinimizeModifier: ViewModifier {
+    func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
+public extension View {
+    func floatingGlassCapsule(tint: Color? = nil, interactive: Bool = true) -> some View {
+        modifier(FloatingGlassCapsuleModifier(tint: tint, interactive: interactive))
+    }
+
+    func floatingGlassRounded(cornerRadius: CGFloat = 14, tint: Color? = nil, interactive: Bool = true) -> some View {
+        modifier(FloatingGlassRoundedModifier(cornerRadius: cornerRadius, tint: tint, interactive: interactive))
+    }
+
+    func adaptiveGlassID<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> some View {
+        modifier(AdaptiveGlassIDModifier(id: id, namespace: namespace))
+    }
+
+    func adaptiveGlassButton(prominent: Bool = false) -> some View {
+        modifier(AdaptiveGlassButtonModifier(prominent: prominent))
+    }
+
+    func adaptiveSoftScrollEdge(_ edges: Edge.Set = .top) -> some View {
+        modifier(AdaptiveSoftScrollEdgeModifier(edges: edges))
+    }
+
+    func adaptiveTabBarMinimize() -> some View {
+        modifier(AdaptiveTabBarMinimizeModifier())
+    }
+
+    @ViewBuilder
+    func adaptiveLessonBottomAccessory<Accessory: View>(
+        isEnabled: Bool,
+        @ViewBuilder accessory: @escaping () -> Accessory
+    ) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.tabViewBottomAccessory(isEnabled: isEnabled, content: accessory)
+        } else {
+            self
+        }
+#else
+        self
+#endif
+    }
+}
+
+/// Persistent floating lesson status bar seated cleanly above/inline with the Liquid Glass TabView on iOS 26+.
+public struct LiveLessonAccessoryView: View {
+    public let live: LiveLessonState
+    public let onTap: () -> Void
+
+#if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+#endif
+
+    public init(live: LiveLessonState, onTap: @escaping () -> Void) {
+        self.live = live
+        self.onTap = onTap
+    }
+
+    private var isInlinePlacement: Bool {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            return placement == .inline
+        }
+#endif
+        return false
+    }
+
+    public var body: some View {
+        if let lesson = live.lesson, let start = live.startDate, let end = live.endDate {
+            Button(action: onTap) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(live.phase == .inProgress ? Color.green : Color.accentColor)
+                        .frame(width: 8, height: 8)
+
+                    if isInlinePlacement {
+                        Text(lesson.subjectName)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if end > start {
+                            Text(timerInterval: start...end, countsDown: true)
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(live.phase == .inProgress
+                                 ? "Идёт \(lesson.number) урок · \(lesson.subjectName)"
+                                 : "Скоро \(lesson.number) урок · \(lesson.subjectName)")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .foregroundStyle(.primary)
+
+                            if let next = live.nextLesson, live.phase == .inProgress {
+                                Text("Дальше: \(next.subjectName) (\(next.startTimeLabel))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } else {
+                                Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Spacer(minLength: 6)
+
+                        if end > start {
+                            Text(timerInterval: start...end, countsDown: true)
+                                .font(.subheadline.monospacedDigit().weight(.bold))
+                                .foregroundStyle(live.phase == .inProgress ? Color.green : Color.accentColor)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}

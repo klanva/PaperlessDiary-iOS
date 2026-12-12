@@ -54,9 +54,6 @@ def check_balanced_delimiters(text: str, path: str) -> list[str]:
             continue
         if in_string:
             if ch == "\\":
-                if nxt == "(":
-                    # string interpolation ends on matching ')'
-                    pass
                 i += 2
                 continue
             if ch == '"':
@@ -85,7 +82,6 @@ def check_balanced_delimiters(text: str, path: str) -> list[str]:
             stack.append(ch)
         elif ch in closing:
             if not stack or stack[-1] != closing[ch]:
-                # Ignore string interpolation closings where '\(' wasn't pushed outside string
                 if ch == ")":
                     pass
                 else:
@@ -99,8 +95,6 @@ def check_balanced_delimiters(text: str, path: str) -> list[str]:
         errs.append(f"{path}: unclosed string literal")
     if in_block_comment > 0:
         errs.append(f"{path}: unclosed block comment")
-    # check braces/brackets precisely
-    brace_balance = 0
     return errs
 
 
@@ -122,11 +116,11 @@ def audit_files() -> tuple[list[str], int]:
                     json.loads(txt)
                 except Exception as exc:
                     errors.append(f"{rel}: invalid JSON: {exc}")
-            elif fn.endswith(".plist"):
+            elif fn.endswith(".plist") or fn.endswith(".entitlements"):
                 try:
                     ET.fromstring(txt)
                 except Exception as exc:
-                    errors.append(f"{rel}: invalid XML plist: {exc}")
+                    errors.append(f"{rel}: invalid XML plist/entitlements: {exc}")
             elif fn.endswith(".swift"):
                 swift_count += 1
                 if os.path.getsize(fp) == 0:
@@ -135,12 +129,85 @@ def audit_files() -> tuple[list[str], int]:
                     if marker in txt and fn != "verify_project.py":
                         errors.append(f"{rel}: contains forbidden placeholder '{marker}'")
                 if rel.startswith(os.path.join("Sources", "DiaryCore")):
-                    for bad_imp in ("import UIKit", "import SwiftUI", "import WebKit", "import QuickLook"):
+                    for bad_imp in (
+                        "import UIKit",
+                        "import SwiftUI",
+                        "import WebKit",
+                        "import QuickLook",
+                        "import WidgetKit",
+                        "import ActivityKit",
+                        "import CoreHaptics",
+                        "import Charts",
+                    ):
                         if bad_imp in txt:
                             errors.append(f"{rel}: DiaryCore must not import {bad_imp}")
+
+                # Enforce centralized Liquid Glass HIG hygiene:
+                # 1) No direct `.glassEffect` calls outside LiquidGlassStyle.swift (cards/rows stay clean)
+                norm_rel = rel.replace("\\", "/")
+                if ".glassEffect(" in txt and norm_rel != "App/Design/LiquidGlassStyle.swift":
+                    errors.append(f"{norm_rel}: direct .glassEffect() outside App/Design/LiquidGlassStyle.swift violates two-layer HIG rule")
                 errors.extend(check_balanced_delimiters(txt, rel))
 
     return errors, swift_count
+
+
+def audit_platform_and_hig() -> list[str]:
+    errs = []
+
+    info_plist_path = os.path.join(ROOT, "App", "Info.plist")
+    with open(info_plist_path, "r", encoding="utf-8") as f:
+        info_txt = f.read()
+    if "UIDesignRequiresCompatibility" in info_txt:
+        errs.append("App/Info.plist: UIDesignRequiresCompatibility disables iOS 26/27 Liquid Glass")
+    for req_key in ("NSSupportsLiveActivities", "NSFaceIDUsageDescription", "paperlessdiary", "UIApplicationShortcutItems"):
+        if req_key not in info_txt:
+            errs.append(f"App/Info.plist: missing '{req_key}'")
+
+    glass_path = os.path.join(ROOT, "App", "Design", "LiquidGlassStyle.swift")
+    with open(glass_path, "r", encoding="utf-8") as f:
+        glass_txt = f.read()
+    for token in (
+        "accessibilityReduceTransparency",
+        "accessibilityReduceMotion",
+        "#if compiler(>=6.2)",
+        "if #available(iOS 26.0, *)",
+        "GlassEffectContainer",
+        ".tabBarMinimizeBehavior(.onScrollDown)",
+        ".tabViewBottomAccessory",
+        ".scrollEdgeEffectStyle(.soft",
+    ):
+        if token not in glass_txt:
+            errs.append(f"App/Design/LiquidGlassStyle.swift: missing '{token}'")
+
+    haptics_path = os.path.join(ROOT, "App", "Haptics", "HapticsManager.swift")
+    with open(haptics_path, "r", encoding="utf-8") as f:
+        hap_txt = f.read()
+    for token in ("CHHapticEngine", "supportsHaptics", "CHHapticPattern", "taskComplete", "gradeUpgrade"):
+        if token not in hap_txt:
+            errs.append(f"App/Haptics/HapticsManager.swift: missing '{token}'")
+
+    proj_path = os.path.join(ROOT, "project.yml")
+    with open(proj_path, "r", encoding="utf-8") as f:
+        proj_txt = f.read()
+    for token in ("PaperlessDiaryWidgets", "embed: true", "PaperlessDiary.entitlements", "PaperlessDiaryWidgets.entitlements", 'iOS: "18.0"'):
+        if token not in proj_txt:
+            errs.append(f"project.yml: missing '{token}'")
+
+    ci_path = os.path.join(ROOT, ".github", "workflows", "build-ipa.yml")
+    with open(ci_path, "r", encoding="utf-8") as f:
+        ci_txt = f.read()
+    for token in ("runs-on: macos-26", "swift test", "xcodegen generate", "DerivedData"):
+        if token not in ci_txt:
+            errs.append(f".github/workflows/build-ipa.yml: missing '{token}'")
+
+    intents_path = os.path.join(ROOT, "App", "System", "DiaryAppIntents.swift")
+    with open(intents_path, "r", encoding="utf-8") as f:
+        int_txt = f.read()
+    if "AppShortcutsProvider" not in int_txt or "\\(.applicationName)" not in int_txt:
+        errs.append("App/System/DiaryAppIntents.swift: AppShortcutsProvider must include \\(.applicationName) in phrases")
+
+    return errs
 
 
 def verify_against_har() -> tuple[list[str], list[str]]:
@@ -160,7 +227,6 @@ def verify_against_har() -> tuple[list[str], list[str]]:
         if u.path.startswith("/api/") and status == 200 and resp_txt:
             by_path.setdefault(u.path, []).append((u.query, json.loads(resp_txt)))
 
-    # Load all Swift sources to confirm endpoints & coding keys exist
     src_text = []
     for dp, _, fns in os.walk(os.path.join(ROOT, "Sources", "DiaryCore")):
         for fn in fns:
@@ -208,7 +274,6 @@ def verify_against_har() -> tuple[list[str], list[str]]:
         for qp in req_params:
             if qp not in all_core:
                 mismatches.append(f"Query param '{qp}' for {path} missing in DiaryAPIClient")
-        # Check sample JSON item keys
         _, payload = by_path[path][0]
         data = payload.get("data", {})
         items = data.get("items", []) if isinstance(data, dict) else []
@@ -218,7 +283,6 @@ def verify_against_har() -> tuple[list[str], list[str]]:
         else:
             checked.append(f"{path}: 200 OK (keys={list(data.keys()) if isinstance(data, dict) else type(data).__name__})")
 
-    # Verify real HAR schedule + homework count simulation assumptions
     sched_items = by_path.get("/api/journal/schedule/list-by-education", [(None, {})])[0][1].get("data", {}).get("items", [])
     lesson_items = by_path.get("/api/journal/lesson/list-by-education", [(None, {})])[0][1].get("data", {}).get("items", [])
     checked.append(f"HAR schedule raw items={len(sched_items)}, lesson items={len(lesson_items)}")
@@ -227,12 +291,14 @@ def verify_against_har() -> tuple[list[str], list[str]]:
 
 if __name__ == "__main__":
     file_errs, swift_cnt = audit_files()
+    hig_errs = audit_platform_and_hig()
     har_errs, har_info = verify_against_har()
     print(f"Audited Swift files: {swift_cnt}")
     for line in har_info:
         print("  HAR:", line)
-    if file_errs or har_errs:
-        for e in file_errs + har_errs:
+    all_errs = file_errs + hig_errs + har_errs
+    if all_errs:
+        for e in all_errs:
             print("ERROR:", e)
         sys.exit(1)
-    print("ALL AUDIT AND HAR CHECKS PASSED")
+    print("ALL AUDIT, LIQUID GLASS HIG, AND HAR CHECKS PASSED")

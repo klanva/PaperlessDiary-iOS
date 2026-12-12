@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 import DiaryCore
 
 struct GradesTabView: View {
@@ -8,6 +9,7 @@ struct GradesTabView: View {
     @State private var expandedSubjects: Set<String> = []
     @State private var calculatorSubject: SubjectGradesSummary?
     @State private var correctionSubject: SubjectGradesSummary?
+    @Namespace private var periodNamespace
 
     init(vm: AppViewModel) {
         self.vm = vm
@@ -35,13 +37,12 @@ struct GradesTabView: View {
                     Button {
                         vm.haptics.trigger(.toggle)
                         prefs.isUsedWeight.toggle()
+                        vm.publishSystemSnapshot()
                     } label: {
                         Text(prefs.isUsedWeight ? "Вес вкл" : "Вес выкл")
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color(.secondarySystemFill), in: Capsule())
                     }
+                    .adaptiveGlassButton(prominent: false)
                 }
             }
             .sheet(item: $calculatorSubject) { subject in
@@ -55,38 +56,42 @@ struct GradesTabView: View {
 
     private var periodRibbon: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(vm.periods) { period in
-                    let mode = GradesSelectionMode.period(period)
-                    let selected = vm.selectedGradeMode == mode
+            GlassControlGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(vm.periods) { period in
+                        let mode = GradesSelectionMode.period(period)
+                        let selected = vm.selectedGradeMode == mode
+                        Button {
+                            Task { await vm.selectGradeMode(mode) }
+                        } label: {
+                            Text(period.name)
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(selected ? .white : .primary)
+                                .floatingGlassCapsule(tint: selected ? Color.accentColor : nil)
+                                .adaptiveGlassID(selected ? "selectedGradePeriod" : mode.id, in: periodNamespace)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    let finalSelected = vm.selectedGradeMode == .finalGrades
                     Button {
-                        Task { await vm.selectGradeMode(mode) }
+                        Task { await vm.selectGradeMode(.finalGrades) }
                     } label: {
-                        Text(period.name)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                        Text("Итоговые")
+                            .font(.subheadline.weight(finalSelected ? .semibold : .regular))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .foregroundStyle(selected ? .white : .primary)
-                            .background(Capsule().fill(selected ? Color.accentColor : Color(.secondarySystemGroupedBackground)))
+                            .foregroundStyle(finalSelected ? .white : .primary)
+                            .floatingGlassCapsule(tint: finalSelected ? Color.accentColor : nil)
+                            .adaptiveGlassID(finalSelected ? "selectedGradePeriod" : "finalTabChip", in: periodNamespace)
                     }
                     .buttonStyle(.plain)
                 }
-
-                let finalSelected = vm.selectedGradeMode == .finalGrades
-                Button {
-                    Task { await vm.selectGradeMode(.finalGrades) }
-                } label: {
-                    Text("Итоговые")
-                        .font(.subheadline.weight(finalSelected ? .semibold : .regular))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(finalSelected ? .white : .primary)
-                        .background(Capsule().fill(finalSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground)))
-                }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
         }
     }
 
@@ -106,6 +111,7 @@ struct GradesTabView: View {
                         Spacer()
                         Text(GradeCalculator.formatAverage(overall))
                             .font(.title2.bold())
+                            .monospacedDigit()
                             .foregroundStyle(averageColor(overall))
                     }
                     .padding(14)
@@ -154,8 +160,9 @@ struct GradesTabView: View {
                 }
             }
             .padding(.top, 4)
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
+        .adaptiveSoftScrollEdge(.top)
         .refreshable {
             if let mode = vm.selectedGradeMode {
                 await vm.selectGradeMode(mode)
@@ -173,6 +180,12 @@ struct GradesTabView: View {
     }
 }
 
+private struct GradeTrendPoint: Identifiable {
+    let id: Int
+    let runningAverage: Double
+    let markValue: Int
+}
+
 private struct SubjectGradeCardView: View {
     let summary: SubjectGradesSummary
     let isExpanded: Bool
@@ -181,6 +194,27 @@ private struct SubjectGradeCardView: View {
     let onToggleExpand: () -> Void
     let onOpenCalculator: () -> Void
     let onOpenCorrection: () -> Void
+
+    private var chronologicalTrend: [GradeTrendPoint] {
+        let ordered = summary.evaluatedMarks.enumerated().sorted { lhs, rhs in
+            let dl = CalendarDay.parse(lhs.element.dateText)
+            let dr = CalendarDay.parse(rhs.element.dateText)
+            if let dl, let dr, dl != dr {
+                return dl < dr
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+
+        var points: [GradeTrendPoint] = []
+        var prefixMarks: [EvaluatedMark] = []
+        for (idx, mark) in ordered.enumerated() {
+            prefixMarks.append(mark)
+            if let running = GradeCalculator.computeAverage(prefixMarks, useWeights: useWeights) {
+                points.append(GradeTrendPoint(id: idx + 1, runningAverage: running, markValue: mark.numericValue))
+            }
+        }
+        return points
+    }
 
     var body: some View {
         let avg = summary.displayedAverage(useWeights: useWeights)
@@ -238,6 +272,52 @@ private struct SubjectGradeCardView: View {
 
             if isExpanded {
                 Divider()
+
+                let points = chronologicalTrend
+                if points.count >= 2 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Динамика среднего балла")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+
+                        Chart {
+                            RuleMark(y: .value("Пятёрка", 4.5))
+                                .foregroundStyle(.green.opacity(0.45))
+                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+                            ForEach(points) { pt in
+                                AreaMark(
+                                    x: .value("Оценка", pt.id),
+                                    yStart: .value("База", 2.0),
+                                    yEnd: .value("Средний", pt.runningAverage)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.14))
+
+                                LineMark(
+                                    x: .value("Оценка", pt.id),
+                                    y: .value("Средний", pt.runningAverage)
+                                )
+                                .interpolationMethod(.catmullRom)
+                                .foregroundStyle(Color.accentColor)
+
+                                PointMark(
+                                    x: .value("Оценка", pt.id),
+                                    y: .value("Средний", pt.runningAverage)
+                                )
+                                .symbolSize(24)
+                                .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .chartYScale(domain: 1.8...5.2)
+                        .chartXAxis(.hidden)
+                        .chartYAxis {
+                            AxisMarks(values: [2.0, 3.0, 4.0, 5.0])
+                        }
+                        .frame(height: 96)
+                    }
+                    .padding(.vertical, 4)
+                }
+
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(summary.evaluatedMarks) { item in
                         HStack(alignment: .top, spacing: 10) {

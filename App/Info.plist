@@ -20,13 +20,65 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.andrewbpc.paperlessdiary</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>paperlessdiary</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID защищает доступ к вашим оценкам, домашним заданиям и балансу школьного питания.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<false/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>book.closed</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>ДЗ на завтра</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.andrewbpc.paperlessdiary.tomorrow</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>checklist</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>План ДЗ</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.andrewbpc.paperlessdiary.planner</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>chart.bar.xaxis</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Оценки</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.andrewbpc.paperlessdiary.grades</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>calendar</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Уроки сегодня</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.andrewbpc.paperlessdiary.schedule</string>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

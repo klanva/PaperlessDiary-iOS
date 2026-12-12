@@ -46,7 +46,8 @@ struct FoodTabView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .adaptiveGlassButton(prominent: true)
+                            .controlSize(.regular)
                             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                         }
                     }
@@ -103,6 +104,7 @@ struct FoodTabView: View {
                     }
                 }
             }
+            .adaptiveSoftScrollEdge(.top)
             .navigationTitle("Питание")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

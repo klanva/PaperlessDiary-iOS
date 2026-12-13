@@ -30,6 +30,7 @@ struct SchoolWeekPicker: View {
                         .frame(minHeight: 44)
                     }
                     .accessibilityHint("Выбрать дату в календаре")
+                    .accessibilityIdentifier("diary.calendar")
                 } else {
                     Text(title).foregroundStyle(.primary)
                 }
@@ -52,17 +53,18 @@ struct SchoolWeekPicker: View {
                 let center = CGFloat(selection.isoWeekday - 1) * width
                 let x = min(width * 6, max(0, (position ?? (center + width / 2)) - width / 2))
                 let active = Int((x / width).rounded())
+                let stretch = abs(x / width - CGFloat(active)) * 0.30
                 ZStack(alignment: .leading) {
                     GlassControlGroup(spacing: 0) {
                         Color.clear
                             .frame(width: max(1, width - 4), height: 61)
                             .floatingGlassCapsule(tint: .accentColor, interactive: true)
                             .adaptiveGlassID("day", in: lens)
-                            .scaleEffect(!reduceMotion && position != nil ? 1.08 : 1)
+                            .scaleEffect(x: !reduceMotion && position != nil ? 1.08 + stretch : 1,
+                                         y: !reduceMotion && position != nil ? 1.07 - stretch * 0.3 : 1)
                     }
                     .offset(x: x + 2)
                     .animation(reduceMotion || position != nil ? nil : .snappy(duration: 0.24), value: x)
-                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
 
                     HStack(spacing: 0) {

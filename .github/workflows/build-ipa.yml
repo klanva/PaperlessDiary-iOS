@@ -12,7 +12,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Inspect Apple toolchain versions
         run: |
@@ -76,7 +76,7 @@ jobs:
           zip -qry PaperlessDiary-signed.ipa Payload
 
       - name: Upload unsigned IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperlessDiary-unsigned-ipa
           path: PaperlessDiary-unsigned.ipa
@@ -84,7 +84,7 @@ jobs:
 
       - name: Upload signed IPA artifact (if built)
         if: ${{ hashFiles('PaperlessDiary-signed.ipa') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperlessDiary-signed-ipa
           path: PaperlessDiary-signed.ipa
@@ -94,7 +94,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Generate app and test scheme
         run: |
           brew install xcodegen
@@ -103,7 +103,7 @@ jobs:
         run: bash scripts/test_simulator.sh
       - name: Upload simulator screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperlessDiary-simulator
           path: Screenshots

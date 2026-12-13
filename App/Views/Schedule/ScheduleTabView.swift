@@ -10,10 +10,6 @@ struct ScheduleTabView: View {
     private var date: CalendarDay { vm.scheduleDay ?? vm.today }
     private var currentSlots: [ScheduleSlot] { vm.slots(on: date) }
 
-    private var bellDates: [Date] {
-        SharedDiarySnapshotStore.bellBoundaryDates(from: vm.latestSnapshot?.todayLessons ?? [])
-    }
-
     var body: some View {
         if embedInNavigationStack {
             NavigationStack {
@@ -29,15 +25,13 @@ struct ScheduleTabView: View {
             SchoolWeekPicker(vm: vm, selection: date, select: select)
             DiaryLoadStatus(vm: vm, day: date)
 
-            TimelineView(.explicit(bellDates)) { context in
-                let liveToday = date == vm.today ? computeLive(at: context.date) : nil
-                let nowMinutes = moscowMinutes(from: context.date)
-                let currentSlots = self.currentSlots
-
-                ScrollView {
+            let liveToday = date == vm.today ? vm.liveLesson : nil
+            let nowMinutes = moscowMinutes(from: vm.bellTime)
+            let currentSlots = self.currentSlots
+            ScrollView {
                     LazyVStack(spacing: 0) {
                         if let live = liveToday, live.phase != .finished {
-                            flightyLiveHeroCard(live, nowMinutes: nowMinutes)
+                            flightyLiveHeroCard(live)
                                 .padding(.horizontal, 16)
                                 .padding(.top, 6)
                                 .padding(.bottom, 14)
@@ -81,6 +75,7 @@ struct ScheduleTabView: View {
                     }
                     .padding(.bottom, 32)
                 }
+                .id(date)
                 .adaptiveSoftScrollEdge(.vertical)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 24, coordinateSpace: .local)
@@ -97,7 +92,6 @@ struct ScheduleTabView: View {
                 .refreshable {
                     await vm.refreshAll(forceNetwork: true)
                 }
-            }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Уроки")
@@ -141,30 +135,25 @@ struct ScheduleTabView: View {
         .adaptiveZoomTransitionSource(context.id, in: lessons)
     }
 
-    private func computeLive(at date: Date) -> LiveLessonState? {
-        guard let snap = vm.latestSnapshot?.forDay(CalendarDay(date: date)), !snap.todayLessons.isEmpty else { return nil }
-        return SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons, now: date)
-    }
-
     private var dayHeaderBar: some View {
-        HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 3) {
             Text("\(date.ruWeekdayName), \(date.ruShortDateTitle)")
                 .font(.title3.bold())
-            Spacer()
             if !currentSlots.isEmpty {
                 let firstStart = currentSlots.first?.startTimeLabel ?? ""
                 let lastEnd = currentSlots.last?.endTimeLabel ?? ""
                 let span = (!firstStart.isEmpty && !lastEnd.isEmpty) ? " · \(firstStart)–\(lastEnd)" : ""
-                Text("\(currentSlots.count) ур.\(span)")
+                Text("Уроков: \(currentSlots.count)\(span)")
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Flighty-Style Live Status Hero Card
 
-    private func flightyLiveHeroCard(_ live: LiveLessonState, nowMinutes: Int) -> some View {
+    private func flightyLiveHeroCard(_ live: LiveLessonState) -> some View {
         let isRunning = live.phase == .inProgress
         let statusColor: Color = isRunning ? .green : Color.accentColor
 
@@ -188,6 +177,7 @@ struct ScheduleTabView: View {
                     Text(timerInterval: start...end, countsDown: true)
                         .font(.system(size: 20, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .frame(width: 100, alignment: .trailing)
                         .foregroundStyle(statusColor)
                 }
             }
@@ -346,6 +336,7 @@ private struct StructuredScheduleRow: View {
                        end > start {
                         Text(timerInterval: start...end, countsDown: true)
                             .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .frame(width: 48, alignment: .trailing)
                             .monospacedDigit()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 9)

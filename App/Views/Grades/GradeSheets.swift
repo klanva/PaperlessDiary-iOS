@@ -134,7 +134,7 @@ struct GradeCalculatorSheet: View {
                             }
                         )
 
-                        HStack(spacing: 8) {
+                        FlowWrapStack(spacing: 8) {
                             ForEach(thresholds.quickPresets, id: \.self) { preset in
                                 let isSelected = abs(targetAverage - preset) < 0.03
                                 Button(GradeCalculator.formatAverage(preset)) {
@@ -144,7 +144,6 @@ struct GradeCalculatorSheet: View {
                                     }
                                 }
                                 .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
                                 .adaptiveGlassButton(prominent: isSelected)
                             }
                         }

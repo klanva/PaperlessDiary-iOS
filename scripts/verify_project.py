@@ -102,11 +102,10 @@ def audit_files() -> tuple[list[str], int]:
     errors = []
     swift_count = 0
 
-    for dp, _, fns in os.walk(ROOT):
-        if ".git" in dp or ".build" in dp:
-            continue
+    for dp, dirs, fns in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in {'.git', '.build', 'DerivedData', 'dist', 'Screenshots', 'Payload', '__pycache__'} and not d.endswith('.xcresult')]
         for fn in sorted(fns):
-            if fn.endswith((".png", ".jpg", ".jpeg", ".webp", ".ipa", ".car", ".p12", ".mobileprovision")):
+            if not fn.endswith((".swift", ".json", ".plist", ".entitlements")):
                 continue
             fp = os.path.join(dp, fn)
             rel = os.path.relpath(fp, ROOT)
@@ -215,13 +214,13 @@ def audit_platform_and_hig() -> list[str]:
         "App/Views/Grades/GradeSheets.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "GradeThresholds", "GradeForecastHeroRow"],
         "App/Views/Diary/SubjectHistoryView.swift": [".searchable(", "ContentUnavailableView.search", "initialSubjectName"],
         "App/Views/Diary/DiaryTabView.swift": ["DatePicker", ".datePickerStyle(.graphical)", "embedInNavigationStack", "stepDiaryDay", "LessonDetailSheet", "adaptiveZoomSheetTransition"],
-        "App/Views/Schedule/ScheduleTabView.swift": ["flightyLiveHeroCard", "BreakTimelinePill", "adaptiveSoftScrollEdge", "SchoolWeekPicker", "TimelineView(.explicit(", "SubjectIconBadge"],
+        "App/Views/Schedule/ScheduleTabView.swift": ["flightyLiveHeroCard", "BreakTimelinePill", "adaptiveSoftScrollEdge", "SchoolWeekPicker", "vm.liveLesson", "SubjectIconBadge"],
         "App/Design/SchoolWeekPicker.swift": ["DragGesture", "accessibilityReduceMotion", "floatingGlassCapsule", "sliderDetent", "accessibilityAddTraits"],
         "App/Views/Food/FoodTabView.swift": ["AdaptiveTickSlider", "adaptiveSheetChrome", "embedInNavigationStack", "floatingGlassClearCapsule", "appleWalletPassCard", "appleCardSpendingWidget", "adaptiveZoomSheetTransition"],
         "App/Views/More/MoreAndSettingsView.swift": ["AdaptiveTickSlider", "contentTransition(.numericText())", "DiaryAccentTheme", "embedInNavigationStack: false", "gradeRoundingCutoff"],
-        "App/Views/MainTabView.swift": ["TimelineView(.explicit(", "globalBannerError"],
+        "App/Views/MainTabView.swift": ["vm.followBells()", "globalBannerError"],
         "App/Views/Auth/ESIAWebLoginView.swift": ["WKUIDelegate", "createWebViewWith"],
-        "App/State/AppViewModel.swift": ["import Observation", "@Observable", "syncPendingWidgetOverridesIfNeeded"],
+        "App/State/AppViewModel.swift": ["import Observation", "@Observable", "syncPendingWidgetOverridesIfNeeded", "bellBoundaryDates", "func followBells"],
         "App/State/DiaryPreferences.swift": ["import Observation", "@Observable", "DiaryAccentTheme", "hapticsIntensity", "gradeRoundingCutoff"],
         "Shared/DiaryControlIntents.swift": ["ToggleHomeworkWidgetIntent"],
         "WidgetExtension/HomeworkWidget.swift": ["Button(intent: ToggleHomeworkWidgetIntent("],

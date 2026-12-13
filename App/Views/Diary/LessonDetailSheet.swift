@@ -18,7 +18,10 @@ struct LessonDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var card: HomeworkDayCard { context.card }
-    private var vis: SubjectVisual { SubjectVisuals.visual(for: card.subject) }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var tasks: [PlannerTaskItem] {
+        vm.plan(on: context.sectionDate)?.tasks.filter { $0.subject == card.subject } ?? []
+    }
     private var isDone: Bool { vm.isDiaryCardCompleted(card, on: context.sectionDate) }
 
     private var matchingGradeSummary: SubjectGradesSummary? {
@@ -106,54 +109,27 @@ struct LessonDetailSheet: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(Array(card.tasks.enumerated()), id: \.offset) { _, task in
-                            let raw = HomeworkTextFormatter.fixGluedURLs(
-                                task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            )
-                            let hasText = !raw.isEmpty && raw != HomeworkTransferEngine.noDataText
-                            let urls = hasText ? HomeworkTextFormatter.extractURLs(from: raw) : []
-
-                            VStack(alignment: .leading, spacing: 10) {
-                                if hasText {
-                                    Text(HomeworkTextFormatter.displayText(from: raw))
-                                        .font(.body)
-                                        .strikethrough(isDone)
-                                        .foregroundStyle(isDone ? .secondary : .primary)
-                                        .textSelection(.enabled)
+                        ForEach(tasks) { task in
+                            HStack(alignment: .top, spacing: 6) {
+                                Button {
+                                    guard let id = vm.selectedStudent?.educationId else { return }
+                                    vm.togglePlannerTask(key: task.id, educationId: id)
+                                } label: {
+                                    Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                                        .font(.title2).foregroundStyle(task.isCompleted ? Color.green : Color.accentColor)
+                                        .contentTransition(.symbolEffect(.replace))
+                                        .frame(width: 44, height: 44).contentShape(Rectangle())
                                 }
-
-                                if !urls.isEmpty {
-                                    FlowWrapStack(spacing: 8) {
-                                        ForEach(urls, id: \.absoluteString) { url in
-                                            Link(destination: url) {
-                                                Label(url.host ?? "Открыть ссылку", systemImage: "arrow.up.right.square")
-                                                    .font(.caption.weight(.semibold))
-                                                    .padding(.horizontal, 11)
-                                                    .padding(.vertical, 6)
-                                                    .background(vis.color.opacity(0.14), in: Capsule())
-                                                    .foregroundStyle(vis.color)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if let files = task.files, !files.isEmpty {
-                                    FlowWrapStack(spacing: 8) {
-                                        ForEach(files) { file in
-                                            Button {
-                                                Task { await vm.openAttachment(file) }
-                                            } label: {
-                                                Label(file.displayName, systemImage: "paperclip")
-                                                    .font(.caption.weight(.semibold))
-                                                    .lineLimit(1)
-                                            }
-                                            .adaptiveGlassButton(prominent: false)
-                                            .buttonBorderShape(.capsule)
-                                        }
-                                    }
-                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(task.isCompleted ? "Вернуть в план" : "Отметить выполненным")
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(task.displayText).strikethrough(task.isCompleted)
+                                        .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    TaskResources(task: task, vm: vm)
+                                }.padding(.vertical, 10)
                             }
-                            .padding(.vertical, 4)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 16))
                         }
 
                         if let issued = card.issuedDate, vm.preferences.isTransferHwEnabled, issued != context.sectionDate {
@@ -171,21 +147,22 @@ struct LessonDetailSheet: View {
                     Section {
                         GlassControlGroup(spacing: 10) {
                             VStack(spacing: 10) {
-                                Button {
-                                    withAnimation(.spring(duration: 0.28)) {
-                                        vm.toggleDiaryCardCompleted(card, on: context.sectionDate)
+                                if tasks.count > 1 {
+                                    Button {
+                                        withAnimation(.spring(duration: 0.28)) {
+                                            vm.toggleDiaryCardCompleted(card, on: context.sectionDate)
+                                        }
+                                    } label: {
+                                        Label(isDone ? "Вернуть все в план" : "Выполнить все задания",
+                                              systemImage: isDone ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
+                                            .font(.subheadline.weight(.semibold))
+                                            .frame(maxWidth: .infinity)
                                     }
-                                } label: {
-                                    Label(
-                                        isDone ? "Вернуть в список дел" : "Отметить выполненным",
-                                        systemImage: isDone ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill"
-                                    )
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
+                                    .adaptiveGlassButton(prominent: !isDone)
                                 }
-                                .adaptiveGlassButton(prominent: !isDone)
 
-                                HStack(spacing: 10) {
+                                let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                                layout {
                                     Button {
                                         vm.copyHomeworkText(copyableText)
                                     } label: {
@@ -229,7 +206,7 @@ struct LessonDetailSheet: View {
             }
             .listStyle(.insetGrouped)
             .adaptiveSoftScrollEdge(.vertical)
-            .navigationTitle(card.order > 0 && card.order < 99 ? "\(card.order) урок" : "Урок")
+            .navigationTitle(card.order > 0 && card.order < 99 ? "Урок \(card.order)" : "Урок")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

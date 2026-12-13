@@ -199,7 +199,7 @@ struct GradesTabView: View {
 
     @ViewBuilder
     private var periodRibbon: some View {
-        if !vm.periods.isEmpty && vm.periods.count <= 5 {
+        if !vm.periods.isEmpty && vm.periods.count <= 5 && vm.periods.allSatisfy({ shortPeriodLabel($0.name).count <= 4 }) {
             Picker("Период", selection: segmentedPeriodBinding) {
                 ForEach(vm.periods) { period in
                     Text(shortPeriodLabel(period.name))
@@ -274,7 +274,9 @@ struct GradesTabView: View {
     // MARK: - Apple Health + Stocks List
 
     private var gradesList: some View {
-        Group {
+        let insights = searchText.isEmpty ? nearThresholdInsights : []
+        let subjects = filteredSubjects
+        return Group {
             if vm.isLoadingMarks && vm.subjectGrades.isEmpty {
                 ProgressView("Загрузка оценок…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -284,7 +286,7 @@ struct GradesTabView: View {
                 } description: { Text(error) } actions: {
                     Button("Повторить") { Task { await vm.refreshAll() } }.adaptiveGlassButton()
                 }
-            } else if !searchText.isEmpty && filteredSubjects.isEmpty {
+            } else if !searchText.isEmpty && subjects.isEmpty {
                 ContentUnavailableView.search
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if vm.subjectGrades.isEmpty {
@@ -303,9 +305,9 @@ struct GradesTabView: View {
                         }
                     }
 
-                    if searchText.isEmpty, !nearThresholdInsights.isEmpty {
+                    if !insights.isEmpty {
                         Section("Рядом с порогом") {
-                            ForEach(nearThresholdInsights, id: \.summary.id) { item in
+                            ForEach(insights, id: \.summary.id) { item in
                                 NavigationLink {
                                     SubjectDetailView(summary: item.summary, vm: vm)
                                 } label: {
@@ -337,7 +339,7 @@ struct GradesTabView: View {
                     }
 
                     Section("Предметы") {
-                        ForEach(filteredSubjects) { summary in
+                        ForEach(subjects) { summary in
                             NavigationLink {
                                 SubjectDetailView(summary: summary, vm: vm)
                             } label: {
@@ -383,6 +385,7 @@ struct GradesTabView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .contentMargins(.top, 8, for: .scrollContent)
                 .adaptiveSoftScrollEdge(.vertical)
                 .refreshable {
                     if let mode = vm.selectedGradeMode {
@@ -468,6 +471,7 @@ struct GradesTabView: View {
 // MARK: - Apple Stocks Row with Mini Sparkline
 
 private struct SubjectStocksRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let summary: SubjectGradesSummary
     let useWeights: Bool
     let highlightMarks: Bool
@@ -483,7 +487,9 @@ private struct SubjectStocksRow: View {
 
     var body: some View {
         let color = GradeColorPalette.color(for: avg, thresholds: thresholds)
-        let recent = Array(summary.evaluatedMarks.prefix(5))
+        let recent = Array(summary.evaluatedMarks.prefix(typeSize.isAccessibilitySize ? 3 : 5))
+        let points = typeSize >= .xxLarge ? [] : trend
+        let baseline = points.contains { $0.runningAverage < 2 } ? 1.0 : 2.0
 
         HStack(spacing: 10) {
             SubjectIconBadge(subjectName: summary.subjectName, size: 32)
@@ -515,11 +521,11 @@ private struct SubjectStocksRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if trend.count >= 2 {
-                Chart(trend) { pt in
+            if points.count >= 2 {
+                Chart(points) { pt in
                     AreaMark(
                         x: .value("i", pt.id),
-                        yStart: .value("min", 2.0),
+                        yStart: .value("min", baseline),
                         yEnd: .value("avg", pt.runningAverage)
                     )
                     .interpolationMethod(.catmullRom)
@@ -533,7 +539,7 @@ private struct SubjectStocksRow: View {
                     .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     .foregroundStyle(color)
                 }
-                .chartYScale(domain: 2.0...5.05)
+                .chartYScale(domain: baseline...5.05)
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
                 .frame(width: 50, height: 24)

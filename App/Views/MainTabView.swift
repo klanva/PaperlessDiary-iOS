@@ -6,46 +6,37 @@ struct MainTabView: View {
     @Bindable var vm: AppViewModel
     @Namespace private var profileMorphNamespace
 
-    private var bellDates: [Date] {
-        SharedDiarySnapshotStore.bellBoundaryDates(from: vm.latestSnapshot?.todayLessons ?? [])
+    @Environment(\.scenePhase) private var scenePhase
+    private struct BellSchedule: Equatable {
+        let today: CalendarDay
+        let lessons: [SharedLessonSlot]
+        let active: Bool
     }
 
     var body: some View {
         let prefs = vm.preferences
-        TimelineView(.explicit(bellDates)) { context in
-                let liveState = computeLive(at: context.date)
-
-                TabView(selection: $vm.activeTab) {
-                    ForEach(prefs.visiblePrimaryTabs) { tab in
-                        if tab == .planner {
-                            Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                                HomeworkPlannerView(vm: vm, embedInNavigationStack: true, isModal: false)
-                            }
-                            .badge(vm.tomorrowRemainingCount)
-                        } else {
-                            Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                                tabContent(for: tab)
-                            }
-                        }
-                    }
+        let schedule = BellSchedule(today: vm.today, lessons: vm.latestSnapshot?.todayLessons ?? [], active: scenePhase == .active)
+        let live = vm.liveLesson
+        TabView(selection: $vm.activeTab) {
+            ForEach(prefs.visiblePrimaryTabs) { tab in
+                Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                    tabContent(for: tab)
                 }
-                .adaptiveTabBarMinimize()
-                .adaptiveLessonBottomAccessory(
-                    isEnabled: prefs.showLiveLessonAccessory && liveState != nil
-                ) {
-                    if let live = liveState {
-                        LiveLessonAccessoryView(live: live) {
-                            vm.openTab(.schedule, date: vm.today)
-                        }
-                    }
-                }
+                .badge(tab == .planner ? vm.tomorrowRemainingCount : 0)
             }
-            .onChange(of: vm.activeTab) { _, _ in
-                vm.haptics.trigger(.navigation)
-                vm.dismissCopyToastImmediately()
+        }
+        .adaptiveTabBarMinimize()
+        .adaptiveLessonBottomAccessory(isEnabled: prefs.showLiveLessonAccessory && live != nil) {
+            if let live {
+                LiveLessonAccessoryView(live: live) { vm.openTab(.schedule, date: vm.today) }
             }
-            .environment(\.profileMorphNamespace, profileMorphNamespace)
-
+        }
+        .task(id: schedule) { if schedule.active { await vm.followBells() } }
+        .onChange(of: vm.activeTab) { _, _ in
+            vm.haptics.trigger(.navigation)
+            vm.dismissCopyToastImmediately()
+        }
+        .environment(\.profileMorphNamespace, profileMorphNamespace)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
                 if let err = vm.globalBannerError {
@@ -153,18 +144,6 @@ struct MainTabView: View {
             vm.publishSystemSnapshot(reindexSpotlight: true)
         }
         .onChange(of: prefs.gradeRoundingCutoff) { _, _ in vm.publishSystemSnapshot() }
-        .task(id: vm.today) {
-            let midnight = vm.today.addingDays(1).toDate(hour: 0)
-            try? await Task.sleep(for: .seconds(max(0, midnight.timeIntervalSinceNow)))
-            guard !Task.isCancelled else { return }
-            Task { await vm.updateSchoolDay() }
-        }
-    }
-
-    private func computeLive(at date: Date) -> LiveLessonState? {
-        guard let snap = vm.latestSnapshot?.forDay(CalendarDay(date: date)), !snap.todayLessons.isEmpty else { return nil }
-        let live = SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons, now: date)
-        return live.phase == .finished ? nil : live
     }
 
     @ViewBuilder

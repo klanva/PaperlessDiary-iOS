@@ -52,6 +52,7 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Вернуть, Алгебра"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(second.isSelected)
         app.segmentedControls.buttons["Неделя"].firstMatch.tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Неделя"].firstMatch.isSelected)
         capture("05-week")
     }
 
@@ -65,13 +66,20 @@ final class DiaryUITests: XCTestCase {
         capture("07-lesson")
     }
 
-    func testGradesScheduleAndFood() {
+    func testSwitchFromGradesToScheduleAndBack() {
         launch("grades")
         XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 12))
         capture("08-grades")
         app.tabBars.buttons["Уроки"].firstMatch.tap()
         XCTAssertTrue(app.buttons["schoolDay.1"].firstMatch.waitForExistence(timeout: 6))
         capture("09-schedule")
+        app.tabBars.buttons["Оценки"].firstMatch.tap()
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 6))
+    }
+
+    func testFoodWallet() {
+        launch("diary")
+        XCTAssertTrue(app.tabBars.buttons["Питание"].firstMatch.waitForExistence(timeout: 12))
         app.tabBars.buttons["Питание"].firstMatch.tap()
         let transfer = app.buttons["Перевести"].firstMatch
         XCTAssertTrue(transfer.waitForExistence(timeout: 6))
@@ -79,5 +87,18 @@ final class DiaryUITests: XCTestCase {
         transfer.tap()
         XCTAssertTrue(app.buttons["Отмена"].firstMatch.waitForExistence(timeout: 6))
         capture("11-transfer")
+    }
+
+    func testProfileAndCalendar() {
+        launch("diary")
+        let profile = app.buttons["Профиль и настройки"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 12))
+        profile.tap()
+        XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 6))
+        capture("12-settings")
+        app.buttons["Готово"].firstMatch.tap()
+        app.buttons["diary.calendar"].tap()
+        XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 6))
+        capture("13-calendar")
     }
 }

@@ -99,6 +99,30 @@ public final class AppViewModel {
 
     // Schedule & System Snapshot
     public var latestSnapshot: SharedDiarySnapshot?
+    public private(set) var bellTime = Date()
+
+    public var liveLesson: LiveLessonState? {
+        guard let snapshot = latestSnapshot?.forDay(CalendarDay(date: bellTime)), !snapshot.todayLessons.isEmpty else { return nil }
+        let live = SharedDiarySnapshotStore.computeLiveLesson(from: snapshot.todayLessons, now: bellTime)
+        return live.phase == .finished ? nil : live
+    }
+
+    /// One cancellable clock for all tabs. Text(timerInterval:) draws the countdown itself.
+    public func followBells() async {
+        let now = Date()
+        bellTime = now
+        let slots = latestSnapshot?.forDay(CalendarDay(date: now))?.todayLessons ?? []
+        for boundary in SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: now).dropFirst() {
+            do { try await Task.sleep(for: .seconds(max(0, boundary.timeIntervalSinceNow))) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            bellTime = Date()
+            if CalendarDay(date: bellTime) != today {
+                Task { await updateSchoolDay() }
+                return
+            }
+        }
+    }
 
     // Food & Turnstile
     public var foodAccounts: [FoodAccountDTO] = []

@@ -304,7 +304,7 @@ struct MoreAndSettingsView: View {
                             Text("Тест отклика")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
+                            FlowWrapStack(spacing: 8) {
                                 hapticTestPill("Клик", event: .tap)
                                 hapticTestPill("ДЗ ✓", event: .taskComplete)
                                 hapticTestPill("Оценка 5", event: .gradeUpgrade)

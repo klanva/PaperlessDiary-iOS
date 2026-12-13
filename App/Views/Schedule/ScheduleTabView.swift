@@ -43,12 +43,16 @@ struct ScheduleTabView: View {
                             .padding(.top, (liveToday != nil && liveToday?.phase != .finished) ? 2 : 8)
                             .padding(.bottom, 10)
 
-                        if currentSlots.isEmpty && vm.calendar != nil {
-                            ContentUnavailableView(
-                                "Уроков нет",
-                                systemImage: "calendar",
-                                description: Text("На \(date.ruShortDateTitle) расписание пустое")
-                            )
+                        if currentSlots.isEmpty, vm.calendar?.days[date] != nil {
+                            ContentUnavailableView {
+                                Label("Уроков нет", systemImage: "calendar")
+                            } description: {
+                                Text("На \(date.ruShortDateTitle) расписание пустое")
+                            } actions: {
+                                if let next = vm.nextSchoolDay(after: date) {
+                                    Button("К \(next.ruShortDateTitle)") { select(next) }.adaptiveGlassButton()
+                                }
+                            }
                             .padding(.top, 44)
                         } else {
                             let isTodayTab = date == vm.today

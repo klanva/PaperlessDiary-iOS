@@ -385,7 +385,18 @@ public struct AdaptiveTickSlider: View {
     private var sliderControl: some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            if let minIcon, let maxIcon {
+            if let minIcon, let maxIcon, ticksMatchSteps {
+                // A uniform scale lets iOS handle detents and VoiceOver increments directly.
+                Slider(value: $value, in: range, step: step) {
+                    Text(title)
+                } minimumValueLabel: {
+                    Image(systemName: minIcon).foregroundStyle(.secondary)
+                } maximumValueLabel: {
+                    Image(systemName: maxIcon).foregroundStyle(.secondary)
+                } tick: { mark in
+                    SliderTick(mark)
+                }
+            } else if let minIcon, let maxIcon {
                 Slider(value: steppedBinding, in: range) {
                     Text(title)
                 } minimumValueLabel: {
@@ -414,6 +425,13 @@ public struct AdaptiveTickSlider: View {
 #else
         legacySlider
 #endif
+    }
+
+    private var ticksMatchSteps: Bool {
+        guard step > 0, ticks.first == range.lowerBound, ticks.last == range.upperBound else { return false }
+        return ticks.enumerated().allSatisfy { index, mark in
+            abs(range.lowerBound + Double(index) * step - mark) < step * 1e-6
+        }
     }
 
     @ViewBuilder

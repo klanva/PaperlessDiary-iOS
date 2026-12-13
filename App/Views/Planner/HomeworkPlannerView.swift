@@ -43,8 +43,8 @@ struct HomeworkPlannerView: View {
                         } description: {
                             Text(mode == .day ? "На \(day.ruShortDateTitle) ничего не задали." : "На этой неделе заданий нет.")
                         } actions: {
-                            if day != vm.preparationDay && mode == .day {
-                                Button("К \(vm.preparationDay.ruShortDateTitle)") { vm.plannerDay = nil }.adaptiveGlassButton()
+                            if mode == .day, let next = vm.nextSchoolDay(after: day) {
+                                Button("К \(next.ruShortDateTitle)") { vm.plannerDay = next }.adaptiveGlassButton()
                             }
                         }
                         .listRowBackground(Color.clear)

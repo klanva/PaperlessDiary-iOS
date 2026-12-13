@@ -121,8 +121,11 @@ struct DiaryTabView: View {
                     } actions: {
                         if hidden {
                             Button("Показать все уроки") { vm.preferences.hideEmptySubjectsInDiary = false }.adaptiveGlassButton()
-                        } else if vm.preparationDay != date {
-                            Button("К \(vm.preparationDay.ruShortDateTitle)") { select(vm.preparationDay) }.adaptiveGlassButton()
+                        } else if let next = vm.nextSchoolDay(after: date) {
+                            Button("К \(next.ruShortDateTitle)") { select(next) }
+                                .adaptiveGlassButton()
+                                .accessibilityHint("Открыть следующий учебный день")
+                                .accessibilityIdentifier("diary.nextSchoolDay")
                         }
                     }
                     .padding(.top, 30)

@@ -62,6 +62,7 @@ final class DiaryUITests: XCTestCase {
         let friday = app.buttons["schoolDay.5"]
         let progress = app.buttons["diary.progress"]
         XCTAssertTrue(monday.waitForExistence(timeout: 12))
+        let firstMonday = progress.label
         XCTAssertEqual(progress.value as? String, "Выполнено 1 из 6")
         capture("18-gesture-start")
         // Cross several dates slowly enough to capture the lens between adjacent cells on CI.
@@ -96,6 +97,15 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
         XCTAssertEqual(progress.value as? String, "Выполнено 1 из 6")
         XCTAssertTrue(app.buttons["lesson.1"].firstMatch.exists)
+
+        saturday.tap()
+        let nextSchoolDay = app.buttons["diary.nextSchoolDay"].firstMatch
+        XCTAssertTrue(nextSchoolDay.waitForExistence(timeout: 5))
+        nextSchoolDay.tap()
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertTrue(monday.isSelected)
+        XCTAssertNotEqual(progress.label, firstMonday)
+        XCTAssertEqual(progress.value as? String, "Выполнено 0 из 6")
     }
 
     func testLessonSheetAndLargeText() {
@@ -182,7 +192,7 @@ final class DiaryUITests: XCTestCase {
         XCTAssertEqual(threshold.label, "4,60")
         let profile = app.buttons["Профиль и настройки"].firstMatch
         let slider = app.sliders["settings.gradeThreshold"].firstMatch
-        @MainActor func openThreshold() {
+        @MainActor func dragThreshold(from: CGFloat, to: CGFloat) {
             profile.tap()
             XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 5))
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.72))
@@ -190,16 +200,19 @@ final class DiaryUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             XCTAssertTrue(slider.isHittable)
+            // adjust(toNormalizedSliderPosition:) is best effort. Hold at the target detent
+            // so that iOS receives the final drag position before lifting the finger.
+            let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+            let target = slider.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5))
+            thumb.press(forDuration: 0.2, thenDragTo: target, withVelocity: XCUIGestureVelocity(120), thenHoldForDuration: 0.5)
         }
-        openThreshold()
-        slider.adjust(toNormalizedSliderPosition: 1)
+        dragThreshold(from: 0.35, to: 1.05)
         capture("21-threshold-slider")
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(threshold.waitForExistence(timeout: 5))
         XCTAssertEqual(threshold.label, "4,80")
         capture("22-threshold-grades")
-        openThreshold()
-        slider.adjust(toNormalizedSliderPosition: 1.0 / 3.0)
+        dragThreshold(from: 0.94, to: 0.35)
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(threshold.waitForExistence(timeout: 5))
         XCTAssertEqual(threshold.label, "4,60")

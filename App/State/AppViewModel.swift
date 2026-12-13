@@ -74,6 +74,13 @@ public final class AppViewModel {
     public var preparationDay: CalendarDay {
         calendar?.preparationDay(after: today) ?? PlannerEngine.preparationDay(today: today, sections: [])
     }
+
+    /// Empty-day actions follow the date being viewed, even when it is weeks away from today.
+    public func nextSchoolDay(after day: CalendarDay) -> CalendarDay? {
+        guard let next = calendar?.preparationDay(after: day), selectableDates.contains(next) else { return nil }
+        return next
+    }
+
     public var plannerDay: CalendarDay?
     public var scheduleDay: CalendarDay?
     public var diaryError: String?
@@ -740,6 +747,9 @@ public final class AppViewModel {
     }
 
     public func ensureWeek(_ day: CalendarDay) async {
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
         guard selectableDates.contains(day) else { return }
         let start = day.weekStart
         let end = start.addingDays(6)

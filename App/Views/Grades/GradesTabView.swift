@@ -523,22 +523,36 @@ private struct SubjectStocksRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if points.count >= 2 {
-                Chart(points) { pt in
-                    AreaMark(
-                        x: .value("i", pt.id),
-                        yStart: .value("min", baseline),
-                        yEnd: .value("avg", pt.runningAverage)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(color.opacity(0.16))
+                Chart {
+                    if thresholds.minForFive >= baseline && thresholds.minForFive <= ceiling {
+                        RuleMark(y: .value("Порог", thresholds.minForFive))
+                            .lineStyle(StrokeStyle(lineWidth: 0.75, dash: [2, 2]))
+                            .foregroundStyle(Color.accentColor.opacity(0.28))
+                    }
 
-                    LineMark(
-                        x: .value("i", pt.id),
-                        y: .value("avg", pt.runningAverage)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                    .foregroundStyle(color)
+                    ForEach(points) { pt in
+                        AreaMark(
+                            x: .value("i", pt.id),
+                            yStart: .value("min", baseline),
+                            yEnd: .value("avg", pt.runningAverage)
+                        )
+                        .interpolationMethod(.catmullRom)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [color.opacity(0.22), color.opacity(0.02)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                        LineMark(
+                            x: .value("i", pt.id),
+                            y: .value("avg", pt.runningAverage)
+                        )
+                        .interpolationMethod(.catmullRom)
+                        .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                        .foregroundStyle(color)
+                    }
                 }
                 .chartYScale(domain: baseline...ceiling)
                 .chartXAxis(.hidden)

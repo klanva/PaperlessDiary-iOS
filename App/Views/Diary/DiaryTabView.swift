@@ -130,6 +130,7 @@ struct DiaryTabView: View {
                     }
                     .padding(.top, 30)
                 }
+                let reduced = reduceMotion
                 ForEach(cards) { card in
                     let slot = slots.first { $0.number == card.order && $0.normName == card.normalizedSubject }
                     let target = LessonDetailSheetContext(card: card, sectionDate: date, startTime: slot?.startTimeLabel, endTime: slot?.endTimeLabel)
@@ -138,6 +139,11 @@ struct DiaryTabView: View {
                         detail = target
                     }
                     .adaptiveZoomTransitionSource(target.id, in: morph)
+                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                        content
+                            .scaleEffect(reduced || phase.isIdentity ? 1.0 : 0.985)
+                            .opacity(reduced || phase.isIdentity ? 1.0 : 0.94)
+                    }
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 20)

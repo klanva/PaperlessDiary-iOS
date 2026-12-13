@@ -5,6 +5,8 @@ import UIKit
 
 struct LoginView: View {
     let vm: AppViewModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showSignIn = false
     @Namespace private var morph
     @ScaledMetric private var emblem: CGFloat = 76
@@ -58,9 +60,9 @@ struct LoginView: View {
                 .frame(maxWidth: 480).padding(.horizontal, 22).padding(.top, 12)
             }
             .background {
-                Color(.systemBackground).ignoresSafeArea()
-                RadialGradient(colors: [Color.accentColor.opacity(0.12), .clear], center: .top, startRadius: 10, endRadius: 320)
-                    .ignoresSafeArea().allowsHitTesting(false)
+                welcomeAmbientBackground
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
             .toolbarVisibility(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSignIn) {
@@ -72,6 +74,36 @@ struct LoginView: View {
                 showSignIn = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] == "esia"
 #endif
             }
+        }
+    }
+
+    @ViewBuilder
+    private var welcomeAmbientBackground: some View {
+        let base = Color(.systemBackground)
+        if reduceTransparency {
+            base
+        } else {
+            let dark = colorScheme == .dark
+            MeshGradient(
+                width: 3,
+                height: 3,
+                points: [
+                    [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                    [0.0, 0.42], [0.5, 0.36], [1.0, 0.42],
+                    [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
+                ],
+                colors: dark
+                    ? [
+                        Color(red: 0.05, green: 0.11, blue: 0.22), Color(red: 0.07, green: 0.16, blue: 0.30), Color(red: 0.09, green: 0.09, blue: 0.22),
+                        base, Color(red: 0.04, green: 0.08, blue: 0.15), base,
+                        base, base, base
+                    ]
+                    : [
+                        Color(red: 0.90, green: 0.95, blue: 1.00), Color(red: 0.84, green: 0.92, blue: 1.00), Color(red: 0.93, green: 0.92, blue: 1.00),
+                        base, Color(red: 0.94, green: 0.97, blue: 1.00), base,
+                        base, base, base
+                    ]
+            )
         }
     }
 

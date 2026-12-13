@@ -62,6 +62,7 @@ struct ScheduleTabView: View {
                             .padding(.top, 44)
                         } else {
                             let isTodayTab = date == vm.today
+                            let reduced = reduceMotion
 
                             ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
                                 let effectiveEnd = slot.effectiveEnd
@@ -75,7 +76,12 @@ struct ScheduleTabView: View {
                                 }()
 
                                 lessonRow(slot, isLive: isLive, isPast: isPast, isLast: isLast)
-                                .padding(.horizontal, 16)
+                                    .padding(.horizontal, 16)
+                                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                        content
+                                            .scaleEffect(reduced || phase.isIdentity ? 1.0 : 0.985)
+                                            .opacity(reduced || phase.isIdentity ? 1.0 : 0.94)
+                                    }
 
                                 if let breakMins = nextBreakMinutes {
                                     BreakTimelinePill(minutes: breakMins)

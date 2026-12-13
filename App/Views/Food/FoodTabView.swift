@@ -8,6 +8,7 @@ struct FoodTabView: View {
     let vm: AppViewModel
     var embedInNavigationStack: Bool = true
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showTransferSheet = false
     @Namespace private var sheetMorphNamespace
 
@@ -217,9 +218,90 @@ struct FoodTabView: View {
     // MARK: - Apple Wallet Pass Card
 
     private var appleWalletPassCard: some View {
-        ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "creditcard.fill")
+                        .font(.caption.weight(.bold))
+                    Text("ШКОЛЬНАЯ КАРТА")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                }
+                .foregroundStyle(.white.opacity(0.82))
+
+                Spacer()
+
+                Image(systemName: "wave.3.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Общий баланс")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.72))
+                Text("\(formatDecimalMoney(totalBalance)) ₽")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white)
+            }
+
+            if vm.foodAccounts.count > 1 {
+                FlowWrapStack(spacing: 6) {
+                    ForEach(vm.foodAccounts) { acc in
+                        Text("\(acc.displayTitle) · \(formatMoney(acc.balanceText)) ₽")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let student = vm.selectedStudent {
+                        Text(student.shortName)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if !student.institutionName.isEmpty {
+                            Text(student.institutionName)
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.68))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if vm.foodAccounts.count >= 2 {
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        showTransferSheet = true
+                    } label: {
+                        Label("Перевести", systemImage: "arrow.left.arrow.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                    }
+                    .buttonStyle(.plain)
+                    .floatingGlassClearCapsule(interactive: true)
+                    .disabled(!vm.canTransfer)
+                    .layoutPriority(1)
+                    .adaptiveZoomTransitionSource("transferSheet", in: sheetMorphNamespace)
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack(alignment: .topTrailing) {
+                if reduceTransparency {
                     LinearGradient(
                         colors: [
                             Color(red: 0.10, green: 0.19, blue: 0.46),
@@ -229,95 +311,30 @@ struct FoodTabView: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                )
-
-            // Subtle Apple Card metallic sheen arc
-            Circle()
-                .fill(Color.white.opacity(0.08))
-                .frame(width: 210, height: 210)
-                .offset(x: 75, y: -85)
-                .allowsHitTesting(false)
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "creditcard.fill")
-                            .font(.caption.weight(.bold))
-                        Text("ШКОЛЬНАЯ КАРТА")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .tracking(0.8)
-                    }
-                    .foregroundStyle(.white.opacity(0.82))
-
-                    Spacer()
-
-                    Image(systemName: "wave.3.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.65))
+                } else {
+                    MeshGradient(
+                        width: 3,
+                        height: 3,
+                        points: [
+                            [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                            [0.0, 0.5], [0.58, 0.42], [1.0, 0.5],
+                            [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
+                        ],
+                        colors: [
+                            Color(red: 0.09, green: 0.18, blue: 0.45), Color(red: 0.14, green: 0.32, blue: 0.72), Color(red: 0.20, green: 0.46, blue: 0.86),
+                            Color(red: 0.12, green: 0.25, blue: 0.58), Color(red: 0.17, green: 0.38, blue: 0.78), Color(red: 0.13, green: 0.26, blue: 0.62),
+                            Color(red: 0.07, green: 0.12, blue: 0.32), Color(red: 0.09, green: 0.17, blue: 0.44), Color(red: 0.12, green: 0.14, blue: 0.42)
+                        ]
+                    )
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Общий баланс")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.72))
-                    Text("\(formatDecimalMoney(totalBalance)) ₽")
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(.white)
-                }
-
-                if vm.foodAccounts.count > 1 {
-                    FlowWrapStack(spacing: 6) {
-                        ForEach(vm.foodAccounts) { acc in
-                            Text("\(acc.displayTitle) · \(formatMoney(acc.balanceText)) ₽")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.white.opacity(0.14), in: Capsule())
-                        }
-                    }
-                }
-
-                HStack(alignment: .bottom, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let student = vm.selectedStudent {
-                            Text(student.shortName)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            if !student.institutionName.isEmpty {
-                                Text(student.institutionName)
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.68))
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if vm.foodAccounts.count >= 2 {
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            showTransferSheet = true
-                        } label: {
-                            Label("Перевести", systemImage: "arrow.left.arrow.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                        }
-                        .buttonStyle(.plain)
-                        .floatingGlassClearCapsule(interactive: true)
-                        .disabled(!vm.canTransfer)
-                        .layoutPriority(1)
-                        .adaptiveZoomTransitionSource("transferSheet", in: sheetMorphNamespace)
-                    }
-                }
+                // Subtle Apple Card metallic sheen arc
+                Circle()
+                    .fill(Color.white.opacity(0.09))
+                    .frame(width: 210, height: 210)
+                    .offset(x: 75, y: -85)
+                    .allowsHitTesting(false)
             }
-            .padding(20)
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {

@@ -312,7 +312,7 @@ struct DiaryTabView: View {
         switch behavior {
         case .strike:
             return tasks
-        case .moveToBottom:
+        case .bottom:
             return tasks.filter { !$0.isCompleted } + tasks.filter(\.isCompleted)
         case .hide:
             return tasks.filter { !$0.isCompleted }

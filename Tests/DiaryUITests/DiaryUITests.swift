@@ -56,6 +56,30 @@ final class DiaryUITests: XCTestCase {
         capture("05-week")
     }
 
+    func testDragAcrossNativeControls() {
+        launch("diary")
+        let monday = app.buttons["schoolDay.1"]
+        let friday = app.buttons["schoolDay.5"]
+        XCTAssertTrue(monday.waitForExistence(timeout: 12))
+        capture("18-gesture-start")
+        monday.press(forDuration: 0.18, thenDragTo: friday, withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertTrue(friday.isSelected)
+        let tabs = app.tabBars.buttons
+        tabs["Дневник"].firstMatch.press(forDuration: 0.18, thenDragTo: tabs["Оценки"].firstMatch,
+                                        withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs["Оценки"].firstMatch.isSelected)
+        tabs["Дневник"].firstMatch.tap()
+        XCTAssertTrue(friday.waitForExistence(timeout: 5))
+        XCTAssertTrue(friday.isSelected)
+        app.buttons["lesson.1"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 5))
+        capture("19-lesson-actions")
+        app.buttons["Готово"].firstMatch.tap()
+        XCTAssertTrue(friday.waitForExistence(timeout: 5))
+        capture("20-gesture-end")
+    }
+
     func testLessonSheetAndLargeText() {
         launch("diary", large: true)
         let lesson = app.buttons["lesson.1"]

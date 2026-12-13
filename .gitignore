@@ -2,6 +2,8 @@
 .build/
 .swiftpm/
 DerivedData/
+Screenshots/
+*.xcresult/
 build-ios/
 dist/
 Payload/

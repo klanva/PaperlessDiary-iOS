@@ -37,43 +37,24 @@ struct NextLessonProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (NextLessonEntry) -> Void) {
         let now = Date()
-        let snap = SharedDiarySnapshotStore.load()
+        let snap = SharedDiarySnapshotStore.load()?.forDay()
         let live = SharedDiarySnapshotStore.computeLiveLesson(from: snap?.todayLessons ?? [], now: now)
         completion(NextLessonEntry(date: now, snapshot: snap, liveState: live))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NextLessonEntry>) -> Void) {
         let now = Date()
-        let snap = SharedDiarySnapshotStore.load()
+        let snap = SharedDiarySnapshotStore.load()?.forDay()
         let slots = snap?.todayLessons ?? []
-
-        var timestamps: [Date] = [now]
-        let cal = DiaryDates.moscowCalendar
-        let today = CalendarDay(date: now, calendar: cal)
-
-        for slot in slots {
-            if slot.startMinutes > 0 {
-                let startDt = today.toDate(hour: slot.startMinutes / 60, minute: slot.startMinutes % 60, calendar: cal)
-                if startDt > now { timestamps.append(startDt) }
-            }
-            let endMin = slot.endMinutes > slot.startMinutes ? slot.endMinutes : (slot.startMinutes + 45)
-            if endMin > 0 {
-                let endDt = today.toDate(hour: endMin / 60, minute: endMin % 60, calendar: cal)
-                if endDt > now { timestamps.append(endDt) }
-            }
-        }
-
-        let uniqueDates = Array(Set(timestamps)).sorted()
-        let entries = uniqueDates.map { dt in
-            NextLessonEntry(
+        let entries = SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: now).map { dt in
+            let entry = snap?.forDay(CalendarDay(date: dt))
+            return NextLessonEntry(
                 date: dt,
-                snapshot: snap,
-                liveState: SharedDiarySnapshotStore.computeLiveLesson(from: slots, now: dt, calendar: cal)
+                snapshot: entry,
+                liveState: SharedDiarySnapshotStore.computeLiveLesson(from: entry?.todayLessons ?? [], now: dt)
             )
         }
-
-        let nextMorning = today.addingDays(1).toDate(hour: 7, minute: 30, calendar: cal)
-        completion(Timeline(entries: entries, policy: .after(nextMorning)))
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 }
 

@@ -61,8 +61,8 @@ struct MoreAndSettingsView: View {
                             )
                             Divider().frame(height: 28)
                             profileStatTile(
-                                title: "ДЗ на завтра",
-                                value: vm.tomorrowRemainingCount == 0 ? "Готово" : "\(vm.tomorrowRemainingCount) ост.",
+                                title: vm.latestSnapshot?.tomorrowTitle ?? "План ДЗ",
+                                value: vm.tomorrowRemainingCount > 0 ? "\(vm.tomorrowRemainingCount) ост." : ((vm.latestSnapshot?.tomorrowTotalCount ?? 0) > 0 ? "Готово" : "Нет ДЗ"),
                                 color: vm.tomorrowRemainingCount == 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : Color.accentColor
                             )
                             Divider().frame(height: 28)
@@ -117,7 +117,7 @@ struct MoreAndSettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Акцент интерфейса")
                             .font(.subheadline)
-                        HStack(spacing: 12) {
+                        HStack(spacing: 4) {
                             ForEach(DiaryAccentTheme.allCases) { theme in
                                 let selected = prefs.accentTheme == theme
                                 Button {
@@ -142,9 +142,12 @@ struct MoreAndSettingsView: View {
                                         Circle()
                                             .strokeBorder(selected ? theme.color : Color.clear, lineWidth: 2)
                                     }
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(theme.title)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
                     }
@@ -168,7 +171,7 @@ struct MoreAndSettingsView: View {
                             maxIcon: "calendar.badge.clock",
                             onTickChange: {
                                 vm.haptics.trigger(.sliderDetent)
-                                Task { await vm.applyDiaryHorizonChange() }
+                                vm.requestHorizonChange()
                             }
                         )
                     }
@@ -193,12 +196,11 @@ struct MoreAndSettingsView: View {
                             value: $prefs.gradeRoundingCutoff,
                             in: 0.50...0.80,
                             step: 0.05,
-                            ticks: [0.50, 0.60, 0.65, 0.70, 0.75],
+                            ticks: GradeThresholds.choices,
                             minIcon: "4.circle",
                             maxIcon: "5.circle.fill",
                             onTickChange: {
                                 vm.haptics.trigger(.sliderDetent)
-                                vm.publishSystemSnapshot()
                             }
                         )
 
@@ -337,14 +339,6 @@ struct MoreAndSettingsView: View {
             }
             .onChange(of: prefs.biometricLockEnabled) { _, newValue in
                 vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-            }
-            .onChange(of: prefs.isTransferHwEnabled) { _, newValue in
-                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                vm.rebuildHomeworkAndSchedule()
-            }
-            .onChange(of: prefs.isUsedWeight) { _, newValue in
-                vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-                vm.publishSystemSnapshot()
             }
             .onChange(of: prefs.highlightMarks) { _, newValue in
                 vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)

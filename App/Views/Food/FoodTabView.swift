@@ -100,6 +100,10 @@ struct FoodTabView: View {
                         .padding(.vertical, 16)
                     }
                 } else {
+                    if vm.foodError != nil {
+                        Label("Баланс не обновился. Потяните вниз, чтобы повторить.", systemImage: "wifi.exclamationmark")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     appleWalletPassCard
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
@@ -340,6 +344,8 @@ struct FoodTabView: View {
                         }
                         .buttonStyle(.plain)
                         .floatingGlassClearCapsule(interactive: true)
+                        .disabled(vm.isLoadingFood || vm.foodError != nil || vm.isTransferring)
+                        .layoutPriority(1)
                         .adaptiveZoomTransitionSource("transferSheet", in: sheetMorphNamespace)
                     }
                 }
@@ -508,7 +514,7 @@ private struct FoodTransferSheet: View {
     private var maxBalanceDouble: Double {
         guard let avail = fromAccount?.numericBalance else { return 0 }
         let raw = NSDecimalNumber(decimal: avail).doubleValue
-        return max(0, (raw * 100).rounded() / 100)
+        return raw.isFinite ? min(1_000_000, max(0, (raw * 100).rounded() / 100)) : 0
     }
 
     private var sliderBinding: Binding<Double> {
@@ -530,15 +536,12 @@ private struct FoodTransferSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Счёт списания") {
+                Section("Между счетами") {
                     Picker("Откуда", selection: $fromId) {
                         ForEach(vm.foodAccounts) { acc in
                             Text("\(acc.displayTitle) (\(acc.balanceText) ₽)").tag(acc.id)
                         }
                     }
-                }
-
-                Section {
                     Button {
                         vm.haptics.trigger(.tap)
                         let oldFrom = fromId
@@ -549,11 +552,8 @@ private struct FoodTransferSheet: View {
                     } label: {
                         Label("Поменять счета местами", systemImage: "arrow.up.arrow.down")
                     }
-                }
-
-                Section("Счёт зачисления") {
                     Picker("Куда", selection: $toId) {
-                        ForEach(vm.foodAccounts) { acc in
+                        ForEach(vm.foodAccounts.filter { $0.id != fromId }) { acc in
                             Text("\(acc.displayTitle) (\(acc.balanceText) ₽)").tag(acc.id)
                         }
                     }
@@ -562,6 +562,8 @@ private struct FoodTransferSheet: View {
                 Section("Сумма перевода (₽)") {
                     TextField("0,00", text: $amountText)
                         .keyboardType(.decimalPad)
+                        .font(.title2.weight(.semibold).monospacedDigit())
+                        .accessibilityLabel("Сумма в рублях")
                         .onChange(of: amountText) { _, txt in
                             let clean = txt.trimmingCharacters(in: .whitespacesAndNewlines)
                                 .replacingOccurrences(of: ",", with: ".")
@@ -593,7 +595,7 @@ private struct FoodTransferSheet: View {
                             }
                         )
 
-                        HStack(spacing: 8) {
+                        FlowWrapStack(spacing: 8) {
                             ForEach([50.0, 100.0, 200.0].filter { $0 <= maxBalanceDouble }, id: \.self) { preset in
                                 Button("\(Int(preset)) ₽") {
                                     vm.haptics.trigger(.tap)
@@ -643,14 +645,19 @@ private struct FoodTransferSheet: View {
                             Spacer()
                         }
                     }
-                    .disabled(vm.isTransferring)
+                    .adaptiveGlassButton(prominent: true)
+                    .disabled(vm.isTransferring || vm.isLoadingFood || amountText.isEmpty || vm.foodError != nil)
+                    .listRowBackground(Color.clear)
                 }
             }
-            .navigationTitle("Перевод между счетами")
+            .scrollDismissesKeyboard(.interactively)
+            .disabled(vm.isTransferring)
+            .interactiveDismissDisabled(vm.isTransferring)
+            .navigationTitle("Перевод")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
+                    Button("Отмена") { dismiss() }.disabled(vm.isTransferring)
                 }
             }
             .onAppear {
@@ -658,6 +665,12 @@ private struct FoodTransferSheet: View {
                     fromId = vm.foodAccounts[0].id
                     toId = vm.foodAccounts[1].id
                 }
+            }
+            .onChange(of: fromId) { previous, new in
+                if new == toId { toId = previous }
+                amountText = ""
+                sliderValue = 0
+                localError = nil
             }
             .alert("Подтвердить перевод?", isPresented: $showConfirm) {
                 Button("Отмена", role: .cancel) {}
@@ -689,21 +702,14 @@ private struct FoodTransferSheet: View {
 
     private func validateAndConfirm() {
         localError = nil
-        guard fromId != toId, !fromId.isEmpty, !toId.isEmpty else {
-            localError = "Выберите два разных счёта"
+        guard let amount = FoodTransfer.parseAmount(amountText) else {
+            localError = "Введите сумму от 0,01 ₽ до 1 000 000 ₽ с точностью до копеек."
             return
         }
-        let cleaned = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")
-        guard let rx = try? NSRegularExpression(pattern: "^[0-9]+(\\.[0-9]{1,2})?$"),
-              rx.firstMatch(in: cleaned, range: NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)) != nil,
-              let amount = Decimal(string: cleaned),
-              amount > 0, amount <= Decimal(1_000_000) else {
-            localError = "Укажите корректную сумму (до копеек, > 0)"
-            return
-        }
-        if let avail = fromAccount?.numericBalance, amount > avail {
-            localError = "Недостаточно средств на выбранном счёте"
+        do {
+            try FoodTransfer.validate(from: fromId, to: toId, amount: amount, accounts: vm.foodAccounts)
+        } catch {
+            localError = error.localizedDescription
             return
         }
         parsedAmount = amount

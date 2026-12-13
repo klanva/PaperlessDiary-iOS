@@ -36,7 +36,7 @@ struct GradeCalculatorSheet: View {
     }
 
     private var sliderTicks: [Double] {
-        Array(Set([3.5, thresholds.minForFour, 4.0, thresholds.minForFive, 5.0])).sorted()
+        [2, thresholds.minForThree, thresholds.minForFour, thresholds.minForFive, 5]
     }
 
     var body: some View {
@@ -124,7 +124,7 @@ struct GradeCalculatorSheet: View {
                         AdaptiveTickSlider(
                             title: "Целевой балл",
                             value: $targetAverage,
-                            in: 3.0...5.0,
+                            in: 2.0...5.0,
                             step: 0.05,
                             ticks: sliderTicks,
                             minIcon: "chart.line.flattrend.xyaxis",
@@ -167,18 +167,18 @@ struct GradeCalculatorSheet: View {
                     )
 
                     HStack {
-                        Text("Пятёрок (\(selectedWork.coefficientText))")
+                        Text(useWeights ? "Пятёрок (\(selectedWork.coefficientText))" : "Пятёрок")
                         Spacer()
-                        Text(needed5.map { $0 == 0 ? "Уже достигнуто" : "\($0) шт." } ?? "> 25")
+                        Text(forecast(needed5, grade: 5))
                             .fontWeight(.semibold)
                             .monospacedDigit()
                             .contentTransition(.numericText())
                             .foregroundStyle(needed5 == 0 ? .green : .primary)
                     }
                     HStack {
-                        Text("Четвёрок (\(selectedWork.coefficientText))")
+                        Text(useWeights ? "Четвёрок (\(selectedWork.coefficientText))" : "Четвёрок")
                         Spacer()
-                        Text(needed4.map { $0 == 0 ? "Уже достигнуто" : "\($0) шт." } ?? "> 25")
+                        Text(forecast(needed4, grade: 4))
                             .fontWeight(.semibold)
                             .monospacedDigit()
                             .contentTransition(.numericText())
@@ -194,6 +194,12 @@ struct GradeCalculatorSheet: View {
                 }
             }
         }
+    }
+
+    private func forecast(_ count: Int?, grade: Int) -> String {
+        if let count { return count == 0 ? "Цель достигнута" : "\(count) шт." }
+        if currentMarks.isEmpty { return "Нет оценок" }
+        return targetAverage >= Double(grade) ? "Недостижимо" : "Больше 25"
     }
 }
 

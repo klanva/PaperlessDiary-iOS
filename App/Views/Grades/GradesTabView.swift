@@ -129,12 +129,9 @@ struct GradesTabView: View {
                     Toggle("Учитывать вес оценок", isOn: $prefs.isUsedWeight)
 
                     Picker("Порог оценки «5»", selection: $prefs.gradeRoundingCutoff) {
-                        Text("4,50").tag(0.50)
-                        Text("4,55").tag(0.55)
-                        Text("4,60").tag(0.60)
-                        Text("4,65").tag(0.65)
-                        Text("4,70").tag(0.70)
-                        Text("4,75").tag(0.75)
+                        ForEach(GradeThresholds.choices, id: \.self) { cutoff in
+                            Text(GradeCalculator.formatAverage(4 + cutoff)).tag(cutoff)
+                        }
                     }
 
                     Divider()
@@ -159,14 +156,6 @@ struct GradesTabView: View {
                 StudentHeaderToolbar(vm: vm, tab: .grades)
             }
         }
-        .onChange(of: prefs.isUsedWeight) { _, newValue in
-            vm.haptics.trigger(newValue ? .toggleOn : .toggleOff)
-            vm.publishSystemSnapshot()
-        }
-        .onChange(of: prefs.gradeRoundingCutoff) { _, _ in
-            vm.haptics.trigger(.navigation)
-            vm.publishSystemSnapshot()
-        }
         .sheet(item: $calculatorSubject) { subject in
             GradeCalculatorSheet(
                 subject: subject,
@@ -174,7 +163,7 @@ struct GradesTabView: View {
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
-            .adaptiveSheetChrome(detents: [.large])
+            .adaptiveSheetChrome(detents: [.medium, .large])
         }
         .sheet(item: $correctionSubject) { subject in
             GradeCorrectionSheet(
@@ -183,7 +172,7 @@ struct GradesTabView: View {
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
-            .adaptiveSheetChrome(detents: [.large])
+            .adaptiveSheetChrome(detents: [.medium, .large])
         }
     }
 
@@ -202,7 +191,7 @@ struct GradesTabView: View {
     }
 
     private func shortPeriodLabel(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "четверть", with: "четв.", options: .caseInsensitive)
+        raw.replacingOccurrences(of: "четверть", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "полугодие", with: "полуг.", options: .caseInsensitive)
             .replacingOccurrences(of: "триместр", with: "трим.", options: .caseInsensitive)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -210,10 +199,11 @@ struct GradesTabView: View {
 
     @ViewBuilder
     private var periodRibbon: some View {
-        if !vm.periods.isEmpty && vm.periods.count <= 4 {
+        if !vm.periods.isEmpty && vm.periods.count <= 5 {
             Picker("Период", selection: segmentedPeriodBinding) {
                 ForEach(vm.periods) { period in
                     Text(shortPeriodLabel(period.name))
+                        .accessibilityLabel(period.name)
                         .tag(GradesSelectionMode.period(period))
                 }
                 Text("Итог")
@@ -288,6 +278,12 @@ struct GradesTabView: View {
             if vm.isLoadingMarks && vm.subjectGrades.isEmpty {
                 ProgressView("Загрузка оценок…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = vm.marksError, vm.subjectGrades.isEmpty {
+                ContentUnavailableView {
+                    Label("Оценки недоступны", systemImage: "wifi.exclamationmark")
+                } description: { Text(error) } actions: {
+                    Button("Повторить") { Task { await vm.refreshAll() } }.adaptiveGlassButton()
+                }
             } else if !searchText.isEmpty && filteredSubjects.isEmpty {
                 ContentUnavailableView.search
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -300,6 +296,7 @@ struct GradesTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
+                    if let error = vm.marksError { Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.secondary) }
                     if searchText.isEmpty, let overall = overallAverage {
                         Section {
                             appleHealthHeroCard(overall: overall)
@@ -319,7 +316,7 @@ struct GradesTabView: View {
                                             Text(item.summary.subjectName)
                                                 .font(.subheadline.weight(.semibold))
                                                 .lineLimit(1)
-                                            Text("До «\(item.targetGrade)» нужна \(item.neededFives == 1 ? "1 пятёрка" : "\(item.neededFives) пятёрки")")
+                                            Text("До «\(item.targetGrade)» — \(item.neededFives == 1 ? "1 пятёрка" : "\(item.neededFives) пятёрки")")
                                                 .font(.caption)
                                                 .foregroundStyle(.orange)
                                         }
@@ -442,7 +439,7 @@ struct GradesTabView: View {
                         Text("На «5»")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                        Text("\(fivesSubjectCount) из \(vm.subjectGrades.count)")
+                        Text("\(fivesSubjectCount) из \(vm.subjectGrades.filter { !$0.evaluatedMarks.isEmpty }.count)")
                             .font(.subheadline.monospacedDigit().bold())
                             .contentTransition(.numericText())
                             .foregroundStyle(Color(red: 0.12, green: 0.65, blue: 0.34))

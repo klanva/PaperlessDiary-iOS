@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 public enum SpotlightIndexer {
     private static let domainIdentifier = "com.andrewbpc.paperlessdiary.content"
 
-    public static func index(sections: [HomeworkDaySection], grades: [SubjectGradesSummary]) {
+    public static func index(sections: [HomeworkDaySection], grades: [SubjectGradesSummary], useWeights: Bool) {
 #if canImport(CoreSpotlight) && canImport(UniformTypeIdentifiers)
         var items: [CSSearchableItem] = []
         let today = CalendarDay.today
@@ -38,7 +38,7 @@ public enum SpotlightIndexer {
 
         for grade in grades.prefix(20) {
             let attrs = CSSearchableItemAttributeSet(contentType: .text)
-            let avg = GradeCalculator.formatAverage(grade.weightedAverage ?? grade.unweightedAverage)
+            let avg = GradeCalculator.formatAverage(grade.displayedAverage(useWeights: useWeights))
             attrs.title = "\(grade.subjectName) · средний балл \(avg)"
             attrs.contentDescription = "Оценок: \(grade.evaluatedMarks.count)"
             attrs.keywords = ["оценки", "балл", grade.subjectName]

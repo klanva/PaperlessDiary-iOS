@@ -58,6 +58,26 @@ public struct PlannerDaySummary: Identifiable, Hashable, Sendable {
     public let remainingCount: Int
 
     public var completedCount: Int { max(0, totalCount - remainingCount) }
+
+    public func displaying(_ behavior: CompletedTaskBehavior) -> Self {
+        let visible: [PlannerTaskItem]
+        switch behavior {
+        case .strike: return self
+        case .hide: visible = tasks.filter { !$0.isCompleted }
+        case .bottom: visible = tasks.filter { !$0.isCompleted } + tasks.filter(\.isCompleted)
+        }
+        return Self(date: date, tasks: visible, totalCount: totalCount, remainingCount: remainingCount)
+    }
+
+    public func marking(_ completed: Set<String>) -> Self {
+        let updated = tasks.map { item in
+            PlannerTaskItem(id: item.id, dueDate: date, subject: item.subject, text: item.text,
+                            displayText: item.displayText, urls: item.urls, files: item.files,
+                            lessonOrder: item.lessonOrder, isCompleted: completed.contains(item.id))
+        }
+        return Self(date: date, tasks: updated, totalCount: updated.count,
+                    remainingCount: updated.lazy.filter { !$0.isCompleted }.count)
+    }
 }
 
 /// Pure-Swift SHA-256 + Planner scheduling/completion engine matching `PlannerModel`.
@@ -69,16 +89,8 @@ public enum PlannerEngine {
     ) -> CalendarDay {
         let tomorrow = today.addingDays(1)
         let preferred = tomorrow.isoWeekday == 7 ? tomorrow.addingDays(1) : tomorrow
-        let nonPlaceholderDays = Set(
-            sections.filter { sec in sec.items.contains { !$0.isPlaceholder } }.map(\.date)
-        )
-        if nonPlaceholderDays.contains(preferred) {
-            return preferred
-        }
-        if let nextFuture = nonPlaceholderDays.filter({ $0 >= preferred }).sorted().first {
-            return nextFuture
-        }
-        return preferred
+        // A day with lessons but no assignments is still a school day.
+        return sections.lazy.filter { $0.date > today && !$0.items.isEmpty }.map(\.date).min() ?? preferred
     }
 
     public static func buildPlannerDays(
@@ -90,6 +102,7 @@ public enum PlannerEngine {
         var out: [PlannerDaySummary] = []
         for section in sections {
             var dayTasks: [PlannerTaskItem] = []
+            var seen: Set<String> = []
             for card in section.items where !card.isPlaceholder {
                 for task in card.tasks {
                     let raw = HomeworkTextFormatter.fixGluedURLs(
@@ -108,6 +121,7 @@ public enum PlannerEngine {
                         text: effectiveText,
                         files: files
                     )
+                    guard seen.insert(key).inserted else { continue }
                     let completed = completedKeys.contains(key)
                     dayTasks.append(PlannerTaskItem(
                         id: key,
@@ -125,24 +139,9 @@ public enum PlannerEngine {
 
             let total = dayTasks.count
             let remaining = dayTasks.filter { !$0.isCompleted }.count
-            let visible: [PlannerTaskItem]
-            switch behavior {
-            case .hide:
-                visible = dayTasks.filter { !$0.isCompleted }
-            case .bottom:
-                visible = dayTasks.sorted { lhs, rhs in
-                    if lhs.isCompleted != rhs.isCompleted { return !lhs.isCompleted }
-                    if lhs.lessonOrder != rhs.lessonOrder { return lhs.lessonOrder < rhs.lessonOrder }
-                    return lhs.subject < rhs.subject
-                }
-            case .strike:
-                visible = dayTasks.sorted { lhs, rhs in
-                    if lhs.lessonOrder != rhs.lessonOrder { return lhs.lessonOrder < rhs.lessonOrder }
-                    return lhs.subject < rhs.subject
-                }
-            }
             if total > 0 {
-                out.append(PlannerDaySummary(date: section.date, tasks: visible, totalCount: total, remainingCount: remaining))
+                let ordered = dayTasks.sorted { ($0.lessonOrder, $0.subject) < ($1.lessonOrder, $1.subject) }
+                out.append(PlannerDaySummary(date: section.date, tasks: ordered, totalCount: total, remainingCount: remaining).displaying(behavior))
             }
         }
         return out

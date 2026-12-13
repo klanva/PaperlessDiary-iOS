@@ -1,7 +1,8 @@
 import Foundation
 
 /// Prevents delayed in-flight network responses from polluting newly selected student state (mirrors `StudentScope`).
-public actor StudentScopeGuard {
+@MainActor
+public final class StudentScopeGuard {
     public private(set) var activeEducationId: Int = 0
     public private(set) var epoch: UInt64 = 0
 

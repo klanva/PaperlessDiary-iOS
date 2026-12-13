@@ -32,31 +32,15 @@ enum GradeColorPalette {
     }
 
     static func trendPoints(for summary: SubjectGradesSummary, useWeights: Bool) -> [GradeTrendPoint] {
-        let ordered = summary.evaluatedMarks.enumerated().sorted { lhs, rhs in
-            let dl = CalendarDay.parse(lhs.element.dateText)
-            let dr = CalendarDay.parse(rhs.element.dateText)
-            if let dl, let dr, dl != dr {
-                return dl < dr
-            }
-            return lhs.offset > rhs.offset
-        }.map(\.element)
-
-        var points: [GradeTrendPoint] = []
-        var prefixMarks: [EvaluatedMark] = []
-        for (idx, mark) in ordered.enumerated() {
-            prefixMarks.append(mark)
-            if let running = GradeCalculator.computeAverage(prefixMarks, useWeights: useWeights) {
-                points.append(GradeTrendPoint(
-                    id: idx + 1,
-                    runningAverage: running,
-                    markValue: mark.numericValue,
-                    workTypeName: mark.workTypeName,
-                    weight: mark.weight,
-                    dateText: mark.dateText
-                ))
-            }
+        // The calculator already orders marks newest first.
+        var total = 0.0, weights = 0.0
+        return summary.evaluatedMarks.reversed().enumerated().map { idx, mark in
+            let weight = useWeights ? mark.weight : 1
+            total += weight * Double(mark.numericValue)
+            weights += weight
+            return GradeTrendPoint(id: idx + 1, runningAverage: total / weights, markValue: mark.numericValue,
+                                   workTypeName: mark.workTypeName, weight: mark.weight, dateText: mark.dateText)
         }
-        return points
     }
 }
 
@@ -88,7 +72,7 @@ struct SubjectDetailView: View {
     }
 
     private var gradeDistribution: [(grade: Int, count: Int)] {
-        [5, 4, 3, 2].map { g in
+        [5, 4, 3, 2, 1].map { g in
             let c = summary.evaluatedMarks.filter { $0.numericValue == g }.count
             return (g, c)
         }
@@ -322,16 +306,19 @@ struct SubjectDetailView: View {
     // MARK: - Interactive Apple Stocks Chart
 
     private func interactiveStocksChart(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let points = trendPoints
+        let selected = activePoint
+        let base = points.contains { $0.runningAverage < 2 } ? 1.0 : 2.0
+        return VStack(alignment: .leading, spacing: 6) {
             Chart {
                 RuleMark(y: .value("Порог 5", thresholds.minForFive))
                     .foregroundStyle(Color.green.opacity(0.55))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
-                ForEach(trendPoints) { pt in
+                ForEach(points) { pt in
                     AreaMark(
                         x: .value("Оценка", pt.id),
-                        yStart: .value("База", 2.0),
+                        yStart: .value("База", base),
                         yEnd: .value("Средний", pt.runningAverage)
                     )
                     .interpolationMethod(.catmullRom)
@@ -355,17 +342,17 @@ struct SubjectDetailView: View {
                         x: .value("Оценка", pt.id),
                         y: .value("Средний", pt.runningAverage)
                     )
-                    .symbolSize(activePoint?.id == pt.id ? 64 : 22)
+                    .symbolSize(selected?.id == pt.id ? 64 : 22)
                     .foregroundStyle(accent)
                 }
 
-                if let active = activePoint {
+                if let active = selected {
                     RuleMark(x: .value("Выбрано", active.id))
                         .foregroundStyle(accent.opacity(0.45))
                         .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                 }
             }
-            .chartYScale(domain: 1.9...5.15)
+            .chartYScale(domain: (base - 0.1)...5.15)
             .chartXAxis(.hidden)
             .chartYAxis {
                 AxisMarks(position: .trailing, values: [2.0, 3.0, 4.0, 5.0]) { value in

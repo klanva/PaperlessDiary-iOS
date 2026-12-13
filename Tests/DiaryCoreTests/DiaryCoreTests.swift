@@ -347,7 +347,8 @@ final class DiaryCoreTests: XCTestCase {
         )
         SharedDiarySnapshotStore.save(snap, defaults: defaults)
 
-        let afterToggle = SharedDiarySnapshotStore.toggleTaskCompletion(taskId: "task-a", defaults: defaults)
+        let day = CalendarDay(year: 2026, month: 10, day: 19)
+        let afterToggle = SharedDiarySnapshotStore.toggleTaskCompletion(taskId: "task-a", day: day, defaults: defaults)
         XCTAssertEqual(afterToggle?.tomorrowRemainingCount, 1)
         XCTAssertEqual(afterToggle?.tomorrowTasks.first(where: { $0.id == "task-a" })?.isCompleted, true)
 
@@ -355,10 +356,9 @@ final class DiaryCoreTests: XCTestCase {
         XCTAssertEqual(overrides[617101]?["task-a"], true)
         XCTAssertTrue(SharedDiarySnapshotStore.consumePendingWidgetOverrides(defaults: defaults).isEmpty)
 
-        let day = CalendarDay(year: 2026, month: 10, day: 19)
         let morning = day.toDate(hour: 9, minute: 10, calendar: DiaryDates.moscowCalendar)
         let boundaries = SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: morning, calendar: DiaryDates.moscowCalendar)
-        // Expected: 09:10 (now), 09:45 (end 1), 09:55 (start 2), 10:40 (end 2), next midnight 00:01
+        // Expected: 09:10 (now), 09:45 (end 1), 09:55 (start 2), 10:40 (end 2), next midnight.
         XCTAssertEqual(boundaries.count, 5)
         XCTAssertEqual(boundaries.first, morning)
     }

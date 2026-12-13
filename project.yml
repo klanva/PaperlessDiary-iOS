@@ -33,8 +33,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         SWIFT_VERSION: "5.10"
-        MARKETING_VERSION: "2.1.0"
-        CURRENT_PROJECT_VERSION: "210"
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "220"
         DEVELOPMENT_LANGUAGE: ru
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -42,7 +42,20 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         ENABLE_BITCODE: "NO"
     scheme:
-      testTargets: []
+      testTargets: [DiaryUITests]
+
+  DiaryUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/DiaryUITests]
+    dependencies:
+      - target: PaperlessDiary
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.andrewbpc.paperlessdiary.ui-tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: PaperlessDiary
+        SWIFT_VERSION: "5.10"
 
   PaperlessDiaryWidgets:
     type: app-extension
@@ -64,8 +77,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         SWIFT_VERSION: "5.10"
-        MARKETING_VERSION: "2.1.0"
-        CURRENT_PROJECT_VERSION: "210"
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "220"
         SKIP_INSTALL: "YES"
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGNING_REQUIRED: "NO"

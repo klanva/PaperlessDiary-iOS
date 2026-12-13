@@ -64,6 +64,7 @@ public struct SubjectGradesSummary: Identifiable, Hashable, Sendable {
 
 public struct GradeThresholds: Codable, Hashable, Sendable {
     public static let defaultCutoff: Double = 0.60
+    public static let choices = (10...16).map { Double($0) / 20 }
 
     /// Fractional rounding threshold (e.g. `0.60` -> 5 from 4.60, 4 from 3.60, 3 from 2.60).
     public let cutoff: Double
@@ -287,9 +288,10 @@ public enum GradeCalculator {
         maxCount: Int = 25
     ) -> Int? {
         guard !currentMarks.isEmpty else { return nil }
-        if let cur = computeAverage(currentMarks, useWeights: useWeights), cur >= targetAverage {
+        if let cur = computeAverage(currentMarks, useWeights: useWeights), cur + 1e-6 >= targetAverage {
             return 0
         }
+        guard maxCount > 0, Double(addingGrade) > targetAverage else { return nil }
         var sumVal = 0.0
         var sumW = 0.0
         for m in currentMarks {

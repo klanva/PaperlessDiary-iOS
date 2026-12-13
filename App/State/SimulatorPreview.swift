@@ -1,0 +1,67 @@
+#if targetEnvironment(simulator)
+import Foundation
+import DiaryCore
+
+extension AppViewModel {
+    /// Offline fixture for UI tests. Never linked into a device binary.
+    func loadPreview(_ screen: String) async {
+        defer { isLoadingSession = false }
+        guard screen != "login", screen != "esia" else { return }
+        let demo = StudentProfile(educationId: 42, groupId: 1, groupName: "9 Б", institutionName: "Школа № 1",
+                                  firstName: "Саша", surname: "Орлова")
+        selectedStudent = demo
+        students = [demo]
+        let date = today.isoWeekday > 5 ? today.weekStart.addingDays(7) : today
+        let names = ["Алгебра", "Русский язык", "Физика", "История", "Геометрия", "Литература"]
+        let topics = ["Квадратные уравнения", "Сложные предложения", "Сила трения", "Эпоха Просвещения", "Подобие треугольников", "Поэзия XIX века"]
+        let tasks = [["Решить № 415, 418 и 420", "Повторить теорему Виета"], ["Упр. 164. Расставить знаки препинания, подчеркнуть грамматические основы."], ["§ 16, вопросы 1–3"], [], ["Задачи 56 и 58"], ["Выучить стихотворение наизусть"]]
+        studiedSubjects = names.enumerated().map { StudiedSubject(id: $0.offset + 1, name: $0.element) }
+        for offset in -10...9 {
+            let day = date.addingDays(offset)
+            if day.isoWeekday > 5 { continue }
+            for (idx, name) in names.enumerated() {
+                let start = 540 + 55 * idx
+                let work = tasks[idx].map { HomeworkTaskDTO(taskName: $0) }
+                let stamp = day.ruShortString + " "
+                let mark = LessonEstimateDTO(estimateTypeName: "Работа на уроке", estimateValueCode: "5", estimateValueName: "5")
+                let lesson = HomeworkLessonDTO(number: idx + 1, datetimeFrom: stamp + DiaryDates.timeLabel(start),
+                    datetimeTo: stamp + DiaryDates.timeLabel(start + 45), subjectId: idx + 1, subjectName: name,
+                    contentName: topics[idx], estimates: idx == 0 || idx == 3 ? [mark] : [], tasks: work)
+                rawLessons.append(lesson)
+            }
+        }
+        let periodNames = ["I четверть", "II четверть", "III четверть", "IV четверть", "Год"]
+        schoolPeriods = periodNames.enumerated().map { index, name in
+            PeriodItemDTO(identity: IdentityDTO(id: index + 1), name: name, dateFrom: date.addingDays(-35).ruShortString, dateTo: date.addingDays(25).ruShortString)
+        }
+        selectedGradeMode = .period(schoolPeriods[1])
+        let scores = [5, 4, 5, 4, 5, 4, 5, 5, 5, 3, 4, 5]
+        for (idx, name) in names.enumerated() {
+            for n in 0..<7 {
+                let score = String(scores[(idx * 2 + n) % scores.count])
+                marks.append(MarkItemDTO(id: 10 * idx + n, subjectId: idx + 1, subjectName: name,
+                    date: date.addingDays(-n * 2).ruShortString, estimateValueCode: score, estimateValueName: score,
+                    estimateTypeName: n == 2 ? "Контрольная работа" : "Работа на уроке"))
+            }
+        }
+        subjectGrades = GradeCalculator.groupBySubject(marks)
+        foodAccounts = [FoodAccountDTO(id: "1", accountTypeId: "1", accountTypeName: "Обеды", customerName: "Саша", balanceText: "830,50"),
+                        FoodAccountDTO(id: "2", accountTypeId: "2", accountTypeName: "Буфет", customerName: "Саша", balanceText: "225")]
+        for n in [0, 1, 2, 4, 5, 6, 8, 10] {
+            foodSales.append(FoodSaleDTO(id: String(n), accountName: "Обеды", accountType: "1",
+                dateCreation: today.addingDays(-n).ruShortString + " 12:15:00", productName: "Комплексный обед", quantity: "1", sum: String(125 + n * 5)))
+        }
+        selectedDiaryDate = date
+        scheduleDay = date
+        plannerDay = date
+        await rebuildHomeworkAndSchedule()
+        if let task = plan(on: date)?.tasks.first {
+            preferences.plannerCompletedMap = [demo.educationId: [task.id]]
+            publishSystemSnapshot()
+        }
+        activeTab = DiaryTabID(rawValue: screen) ?? .diary
+        showSettingsSheet = screen == "settings"
+        isAuthenticated = true
+    }
+}
+#endif

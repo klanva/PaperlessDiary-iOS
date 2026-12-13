@@ -48,6 +48,30 @@ public struct SharedHomeworkPreview: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public struct SharedDayPreview: Codable, Hashable, Sendable {
+    public let day: CalendarDay
+    public let lessons: [SharedLessonSlot]
+    public let due: CalendarDay
+    public var tasks: [SharedHomeworkPreview]
+    public var remaining: Int { tasks.lazy.filter { !$0.isCompleted }.count }
+}
+
+extension DiaryCalendar {
+    public func preview(for day: CalendarDay, completed: Set<String>) -> SharedDayPreview {
+        let due = PlannerEngine.preparationDay(today: day, sections: sections)
+        let tasks = (plan[due]?.tasks ?? []).map { task in
+            SharedHomeworkPreview(id: task.id, subject: task.subject, text: String(task.displayText.prefix(400)),
+                                  isCompleted: completed.contains(task.id))
+        }
+        let lessons = schedule.slots(on: day).map { slot in
+            SharedLessonSlot(number: slot.number, subjectName: slot.subjectName,
+                             startMinutes: slot.startMinutes, endMinutes: slot.endMinutes,
+                             startTimeLabel: slot.startTimeLabel ?? "", endTimeLabel: slot.endTimeLabel ?? "")
+        }
+        return SharedDayPreview(day: day, lessons: lessons, due: due, tasks: tasks)
+    }
+}
+
 public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public let updatedAt: Date
     public let educationId: Int
@@ -64,6 +88,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public let overallAverageValue: Double?
     public let topSubjectAverages: [String: Double]
     public let gradeCutoff: Double
+    public let upcoming: [SharedDayPreview]
 
     public init(
         updatedAt: Date = Date(),
@@ -80,7 +105,8 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         overallAverageText: String?,
         overallAverageValue: Double?,
         topSubjectAverages: [String: Double],
-        gradeCutoff: Double = GradeThresholds.defaultCutoff
+        gradeCutoff: Double = GradeThresholds.defaultCutoff,
+        upcoming: [SharedDayPreview] = []
     ) {
         self.updatedAt = updatedAt
         self.educationId = educationId
@@ -97,12 +123,13 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.overallAverageValue = overallAverageValue
         self.topSubjectAverages = topSubjectAverages
         self.gradeCutoff = gradeCutoff
+        self.upcoming = upcoming
     }
 
     private enum CodingKeys: String, CodingKey {
         case updatedAt, educationId, studentName, groupName, todayIsoDate, todayLessons
         case tomorrowTitle, tomorrowIsoDate, tomorrowRemainingCount, tomorrowTotalCount, tomorrowTasks
-        case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff
+        case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff, upcoming
     }
 
     public init(from decoder: Decoder) throws {
@@ -122,6 +149,19 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.overallAverageValue = try c.decodeIfPresent(Double.self, forKey: .overallAverageValue)
         self.topSubjectAverages = try c.decodeIfPresent([String: Double].self, forKey: .topSubjectAverages) ?? [:]
         self.gradeCutoff = try c.decodeIfPresent(Double.self, forKey: .gradeCutoff) ?? GradeThresholds.defaultCutoff
+        self.upcoming = try c.decodeIfPresent([SharedDayPreview].self, forKey: .upcoming) ?? []
+    }
+
+    public func forDay(_ day: CalendarDay = .today) -> Self? {
+        if todayIsoDate == day.isoString { return self }
+        guard let preview = upcoming.first(where: { $0.day == day }) else { return nil }
+        return Self(updatedAt: updatedAt, educationId: educationId, studentName: studentName, groupName: groupName,
+                    todayIsoDate: day.isoString, todayLessons: preview.lessons, tomorrowTitle: preview.due.ruShortDateTitle,
+                    tomorrowIsoDate: preview.due.isoString, tomorrowRemainingCount: preview.remaining,
+                    tomorrowTotalCount: preview.tasks.count, tomorrowTasks: preview.tasks,
+                    overallAverageText: overallAverageText, overallAverageValue: overallAverageValue,
+                    topSubjectAverages: topSubjectAverages, gradeCutoff: gradeCutoff,
+                    upcoming: upcoming.filter { $0.day > day })
     }
 }
 
@@ -196,9 +236,10 @@ public enum SharedDiarySnapshotStore {
     @discardableResult
     public static func toggleTaskCompletion(
         taskId: String,
+        day: CalendarDay = .today,
         defaults: UserDefaults = DiaryAppGroup.sharedDefaults
     ) -> SharedDiarySnapshot? {
-        guard let current = load(defaults: defaults),
+        guard let current = load(defaults: defaults)?.forDay(day),
               let idx = current.tomorrowTasks.firstIndex(where: { $0.id == taskId }) else {
             return nil
         }
@@ -216,6 +257,12 @@ public enum SharedDiarySnapshotStore {
         let delta = newCompleted ? -1 : 1
         let newRemaining = min(current.tomorrowTotalCount, max(0, current.tomorrowRemainingCount + delta))
 
+        var upcoming = current.upcoming
+        for i in upcoming.indices {
+            if let task = upcoming[i].tasks.firstIndex(where: { $0.id == taskId }) {
+                upcoming[i].tasks[task] = updatedTasks[idx]
+            }
+        }
         let updated = SharedDiarySnapshot(
             updatedAt: Date(),
             educationId: current.educationId,
@@ -231,7 +278,8 @@ public enum SharedDiarySnapshotStore {
             overallAverageText: current.overallAverageText,
             overallAverageValue: current.overallAverageValue,
             topSubjectAverages: current.topSubjectAverages,
-            gradeCutoff: current.gradeCutoff
+            gradeCutoff: current.gradeCutoff,
+            upcoming: upcoming
         )
         save(updated, defaults: defaults)
 
@@ -288,7 +336,7 @@ public enum SharedDiarySnapshotStore {
                 if endDt > now { dates.append(endDt) }
             }
         }
-        let nextMidnight = day.addingDays(1).toDate(hour: 0, minute: 1, calendar: calendar)
+        let nextMidnight = day.addingDays(1).toDate(hour: 0, minute: 0, calendar: calendar)
         if nextMidnight > now { dates.append(nextMidnight) }
         return Array(Set(dates)).sorted()
     }

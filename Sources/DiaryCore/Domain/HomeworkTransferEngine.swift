@@ -55,6 +55,8 @@ public struct ScheduleSlot: Hashable, Sendable {
     public let startTimeLabel: String?
     public let endTimeLabel: String?
 
+    public var effectiveEnd: Int { endMinutes > startMinutes ? endMinutes : startMinutes + 45 }
+
     public init(
         subjectId: Int,
         subjectName: String,
@@ -91,8 +93,18 @@ public struct LessonScheduleIndex: Sendable {
     public var realDatesWithLessons: Set<CalendarDay> = []
     public var realSlotsByDate: [CalendarDay: [ScheduleSlot]] = [:]
     public var effectiveWeekly: [[ScheduleSlot]] = Array(repeating: [], count: 7)
+    public var timetableByDate: [CalendarDay: [ScheduleSlot]] = [:]
+    public var holidays: [ClosedRange<CalendarDay>] = []
     public var minRealDate: CalendarDay?
     public var maxRealDate: CalendarDay?
+
+    public init() {}
+
+    public func slots(on day: CalendarDay) -> [ScheduleSlot] {
+        if let actual = realSlotsByDate[day] { return actual }
+        if holidays.contains(where: { $0.contains(day) }) { return [] }
+        return timetableByDate[day] ?? effectiveWeekly[day.isoWeekday - 1]
+    }
 }
 
 public struct FormattedHomeworkSegment: Equatable, Sendable {
@@ -108,10 +120,11 @@ public struct FormattedHomeworkSegment: Equatable, Sendable {
 /// Handles Russian glue-URL quirks ("по ссылкеhttps://...") and keeps full URLs for copy/open.
 public enum HomeworkTextFormatter {
     private static let urlRegex = try? NSRegularExpression(pattern: "https?://[^\\s<>\"'\\)\\]]+", options: [.caseInsensitive])
+    private static let gluedRegex = try? NSRegularExpression(pattern: "([\\p{L}\\p{N},.:;!?\\)])(https?://)", options: [.caseInsensitive])
 
     /// Inserts missing spaces before glued `http://`/`https://` links without mangling normal prose.
     public static func fixGluedURLs(_ raw: String) -> String {
-        guard let rx = try? NSRegularExpression(pattern: "([\\p{L}\\p{N},.:;!?\\)])(https?://)", options: [.caseInsensitive]) else {
+        guard let rx = gluedRegex, raw.localizedCaseInsensitiveContains("http") else {
             return raw
         }
         let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
@@ -122,10 +135,12 @@ public enum HomeworkTextFormatter {
         let fixed = fixGluedURLs(raw)
         guard let rx = urlRegex else { return [] }
         let range = NSRange(fixed.startIndex..<fixed.endIndex, in: fixed)
+        var seen = Set<URL>()
         return rx.matches(in: fixed, options: [], range: range).compactMap { m in
             guard let r = Range(m.range, in: fixed) else { return nil }
             let trimmed = String(fixed[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:"))
-            return URL(string: trimmed)
+            guard let url = URL(string: trimmed), seen.insert(url).inserted else { return nil }
+            return url
         }
     }
 
@@ -171,7 +186,7 @@ public enum HomeworkTextFormatter {
 /// deduplicates timetable grids, transfers homework to next real or scheduled lesson, and fills empty days cleanly.
 public enum HomeworkTransferEngine {
     public static let noDataText = "Нет данных"
-    private static let maxFallbackDays = 14
+    private static let maxFallbackDays = 42 // Includes the winter break and the first school week.
 
     private struct ScheduleCandidate {
         let representative: TimetableItem
@@ -309,15 +324,33 @@ public enum HomeworkTransferEngine {
 
     public static func buildLessonIndex(
         lessons: [HomeworkLessonDTO],
-        timetable: [TimetableItem]
+        timetable: [TimetableItem],
+        periods: [PeriodItemDTO] = []
     ) -> LessonScheduleIndex {
         var idx = LessonScheduleIndex()
-        let cleanedWeekly = normalizeTimetable(timetable)
+        idx.holidays = periods.compactMap { period in
+            guard period.isVacation, let start = period.startDay, let end = period.endDay, start <= end else { return nil }
+            return start...end
+        }
+
+        let dated = Dictionary(grouping: timetable, by: { CalendarDay.parse($0.datetimeFrom) })
+        for (date, items) in dated {
+            guard let date else { continue }
+            let slots = deduplicateDaySchedule(items).map { item in
+                let start = DiaryDates.minutesOfDay(item.datetimeFrom)
+                let end = DiaryDates.minutesOfDay(item.datetimeTo)
+                return ScheduleSlot(subjectId: item.subjectId, subjectName: item.subjectName, number: item.number,
+                                    startMinutes: start ?? 0, endMinutes: end ?? 0,
+                                    startTimeLabel: start.map(DiaryDates.timeLabel), endTimeLabel: end.map(DiaryDates.timeLabel))
+            }
+            if !slots.isEmpty { idx.timetableByDate[date] = slots }
+        }
 
         for lesson in lessons {
             guard let day = CalendarDay.parse(lesson.datetimeFrom) else { continue }
             let subjectId = lesson.subjectId ?? 0
             let subjectName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !subjectName.isEmpty || subjectId > 0 else { continue }
             let number = lesson.number ?? 0
             let startMin = DiaryDates.minutesOfDay(lesson.datetimeFrom) ?? 0
             let endMin = DiaryDates.minutesOfDay(lesson.datetimeTo) ?? startMin
@@ -345,8 +378,8 @@ public enum HomeworkTransferEngine {
                     number: number,
                     startMinutes: startMin,
                     endMinutes: endMin,
-                    startTimeLabel: DiaryDates.timeString(lesson.datetimeFrom),
-                    endTimeLabel: DiaryDates.timeString(lesson.datetimeTo)
+                    startTimeLabel: startMin > 0 ? DiaryDates.timeLabel(startMin) : nil,
+                    endTimeLabel: endMin > startMin ? DiaryDates.timeLabel(endMin) : nil
                 )
             )
         }
@@ -355,33 +388,12 @@ public enum HomeworkTransferEngine {
             idx.realSlotsByDate[day] = sortAndDedupeSlots(slots)
         }
 
-        for dow in 0..<7 {
-            let latestReal = idx.realDatesWithLessons
-                .filter { ($0.isoWeekday - 1) == dow }
-                .max()
-
-            var merged: [Int: ScheduleSlot] = [:]
-            if let latestReal, let realSlots = idx.realSlotsByDate[latestReal] {
-                for slot in realSlots {
-                    let key = slot.number > 0 ? slot.number : (100_000 + merged.count)
-                    if merged[key] == nil { merged[key] = slot }
-                }
-            }
-            for item in cleanedWeekly[dow] {
-                let key = item.number > 0 ? item.number : (200_000 + merged.count)
-                if merged[key] == nil {
-                    merged[key] = ScheduleSlot(
-                        subjectId: item.subjectId,
-                        subjectName: item.subjectName,
-                        number: item.number,
-                        startMinutes: DiaryDates.minutesOfDay(item.datetimeFrom) ?? 0,
-                        endMinutes: DiaryDates.minutesOfDay(item.datetimeTo) ?? 0,
-                        startTimeLabel: DiaryDates.timeString(item.datetimeFrom),
-                        endTimeLabel: DiaryDates.timeString(item.datetimeTo)
-                    )
-                }
-            }
-            idx.effectiveWeekly[dow] = sortAndDedupeSlots(Array(merged.values))
+        // Never copy a one-off substitution over a published weekly timetable.
+        for date in idx.realDatesWithLessons.sorted() {
+            idx.effectiveWeekly[date.isoWeekday - 1] = idx.realSlotsByDate[date] ?? []
+        }
+        for date in idx.timetableByDate.keys.sorted() {
+            idx.effectiveWeekly[date.isoWeekday - 1] = idx.timetableByDate[date] ?? []
         }
         return idx
     }
@@ -394,24 +406,27 @@ public enum HomeworkTransferEngine {
     ) -> TargetLessonResolution {
         let norm = normalizeName(subjectName)
 
-        if subjectId > 0, let dates = index.bySubjectId[subjectId] {
-            if let nextDay = dates.keys.filter({ $0 > issuedDate }).min() {
-                return TargetLessonResolution(date: nextDay, lessonNumber: dates[nextDay] ?? 0)
+        // Compare actual dates before using the weekly template. An explicit replacement
+        // supersedes that day's timetable, including when the original subject is absent.
+        let actual = (index.bySubjectId[subjectId] ?? [:]).merging(index.bySubjectName[norm] ?? [:]) { id, _ in id }
+        let nextActual = actual.keys.filter { $0 > issuedDate }.min()
+        for cand in index.timetableByDate.keys.sorted() where cand > issuedDate && !index.realDatesWithLessons.contains(cand) {
+            if let nextActual, cand >= nextActual { break }
+            if let slot = index.slots(on: cand).first(where: { (subjectId > 0 && $0.subjectId == subjectId) || (!norm.isEmpty && $0.normName == norm) }) {
+                return TargetLessonResolution(date: cand, lessonNumber: slot.number)
             }
         }
-        if !norm.isEmpty, let dates = index.bySubjectName[norm] {
-            if let nextDay = dates.keys.filter({ $0 > issuedDate }).min() {
-                return TargetLessonResolution(date: nextDay, lessonNumber: dates[nextDay] ?? 0)
-            }
+        if let nextActual {
+            return TargetLessonResolution(date: nextActual, lessonNumber: actual[nextActual] ?? 0)
         }
 
+        var firstSchoolDay: CalendarDay?
         for offset in 1...maxFallbackDays {
             let cand = issuedDate.addingDays(offset)
-            if index.realDatesWithLessons.contains(cand) {
-                continue
-            }
-            let dowIdx = cand.isoWeekday - 1
-            for slot in index.effectiveWeekly[dowIdx] {
+            let slots = index.slots(on: cand)
+            if slots.isEmpty { continue }
+            if firstSchoolDay == nil { firstSchoolDay = cand }
+            for slot in slots {
                 let idMatch = subjectId > 0 && slot.subjectId > 0 && subjectId == slot.subjectId
                 let nameMatch = !norm.isEmpty && norm == slot.normName
                 if idMatch || nameMatch {
@@ -420,16 +435,13 @@ public enum HomeworkTransferEngine {
             }
         }
 
-        for offset in 1...7 {
-            let cand = issuedDate.addingDays(offset)
-            let dowIdx = cand.isoWeekday - 1
-            if index.realDatesWithLessons.contains(cand) || !index.effectiveWeekly[dowIdx].isEmpty {
-                return TargetLessonResolution(date: cand, lessonNumber: 99)
-            }
+        if let firstSchoolDay {
+            return TargetLessonResolution(date: firstSchoolDay, lessonNumber: 99)
         }
 
         var fallback = issuedDate.addingDays(1)
-        if fallback.isoWeekday == 7 {
+        while fallback.isoWeekday == 7 || index.holidays.contains(where: { $0.contains(fallback) }) {
+            if let holiday = index.holidays.first(where: { $0.contains(fallback) }) { fallback = holiday.upperBound }
             fallback = fallback.addingDays(1)
         }
         return TargetLessonResolution(date: fallback, lessonNumber: 99)
@@ -445,6 +457,13 @@ public enum HomeworkTransferEngine {
         transferToNextLesson: Bool
     ) -> [HomeworkDaySection] {
         let index = buildLessonIndex(lessons: lessons, timetable: timetable)
+        return buildDiaryDays(lessons: lessons, index: index, startDate: startDate, endDate: endDate, transferToNextLesson: transferToNextLesson)
+    }
+
+    public static func buildDiaryDays(
+        lessons: [HomeworkLessonDTO], index: LessonScheduleIndex,
+        startDate: CalendarDay, endDate: CalendarDay, transferToNextLesson: Bool
+    ) -> [HomeworkDaySection] {
         var estimatesByDateAndSubject: [CalendarDay: [String: [LessonEstimateDTO]]] = [:]
         var topicByDateAndSubject: [CalendarDay: [String: String]] = [:]
 
@@ -462,7 +481,6 @@ public enum HomeworkTransferEngine {
         }
 
         var byTargetDate: [CalendarDay: [String: CardAccumulator]] = [:]
-        var maxTargetDate = endDate
 
         for lesson in lessons {
             guard let issuedDate = CalendarDay.parse(lesson.datetimeFrom) else { continue }
@@ -480,9 +498,7 @@ public enum HomeworkTransferEngine {
                 target = TargetLessonResolution(date: issuedDate, lessonNumber: lesson.number ?? 99)
             }
 
-            if target.date > maxTargetDate {
-                maxTargetDate = target.date
-            }
+            guard target.date >= startDate && target.date <= endDate else { continue }
 
             let cardKey = canonicalCardKey(subjectId: subjectId, subjectName: subjectName)
             var dayCards = byTargetDate[target.date] ?? [:]
@@ -496,19 +512,13 @@ public enum HomeworkTransferEngine {
             byTargetDate[target.date] = dayCards
         }
 
-        let capEnd = endDate.addingDays(7)
-        let fillEnd = maxTargetDate > capEnd ? capEnd : maxTargetDate
-
         var sections: [HomeworkDaySection] = []
         var cur = startDate
-        while cur <= fillEnd {
+        while cur <= endDate {
             let dayAccs = byTargetDate[cur] ?? [:]
             var cards = dayAccs.values.map { $0.toCard() }
 
-            let realDay = index.realSlotsByDate[cur]
-            let schedule: [ScheduleSlot] = (realDay?.isEmpty == false)
-                ? realDay!
-                : index.effectiveWeekly[cur.isoWeekday - 1]
+            let schedule = index.slots(on: cur)
 
             var minOrderBySubject: [String: Int] = [:]
             var displayBySubject: [String: (name: String, id: Int?)] = [:]
@@ -577,9 +587,6 @@ public enum HomeworkTransferEngine {
 
     public static func sortDayCards(_ cards: [HomeworkDayCard]) -> [HomeworkDayCard] {
         cards.sorted { a, b in
-            if a.isPlaceholder != b.isPlaceholder {
-                return !a.isPlaceholder
-            }
             let ao = a.order > 0 ? a.order : Int.max
             let bo = b.order > 0 ? b.order : Int.max
             if ao != bo { return ao < bo }

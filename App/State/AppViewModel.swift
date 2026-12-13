@@ -48,6 +48,8 @@ public final class AppViewModel {
     public var showSettingsSheet = false
     public var globalBannerError: String?
     public var isRefreshingAll = false
+    public var presentedTab: DiaryTabID?
+    public var needsSignIn = false
 
     public var studentMonogram: String {
         guard let s = selectedStudent else { return "Д" }
@@ -66,7 +68,15 @@ public final class AppViewModel {
     public var selectedStudent: StudentProfile?
 
     // Homework & Diary
-    public var diarySections: [HomeworkDaySection] = []
+    public private(set) var calendar: DiaryCalendar?
+    public var diarySections: [HomeworkDaySection] { calendar?.sections ?? [] }
+    public private(set) var today = CalendarDay.today
+    public var preparationDay: CalendarDay { PlannerEngine.preparationDay(today: today, sections: diarySections) }
+    public var plannerDay: CalendarDay?
+    public var scheduleDay: CalendarDay?
+    public var diaryError: String?
+    public var marksError: String?
+    public var historyError: String?
     public var selectedDiaryDate: CalendarDay = .today
     public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
     public var diaryRangeEnd: CalendarDay = CalendarDay.today.addingDays(14)
@@ -80,14 +90,14 @@ public final class AppViewModel {
     public var isLoadingSubjectHistory = false
 
     // Grades & Periods
-    public var periods: [PeriodItemDTO] = []
+    public var schoolPeriods: [PeriodItemDTO] = []
+    public var periods: [PeriodItemDTO] { schoolPeriods.filter { !$0.isVacation } }
     public var selectedGradeMode: GradesSelectionMode?
     public var marks: [MarkItemDTO] = []
     public var subjectGrades: [SubjectGradesSummary] = []
     public var isLoadingMarks = false
 
     // Schedule & System Snapshot
-    public var weeklySchedule: [[ScheduleSlot]] = Array(repeating: [], count: 7)
     public var latestSnapshot: SharedDiarySnapshot?
 
     // Food & Turnstile
@@ -107,10 +117,29 @@ public final class AppViewModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var systemSyncTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSpotlightReindex = false
-    @ObservationIgnored private var hasPickedInitialDiaryDate = false
+    @ObservationIgnored private var projectionID = UUID()
+    @ObservationIgnored private var refreshID = UUID()
+    @ObservationIgnored private var marksID = UUID()
+    @ObservationIgnored private var historyID = UUID()
+    @ObservationIgnored private var foodID = UUID()
+    @ObservationIgnored private var diaryID = UUID()
+    @ObservationIgnored private var attachmentID = UUID()
+    @ObservationIgnored private var gradePeriodChosenByUser = false
+    @ObservationIgnored private var deferredRoute: URL?
+    @ObservationIgnored private var horizonUpdate: Task<Void, Never>?
+
+    public var selectableDates: ClosedRange<CalendarDay> {
+        let startYear = today.month >= 9 ? today.year : today.year - 1
+        return min(today.addingDays(-56), CalendarDay(year: startYear, month: 9, day: 1))...max(today.addingDays(56), CalendarDay(year: startYear + 1, month: 8, day: 31))
+    }
 
     public init() {
+#if targetEnvironment(simulator)
+        let preview = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil
+        let prefs = DiaryPreferences(defaults: preview ? UserDefaults(suiteName: "DiaryPreview")! : .standard)
+#else
         let prefs = DiaryPreferences()
+#endif
         self.preferences = prefs
         self.haptics = HapticsManager(prefs: prefs)
 #if canImport(Security)
@@ -122,13 +151,18 @@ public final class AppViewModel {
         self.tokenManager = tm
         self.api = DiaryAPIClient(tokenManager: tm)
         self.cache = LocalCacheStore()
-        self.latestSnapshot = SharedDiarySnapshotStore.load()
         let horizon = prefs.diaryHorizonDays
         self.diaryRangeStart = CalendarDay.today.addingDays(-horizon)
         self.diaryRangeEnd = CalendarDay.today.addingDays(horizon)
     }
 
     public func bootstrap() async {
+#if targetEnvironment(simulator)
+        if let screen = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] {
+            await loadPreview(screen)
+            return
+        }
+#endif
         isLoadingSession = true
         let hasTok = await tokenManager.hasSession()
         isAuthenticated = hasTok
@@ -190,38 +224,84 @@ public final class AppViewModel {
 
     public func logout() async {
         haptics.trigger(.confirm)
-        await liveActivity.endAll()
+        isLoadingSession = true
+        isAuthenticated = false
+        refreshID = UUID()
+        scopeGuard.reset()
+        resetStudentData()
+        isRefreshingAll = false
+        students = []
+        selectedStudent = nil
+        showPlannerModal = false
+        showSettingsSheet = false
+        presentedTab = nil
+        deferredRoute = nil
+        activeTab = .diary
+        preferences.selectedEducationId = 0
+        biometricLock.lockIfEnabled(enabled: false)
         SharedDiarySnapshotStore.clear()
         SpotlightIndexer.clearIndex()
-        latestSnapshot = nil
 #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
 #endif
-        _ = await scopeGuard.reset()
         await tokenManager.logout()
+        await liveActivity.endAll()
         await cache.clearAll()
-        students = []
-        selectedStudent = nil
+        try? FileManager.default.removeItem(at: attachmentsDirectory)
+        globalBannerError = nil
+        loginError = needsSignIn ? "Войдите снова, чтобы обновить дневник." : nil
+        needsSignIn = false
+        isLoadingSession = false
+    }
+
+    private func resetStudentData() {
+        projectionID = UUID()
+        marksID = UUID()
+        historyID = UUID()
+        foodID = UUID()
+        diaryID = UUID()
+        attachmentID = UUID()
+        systemSyncTask?.cancel()
+        pendingSpotlightReindex = false
+        horizonUpdate?.cancel()
+        dismissCopyToastImmediately()
+        downloadedPreviewURL = nil
+        attachmentError = nil
+        isDownloadingAttachment = false
+        latestSnapshot = nil
+        calendar = nil
+        let horizon = preferences.diaryHorizonDays
+        diaryRangeStart = today.addingDays(-horizon)
+        diaryRangeEnd = today.addingDays(horizon)
+        selectedDiaryDate = today
+        plannerDay = nil
+        scheduleDay = nil
         rawLessons = []
         rawTimetable = []
-        diarySections = []
-        periods = []
+        schoolPeriods = []
+        selectedGradeMode = nil
+        gradePeriodChosenByUser = false
         marks = []
         subjectGrades = []
         studiedSubjects = []
+        subjectHistoryLessons = []
         foodAccounts = []
         foodSales = []
         gatewayEvents = []
-        hasPickedInitialDiaryDate = false
-        systemSyncTask?.cancel()
-        isAuthenticated = false
-        globalBannerError = nil
+        foodError = nil
+        diaryError = nil
+        marksError = nil
+        historyError = nil
+        isLoadingDiary = false
+        isLoadingMarks = false
+        isLoadingFood = false
+        isLoadingSubjectHistory = false
     }
 
     // MARK: - Data Loading
 
     private func loadCachedStudentsFirst() async {
-        guard let cached = await cache.loadStudents(), !cached.isEmpty else { return }
+        guard let cached = await cache.loadStudents(), !cached.isEmpty, isAuthenticated, selectedStudent == nil else { return }
         students = cached
         let savedId = preferences.selectedEducationId
         let picked = cached.first(where: { $0.educationId == savedId }) ?? cached[0]
@@ -229,60 +309,96 @@ public final class AppViewModel {
     }
 
     public func refreshAll(forceNetwork: Bool = true) async {
-        guard isAuthenticated else { return }
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+        guard isAuthenticated, !isRefreshingAll else { return }
+        let request = UUID()
+        refreshID = request
         isRefreshingAll = true
         globalBannerError = nil
-        defer { isRefreshingAll = false }
+        defer { if refreshID == request { isRefreshingAll = false } }
 
         do {
             let fetchedStudents = try await api.fetchStudents()
+            guard isAuthenticated, refreshID == request else { return }
             if !fetchedStudents.isEmpty {
+                needsSignIn = false
                 await cache.saveStudents(fetchedStudents)
+                guard isAuthenticated, refreshID == request else { return }
                 students = fetchedStudents
                 let desiredId = selectedStudent?.educationId ?? preferences.selectedEducationId
                 let target = fetchedStudents.first(where: { $0.educationId == desiredId }) ?? fetchedStudents[0]
                 await activateStudent(target, fetchRemote: forceNetwork)
-                haptics.trigger(.refreshSnap)
+                if refreshID == request && diaryError == nil { haptics.trigger(.refreshSnap) }
             } else if selectedStudent == nil {
                 globalBannerError = "Сервер не вернул список учеников"
             }
         } catch DiaryAPIError.unauthenticated {
+            guard refreshID == request else { return }
             await handleUnauthenticated()
         } catch {
+            guard refreshID == request, !Task.isCancelled else { return }
             if students.isEmpty {
-                globalBannerError = error.localizedDescription
+                globalBannerError = "Не удалось загрузить профиль. Проверьте подключение."
             } else if let cur = selectedStudent, forceNetwork {
+                globalBannerError = "Нет связи со школой. Показаны сохранённые данные."
+                if case DiaryAPIError.transport = error { return }
                 await activateStudent(cur, fetchRemote: true)
             }
         }
     }
 
     public func selectStudent(_ profile: StudentProfile) async {
+        guard isAuthenticated, !isTransferring, selectedStudent?.educationId != profile.educationId else { return }
+        refreshID = UUID()
+        isRefreshingAll = false
         haptics.trigger(.navigation)
         preferences.selectedEducationId = profile.educationId
         await activateStudent(profile, fetchRemote: true)
     }
 
     private func activateStudent(_ profile: StudentProfile, fetchRemote: Bool) async {
+        let changed = selectedStudent?.educationId != profile.educationId
+        let id = profile.educationId
+        let ticket = changed ? scopeGuard.selectStudent(educationId: id) : scopeGuard.epoch
+        if changed {
+            resetStudentData()
+            if selectedStudent != nil {
+                SharedDiarySnapshotStore.clear()
+                SpotlightIndexer.clearIndex()
+                Task { await liveActivity.endAll() }
+            }
+        }
         selectedStudent = profile
-        preferences.selectedEducationId = profile.educationId
-        let ticket = await scopeGuard.selectStudent(educationId: profile.educationId)
-
-        let horizon = preferences.diaryHorizonDays
-        diaryRangeStart = CalendarDay.today.addingDays(-horizon)
-        diaryRangeEnd = CalendarDay.today.addingDays(horizon)
-        selectedDiaryDate = .today
-        hasPickedInitialDiaryDate = false
-        rawLessons = await cache.loadLessons(educationId: profile.educationId) ?? []
-        rawTimetable = await cache.loadTimetable(educationId: profile.educationId) ?? []
-        studiedSubjects = await cache.loadSubjects(educationId: profile.educationId) ?? []
-        periods = await cache.loadPeriods(educationId: profile.educationId) ?? []
-        foodAccounts = await cache.loadFoodAccounts(educationId: profile.educationId) ?? []
-        foodSales = await cache.loadFoodSales(educationId: profile.educationId) ?? []
-        gatewayEvents = await cache.loadGateway(educationId: profile.educationId) ?? []
-
-        rebuildHomeworkAndSchedule()
-        pickDefaultPeriodAndLoadCachedMarks(educationId: profile.educationId)
+        preferences.selectedEducationId = id
+        if changed {
+            let saved = await cache.studentData(educationId: id)
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
+            rawLessons = saved.lessons
+            rawTimetable = saved.schedule
+            studiedSubjects = saved.subjects
+            schoolPeriods = saved.periods
+            foodAccounts = saved.accounts
+            foodSales = saved.sales
+            gatewayEvents = saved.events
+            if let period = Self.pickCurrentPeriod(from: periods) {
+                let mode = GradesSelectionMode.period(period)
+                selectedGradeMode = mode
+                let stored = await cache.loadMarks(educationId: id, periodKey: "p_\(period.id)")
+                guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
+                if mode == selectedGradeMode, let stored {
+                    marks = stored
+                    subjectGrades = GradeCalculator.groupBySubject(stored)
+                }
+            }
+            if !rawLessons.isEmpty || !rawTimetable.isEmpty { await rebuildHomeworkAndSchedule() }
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
+            if let route = deferredRoute {
+                deferredRoute = nil
+                handleDeepLink(route)
+            }
+        }
 
         guard fetchRemote else { return }
 
@@ -294,32 +410,29 @@ public final class AppViewModel {
         }
     }
 
-    public func rebuildHomeworkAndSchedule() {
-        let sections = HomeworkTransferEngine.buildDiaryDays(
-            lessons: rawLessons,
-            timetable: rawTimetable,
-            startDate: diaryRangeStart,
-            endDate: diaryRangeEnd,
-            transferToNextLesson: preferences.isTransferHwEnabled
-        )
-        diarySections = sections
-
-        let idx = HomeworkTransferEngine.buildLessonIndex(lessons: rawLessons, timetable: rawTimetable)
-        weeklySchedule = idx.effectiveWeekly
-
-        let outOfRange = !sections.contains(where: { $0.date == selectedDiaryDate })
-        if !hasPickedInitialDiaryDate || outOfRange {
-            if let todaySec = sections.first(where: { $0.date == selectedDiaryDate }), !todaySec.items.isEmpty {
-                hasPickedInitialDiaryDate = true
-            } else if let nearest = sections.first(where: { $0.date >= .today && $0.items.contains(where: { !$0.isPlaceholder }) }) {
-                selectedDiaryDate = nearest.date
-                hasPickedInitialDiaryDate = true
-            } else if let firstDay = sections.first?.date {
-                selectedDiaryDate = firstDay
-            }
-        }
-
+    public func rebuildHomeworkAndSchedule() async {
+        guard let id = selectedStudent?.educationId else { return }
+        let request = UUID()
+        projectionID = request
+        let lessons = rawLessons, schedule = rawTimetable, periods = schoolPeriods
+        let range = diaryRangeStart...diaryRangeEnd
+        let transfer = preferences.isTransferHwEnabled
+        let result = await Task.detached(priority: .userInitiated) {
+            DiaryCalendar(lessons: lessons, timetable: schedule, periods: periods,
+                          range: range, educationId: id, transfer: transfer)
+        }.value
+        guard projectionID == request, selectedStudent?.educationId == id else { return }
+        calendar = result
         publishSystemSnapshot(reindexSpotlight: true)
+    }
+
+    public func plan(on date: CalendarDay) -> PlannerDaySummary? {
+        guard let id = selectedStudent?.educationId else { return nil }
+        return calendar?.summary(on: date, completed: preferences.completedKeys(for: id))
+    }
+
+    public func slots(on date: CalendarDay) -> [ScheduleSlot] {
+        calendar?.schedule.slots(on: date) ?? []
     }
 
     public func syncPendingWidgetOverridesIfNeeded() {
@@ -341,6 +454,7 @@ public final class AppViewModel {
     }
 
     public func togglePlannerTask(key: String, educationId: Int) {
+        guard selectedStudent?.educationId == educationId else { return }
         let wasCompleted = preferences.completedKeys(for: educationId).contains(key)
         preferences.toggleTaskCompleted(key, educationId: educationId)
         haptics.trigger(wasCompleted ? .toggleOff : .taskComplete)
@@ -348,7 +462,8 @@ public final class AppViewModel {
     }
 
     public func setAllTasksCompleted(for summary: PlannerDaySummary, completed: Bool, educationId: Int) {
-        let keys = summary.tasks.map(\.id)
+        guard selectedStudent?.educationId == educationId else { return }
+        let keys = calendar?.plan[summary.date]?.tasks.map(\.id) ?? []
         guard !keys.isEmpty else { return }
         preferences.setTasksCompleted(keys, completed: completed, educationId: educationId)
         haptics.trigger(completed ? .taskComplete : .toggleOff)
@@ -374,23 +489,8 @@ public final class AppViewModel {
     }
 
     private func plannerKeys(for card: HomeworkDayCard, on date: CalendarDay) -> [String] {
-        guard let eduId = selectedStudent?.educationId, !card.isPlaceholder else { return [] }
-        return card.tasks.compactMap { task in
-            let raw = HomeworkTextFormatter.fixGluedURLs(
-                task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            )
-            let files = task.files ?? []
-            let hasText = !raw.isEmpty && raw != HomeworkTransferEngine.noDataText
-            guard hasText || !files.isEmpty else { return nil }
-            let effectiveText = hasText ? raw : "См. вложения"
-            return PlannerEngine.taskKey(
-                educationId: eduId,
-                date: date,
-                subject: card.subject,
-                text: effectiveText,
-                files: files
-            )
-        }
+        guard !card.isPlaceholder else { return [] }
+        return calendar?.plan[date]?.tasks.filter { $0.subject == card.subject }.map(\.id) ?? []
     }
 
     public func toggleLiveLessonActivity() async {
@@ -403,36 +503,13 @@ public final class AppViewModel {
     }
 
     public func publishSystemSnapshot(reindexSpotlight: Bool = false) {
-        guard let student = selectedStudent else { return }
-        let today = CalendarDay.today
-        let dow = max(0, min(6, today.isoWeekday - 1))
-        let todaySlotsRaw: [ScheduleSlot] = (0..<weeklySchedule.count).contains(dow) ? weeklySchedule[dow] : []
-        let todayLessons = todaySlotsRaw.map { slot in
-            SharedLessonSlot(
-                number: slot.number,
-                subjectName: slot.subjectName,
-                startMinutes: slot.startMinutes,
-                endMinutes: slot.endMinutes,
-                startTimeLabel: slot.startTimeLabel ?? "",
-                endTimeLabel: slot.endTimeLabel ?? ""
-            )
-        }
-
-        let prepDay = PlannerEngine.preparationDay(today: today, sections: diarySections)
-        let plannerDays = PlannerEngine.buildPlannerDays(
-            sections: diarySections,
-            educationId: student.educationId,
-            completedKeys: preferences.completedKeys(for: student.educationId),
-            behavior: .strike
-        )
-        let prepSummary = plannerDays.first(where: { $0.date == prepDay }) ?? plannerDays.first(where: { $0.date >= today })
-        let tomorrowTasks = (prepSummary?.tasks ?? []).prefix(6).map { task in
-            SharedHomeworkPreview(
-                id: task.id,
-                subject: task.subject,
-                text: task.displayText,
-                isCompleted: task.isCompleted
-            )
+        guard let student = selectedStudent, let calendar else { return }
+        let completed = preferences.completedKeys(for: student.educationId)
+        let preview = calendar.preview(for: today, completed: completed)
+        let upcoming = (1...7).compactMap { offset -> SharedDayPreview? in
+            let day = today.addingDays(offset)
+            guard day < diaryRangeEnd else { return nil }
+            return calendar.preview(for: day, completed: completed)
         }
 
         let avgs = subjectGrades.compactMap { $0.displayedAverage(useWeights: preferences.isUsedWeight) }
@@ -450,20 +527,24 @@ public final class AppViewModel {
             studentName: student.shortName,
             groupName: student.groupName,
             todayIsoDate: today.isoString,
-            todayLessons: todayLessons,
-            tomorrowTitle: (prepSummary?.date ?? prepDay).ruShortDateTitle,
-            tomorrowIsoDate: (prepSummary?.date ?? prepDay).isoString,
-            tomorrowRemainingCount: prepSummary?.remainingCount ?? 0,
-            tomorrowTotalCount: prepSummary?.totalCount ?? 0,
-            tomorrowTasks: tomorrowTasks,
+            todayLessons: preview.lessons,
+            tomorrowTitle: preview.due.ruShortDateTitle,
+            tomorrowIsoDate: preview.due.isoString,
+            tomorrowRemainingCount: preview.remaining,
+            tomorrowTotalCount: preview.tasks.count,
+            tomorrowTasks: preview.tasks,
             overallAverageText: overallVal.map { GradeCalculator.formatAverage($0) },
             overallAverageValue: overallVal,
             topSubjectAverages: topMap,
-            gradeCutoff: preferences.gradeRoundingCutoff
+            gradeCutoff: preferences.gradeRoundingCutoff,
+            upcoming: upcoming
         )
 
-        SharedDiarySnapshotStore.save(snapshot)
         latestSnapshot = snapshot
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+        SharedDiarySnapshotStore.save(snapshot)
 
         if reindexSpotlight {
             pendingSpotlightReindex = true
@@ -477,7 +558,7 @@ public final class AppViewModel {
 #endif
             if self.pendingSpotlightReindex {
                 self.pendingSpotlightReindex = false
-                SpotlightIndexer.index(sections: self.diarySections, grades: self.subjectGrades)
+                SpotlightIndexer.index(sections: self.diarySections, grades: self.subjectGrades, useWeights: self.preferences.isUsedWeight)
             }
             if let latest = self.latestSnapshot {
                 await self.liveActivity.syncActiveIfRunning(snapshot: latest)
@@ -495,190 +576,166 @@ public final class AppViewModel {
 
     public func handleDeepLink(_ url: URL) {
         guard let route = DiaryDeepLink.parse(url) else { return }
-        haptics.trigger(.navigation)
+        guard selectedStudent != nil else { deferredRoute = url; return }
         switch route {
         case .diary(let date):
-            activeTab = .diary
-            showPlannerModal = false
+            openTab(.diary)
             if let date {
                 Task { await jumpToDate(date) }
             }
         case .planner:
-            if preferences.isTabVisible(.planner) {
-                activeTab = .planner
-                showPlannerModal = false
-            } else {
-                activeTab = .diary
-                showPlannerModal = true
-            }
-        case .grades:
-            activeTab = .grades
-            showPlannerModal = false
-        case .schedule:
-            activeTab = .schedule
-            showPlannerModal = false
-        case .food:
-            activeTab = .food
-            showPlannerModal = false
+            openTab(.planner)
+        case .grades: openTab(.grades)
+        case .schedule: openTab(.schedule)
+        case .food: openTab(.food)
         case .more:
             showSettingsSheet = true
             showPlannerModal = false
         case .toggleLiveActivity:
-            activeTab = .schedule
-            showPlannerModal = false
+            openTab(.schedule)
             Task { await toggleLiveLessonActivity() }
         }
     }
 
+    public func openTab(_ tab: DiaryTabID, date: CalendarDay? = nil) {
+        if tab == .planner { plannerDay = date }
+        if tab == .schedule { scheduleDay = date }
+        showSettingsSheet = false
+        let hidden = !preferences.isTabVisible(tab)
+        showPlannerModal = hidden && tab == .planner
+        presentedTab = hidden && tab != .planner ? tab : nil
+        if !hidden { activeTab = tab }
+    }
+
     public func handleQuickAction(type: String) {
-        haptics.trigger(.navigation)
         switch type {
         case "com.andrewbpc.paperlessdiary.tomorrow":
-            activeTab = .diary
-            showPlannerModal = false
-            selectedDiaryDate = PlannerEngine.preparationDay(sections: diarySections)
+            openTab(.diary)
+            selectedDiaryDate = preparationDay
         case "com.andrewbpc.paperlessdiary.planner":
-            if preferences.isTabVisible(.planner) {
-                activeTab = .planner
-                showPlannerModal = false
-            } else {
-                activeTab = .diary
-                showPlannerModal = true
-            }
+            openTab(.planner)
         case "com.andrewbpc.paperlessdiary.grades":
-            activeTab = .grades
-            showPlannerModal = false
+            openTab(.grades)
         case "com.andrewbpc.paperlessdiary.schedule":
-            activeTab = .schedule
-            showPlannerModal = false
+            openTab(.schedule)
         default:
             break
         }
     }
 
     private func loadDiaryAndSchedule(for profile: StudentProfile, ticket: UInt64) async {
-        isLoadingDiary = true
-        defer { isLoadingDiary = false }
-
-        let bounds = HomeworkTransferEngine.currentSchoolWeekBounds()
-        async let ttTask = try? api.fetchWeeklySchedule(
-            educationId: profile.educationId,
-            weekFrom: bounds.monday,
-            weekTo: bounds.sunday
-        )
-        async let lessonsTask = try? api.fetchLessons(
-            educationId: profile.educationId,
-            fromDay: diaryRangeStart.addingDays(-7),
-            toDay: diaryRangeEnd.addingDays(7)
-        )
-
-        let tt = await ttTask
-        let lessons = await lessonsTask
-        guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
-
-        if let tt {
-            rawTimetable = tt
-            await cache.saveTimetable(tt, educationId: profile.educationId)
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        let start = today.weekStart
+        async let schedule = try? api.fetchWeeklySchedule(educationId: profile.educationId, weekFrom: start, weekTo: start.addingDays(6))
+        async let next = try? api.fetchWeeklySchedule(educationId: profile.educationId, weekFrom: start.addingDays(7), weekTo: start.addingDays(13))
+        async let lessons: Void = loadLessons(in: diaryRangeStart...diaryRangeEnd)
+        let (currentWeek, nextWeek) = await (schedule, next)
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        if currentWeek != nil || nextWeek != nil {
+            let old = rawTimetable
+            let cached = old.filter { item in
+                guard let day = CalendarDay.parse(item.datetimeFrom) else { return false }
+                return (currentWeek == nil && day.weekStart == start) || (nextWeek == nil && day.weekStart == start.addingDays(7))
+            }
+            rawTimetable = cached + (currentWeek ?? []) + (nextWeek ?? [])
+            await cache.saveTimetable(rawTimetable, educationId: profile.educationId)
+            if old != rawTimetable { await rebuildHomeworkAndSchedule() }
         }
-        if let lessons {
-            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: lessons)
-            await cache.saveLessons(rawLessons, educationId: profile.educationId)
-        }
-        rebuildHomeworkAndSchedule()
+        await lessons
     }
 
-    public func loadEarlierHomework() async {
-        guard let profile = selectedStudent, !isLoadingDiary else { return }
-        let ticket = await scopeGuard.epoch
-        isLoadingDiary = true
-        defer { isLoadingDiary = false }
-
-        let oldStart = diaryRangeStart
-        let newStart = oldStart.addingDays(-14)
-        diaryRangeStart = newStart
-        if let more = try? await api.fetchLessons(educationId: profile.educationId, fromDay: newStart.addingDays(-7), toDay: oldStart),
-           await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
-            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: more)
-            await cache.saveLessons(rawLessons, educationId: profile.educationId)
-            rebuildHomeworkAndSchedule()
-        }
-    }
-
-    public func loadLaterHomework() async {
-        guard let profile = selectedStudent, !isLoadingDiary else { return }
-        let ticket = await scopeGuard.epoch
-        isLoadingDiary = true
-        defer { isLoadingDiary = false }
-
-        let oldEnd = diaryRangeEnd
-        let newEnd = oldEnd.addingDays(14)
-        diaryRangeEnd = newEnd
-        if let more = try? await api.fetchLessons(educationId: profile.educationId, fromDay: oldEnd, toDay: newEnd.addingDays(7)),
-           await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
-            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: more)
-            await cache.saveLessons(rawLessons, educationId: profile.educationId)
-            rebuildHomeworkAndSchedule()
-        }
-    }
-
-    public func applyDiaryHorizonChange() async {
-        let horizon = preferences.diaryHorizonDays
-        let newStart = CalendarDay.today.addingDays(-horizon)
-        let newEnd = CalendarDay.today.addingDays(horizon)
-        diaryRangeStart = newStart
-        diaryRangeEnd = newEnd
-        rebuildHomeworkAndSchedule()
-
+    private func loadLessons(in range: ClosedRange<CalendarDay>) async {
         guard let profile = selectedStudent else { return }
-        let ticket = await scopeGuard.epoch
-        if let fetched = try? await api.fetchLessons(
-            educationId: profile.educationId,
-            fromDay: newStart.addingDays(-7),
-            toDay: newEnd.addingDays(7)
-        ), await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
-            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: fetched)
+        let request = UUID()
+        diaryID = request
+        isLoadingDiary = true
+        diaryError = nil
+        defer { if request == diaryID { isLoadingDiary = false } }
+        let query = range.lowerBound.addingDays(-21)...range.upperBound.addingDays(7)
+        do {
+            let fetched = try await api.fetchLessons(educationId: profile.educationId, fromDay: query.lowerBound, toDay: query.upperBound)
+            guard request == diaryID, !Task.isCancelled else { return }
+            let old = rawLessons
+            let updated = await Task.detached(priority: .userInitiated) {
+                DiaryCalendar.replacing(query, in: old, with: fetched)
+            }.value
+            guard request == diaryID else { return }
+            rawLessons = updated
+            diaryRangeStart = range.lowerBound
+            diaryRangeEnd = range.upperBound
             await cache.saveLessons(rawLessons, educationId: profile.educationId)
-            rebuildHomeworkAndSchedule()
+            guard request == diaryID else { return }
+            await rebuildHomeworkAndSchedule()
+        } catch {
+            guard request == diaryID, !Task.isCancelled else { return }
+            if case DiaryAPIError.unauthenticated = error { await handleUnauthenticated() }
+            else { diaryError = "Не удалось обновить задания. Проверьте подключение." }
+        }
+    }
+
+    public func requestHorizonChange() {
+        horizonUpdate?.cancel()
+        horizonUpdate = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            let span = self.preferences.diaryHorizonDays
+            let focus = [self.selectedDiaryDate, self.plannerDay, self.scheduleDay].compactMap { $0 }
+            let start = min(self.today.addingDays(-span), focus.min()?.weekStart ?? self.today)
+            let end = max(self.today.addingDays(span), focus.max()?.weekStart.addingDays(6) ?? self.today)
+            await self.loadLessons(in: start...end)
+        }
+    }
+
+    public func updateSchoolDay() async {
+        let now = CalendarDay.today
+        guard now != today else { return }
+        let previous = today
+        if selectedDiaryDate == previous { selectedDiaryDate = now }
+        plannerDay = nil
+        scheduleDay = nil
+        today = now
+        guard isAuthenticated, selectedStudent != nil else { return }
+        let span = preferences.diaryHorizonDays
+        diaryRangeStart = min(now.addingDays(-span), selectedDiaryDate.weekStart)
+        diaryRangeEnd = max(now.addingDays(span), selectedDiaryDate.weekStart.addingDays(6))
+        await rebuildHomeworkAndSchedule()
+        await refreshAll()
+    }
+
+    public func ensureWeek(_ day: CalendarDay) async {
+        guard selectableDates.contains(day) else { return }
+        let start = day.weekStart
+        let end = start.addingDays(6)
+        if start < diaryRangeStart || end > diaryRangeEnd {
+            let lo = min(start.addingDays(-7), diaryRangeStart)
+            let hi = max(end.addingDays(7), diaryRangeEnd)
+            await loadLessons(in: lo...hi)
         }
     }
 
     public func jumpToDate(_ day: CalendarDay) async {
+        guard selectableDates.contains(day) else { return }
         selectedDiaryDate = day
-        if day >= diaryRangeStart && day <= diaryRangeEnd {
-            rebuildHomeworkAndSchedule()
-            return
-        }
-        diaryRangeStart = min(diaryRangeStart, day.addingDays(-7))
-        diaryRangeEnd = max(diaryRangeEnd, day.addingDays(7))
-        rebuildHomeworkAndSchedule()
-
-        guard let profile = selectedStudent else { return }
-        let ticket = await scopeGuard.epoch
-        if let fetched = try? await api.fetchLessons(
-            educationId: profile.educationId,
-            fromDay: day.addingDays(-7),
-            toDay: day.addingDays(7)
-        ), await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
-            rawLessons = mergeLessonArrays(existing: rawLessons, incoming: fetched)
-            await cache.saveLessons(rawLessons, educationId: profile.educationId)
-            rebuildHomeworkAndSchedule()
-        }
+        await ensureWeek(day)
     }
 
     private func loadSubjects(for profile: StudentProfile, ticket: UInt64) async {
         guard let list = try? await api.fetchStudiedSubjects(educationId: profile.educationId, groupId: profile.groupId) else {
             return
         }
-        guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
         studiedSubjects = list.sorted { $0.name < $1.name }
         await cache.saveSubjects(studiedSubjects, educationId: profile.educationId)
     }
 
     public func loadSubjectHistory(subject: StudiedSubject) async {
         guard let profile = selectedStudent else { return }
-        let ticket = await scopeGuard.epoch
+        let request = UUID()
+        historyID = request
+        historyError = nil
+        subjectHistoryLessons = []
         isLoadingSubjectHistory = true
-        defer { isLoadingSubjectHistory = false }
+        defer { if historyID == request { isLoadingSubjectHistory = false } }
 
         let bounds = DiaryDates.academicYearBounds()
         let fromDay = CalendarDay.parse(bounds.from) ?? CalendarDay.today.addingDays(-180)
@@ -689,70 +746,70 @@ public final class AppViewModel {
             subjectId: subject.id,
             fromDay: fromDay,
             toDay: toDay
-        ), await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+        ), historyID == request {
             subjectHistoryLessons = list.sorted {
                 (CalendarDay.parse($0.datetimeFrom) ?? .today) > (CalendarDay.parse($1.datetimeFrom) ?? .today)
             }
-        }
-    }
-
-    private func pickDefaultPeriodAndLoadCachedMarks(educationId: Int) {
-        if let current = Self.pickCurrentPeriod(from: periods) {
-            selectedGradeMode = .period(current)
-            Task {
-                if let cachedMarks = await cache.loadMarks(educationId: educationId, periodKey: "p_\(current.id)") {
-                    guard self.selectedStudent?.educationId == educationId else { return }
-                    self.marks = cachedMarks
-                    self.subjectGrades = GradeCalculator.groupBySubject(cachedMarks, excludePeriodSummaries: true)
-                    self.publishSystemSnapshot()
-                }
-            }
-        } else if !periods.isEmpty {
-            selectedGradeMode = .period(periods[0])
-        } else {
-            selectedGradeMode = nil
-            marks = []
-            subjectGrades = []
+        } else if historyID == request && !Task.isCancelled {
+            historyError = "Не удалось загрузить историю уроков"
         }
     }
 
     private func loadPeriodsAndMarks(for profile: StudentProfile, ticket: UInt64) async {
         do {
             let loadedPeriods = try await api.fetchPeriods(groupId: profile.groupId)
-            guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
-            periods = loadedPeriods
+            guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+            let changed = schoolPeriods.filter(\.isVacation) != loadedPeriods.filter(\.isVacation)
+            schoolPeriods = loadedPeriods
             await cache.savePeriods(loadedPeriods, educationId: profile.educationId)
+            if changed && calendar != nil { await rebuildHomeworkAndSchedule() }
+            guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
 
             let chosen: GradesSelectionMode
-            if let cur = selectedGradeMode, case .finalGrades = cur {
+            if gradePeriodChosenByUser, selectedGradeMode == .finalGrades {
                 chosen = .finalGrades
-            } else if let cur = Self.pickCurrentPeriod(from: loadedPeriods) {
+            } else if gradePeriodChosenByUser, case .period(let previous) = selectedGradeMode,
+                      let current = periods.first(where: { $0.id == previous.id }) {
+                chosen = .period(current)
+            } else if let cur = Self.pickCurrentPeriod(from: periods) {
                 chosen = .period(cur)
-            } else if let first = loadedPeriods.first {
-                chosen = .period(first)
             } else {
                 chosen = .finalGrades
             }
-            selectedGradeMode = chosen
             await fetchMarksForMode(chosen, profile: profile, ticket: ticket)
         } catch DiaryAPIError.unauthenticated {
+            guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
             await handleUnauthenticated()
         } catch {
-            // Keep cached marks if network fails
+            guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+            marksError = "Не удалось обновить учебные периоды."
         }
     }
 
     public func selectGradeMode(_ mode: GradesSelectionMode) async {
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { selectedGradeMode = mode; return }
+#endif
         guard let profile = selectedStudent else { return }
-        haptics.trigger(.navigation)
-        selectedGradeMode = mode
-        let ticket = await scopeGuard.epoch
-        await fetchMarksForMode(mode, profile: profile, ticket: ticket)
+        if selectedGradeMode != mode { haptics.trigger(.navigation) }
+        gradePeriodChosenByUser = true
+        await fetchMarksForMode(mode, profile: profile, ticket: scopeGuard.epoch)
     }
 
     private func fetchMarksForMode(_ mode: GradesSelectionMode, profile: StudentProfile, ticket: UInt64) async {
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        let request = UUID()
+        marksID = request
+        let switching = selectedGradeMode?.id != mode.id
+        selectedGradeMode = mode
+        marksError = nil
+        if switching {
+            marks = []
+            subjectGrades = []
+            publishSystemSnapshot(reindexSpotlight: true)
+        }
         isLoadingMarks = true
-        defer { isLoadingMarks = false }
+        defer { if request == marksID { isLoadingMarks = false } }
 
         let isFinal = (mode == .finalGrades)
         let cacheKey: String
@@ -761,13 +818,14 @@ public final class AppViewModel {
         case .finalGrades: cacheKey = "final"
         }
 
-        if let cached = await cache.loadMarks(educationId: profile.educationId, periodKey: cacheKey),
-           await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) {
+        if marks.isEmpty, let cached = await cache.loadMarks(educationId: profile.educationId, periodKey: cacheKey),
+           request == marksID {
             marks = cached
             subjectGrades = GradeCalculator.groupBySubject(cached, excludePeriodSummaries: !isFinal)
             publishSystemSnapshot()
         }
 
+        guard request == marksID else { return }
         do {
             let fetched: [MarkItemDTO]
             switch mode {
@@ -780,25 +838,33 @@ public final class AppViewModel {
             case .finalGrades:
                 fetched = try await api.fetchFinalGrades(educationId: profile.educationId)
             }
-            guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+            let grouped = await Task.detached(priority: .userInitiated) {
+                GradeCalculator.groupBySubject(fetched, excludePeriodSummaries: !isFinal)
+            }.value
+            guard request == marksID, !Task.isCancelled else { return }
             marks = fetched
-            subjectGrades = GradeCalculator.groupBySubject(fetched, excludePeriodSummaries: !isFinal)
-            await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
+            subjectGrades = grouped
             publishSystemSnapshot(reindexSpotlight: true)
+            await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
         } catch DiaryAPIError.unauthenticated {
+            guard request == marksID else { return }
             await handleUnauthenticated()
         } catch {
-            // keep cached snapshot visible
+            guard request == marksID, !Task.isCancelled else { return }
+            marksError = "Не удалось обновить оценки за выбранный период."
         }
     }
 
     public func loadFoodAndGateway(for profile: StudentProfile, ticket: UInt64) async {
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        let request = UUID()
+        foodID = request
         isLoadingFood = true
         foodError = nil
-        defer { isLoadingFood = false }
+        defer { if request == foodID { isLoadingFood = false } }
 
         let toDay = CalendarDay.today
-        let fromDay = toDay.addingDays(-60)
+        let fromDay = toDay.addingDays(-59)
 
         async let accTask: Result<[FoodAccountDTO], Error> = {
             do { return .success(try await api.fetchFoodAccounts(regId: profile.regId)) }
@@ -808,32 +874,26 @@ public final class AppViewModel {
         async let gwTask = try? api.fetchGatewayEvents(educationId: profile.educationId, limit: 30)
 
         let (accResult, sales, gw) = await (accTask, salesTask, gwTask)
-        guard await scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
+        guard request == foodID, !Task.isCancelled else { return }
 
         switch accResult {
         case .success(let accs):
             foodAccounts = accs
             foodError = nil
-            await cache.saveFoodAccounts(accs, educationId: profile.educationId)
         case .failure(let err):
-            if foodAccounts.isEmpty {
-                foodError = err.localizedDescription
-            }
+            foodError = err.localizedDescription
         }
-        if let sales {
-            foodSales = sales
-            await cache.saveFoodSales(sales, educationId: profile.educationId)
-        }
-        if let gw {
-            gatewayEvents = gw
-            await cache.saveGateway(gw, educationId: profile.educationId)
-        }
+        if let sales { foodSales = sales }
+        if let gw { gatewayEvents = gw }
+        if case .success(let accs) = accResult { await cache.saveFoodAccounts(accs, educationId: profile.educationId) }
+        if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
+        if let gw, request == foodID { await cache.saveGateway(gw, educationId: profile.educationId) }
     }
 
     public func refreshFoodNow() async {
         guard let profile = selectedStudent else { return }
-        let ticket = await scopeGuard.epoch
-        await loadFoodAndGateway(for: profile, ticket: ticket)
+        guard !isLoadingFood else { return }
+        await loadFoodAndGateway(for: profile, ticket: scopeGuard.epoch)
         haptics.trigger(.refreshSnap)
     }
 
@@ -841,6 +901,11 @@ public final class AppViewModel {
         guard let profile = selectedStudent else {
             throw DiaryAPIError.serverMessage("Ученик не выбран")
         }
+        guard !isTransferring, !isLoadingFood, foodError == nil else {
+            throw DiaryAPIError.serverMessage("Дождитесь обновления баланса.")
+        }
+        try FoodTransfer.validate(from: fromId, to: toId, amount: amount, accounts: foodAccounts)
+        let ticket = scopeGuard.epoch
         isTransferring = true
         defer { isTransferring = false }
         try await api.transferBetweenFoodWallets(
@@ -849,33 +914,47 @@ public final class AppViewModel {
             toAccountId: toId,
             amount: amount
         )
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
         haptics.trigger(.success)
-        let ticket = await scopeGuard.epoch
+        showToast("Перевод выполнен")
         await loadFoodAndGateway(for: profile, ticket: ticket)
     }
 
     // MARK: - Attachments & Toast
+
+    private var attachmentsDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("DiaryAttachments", isDirectory: true)
+    }
 
     public func openAttachment(_ file: AttachmentFileDTO) async {
         guard let uuid = file.uuid, !uuid.isEmpty else {
             attachmentError = "Отсутствует идентификатор вложения"
             return
         }
+        let request = UUID()
+        attachmentID = request
         haptics.trigger(.tap)
         isDownloadingAttachment = true
         attachmentError = nil
-        defer { isDownloadingAttachment = false }
+        defer { if request == attachmentID { isDownloadingAttachment = false } }
 
         do {
             let (data, suggested) = try await api.downloadAttachment(uuid: uuid)
-            let rawName = suggested ?? file.displayName
-            let safeName = rawName.replacingOccurrences(of: "/", with: "_")
-            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DiaryAttachments", isDirectory: true)
-            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            guard request == attachmentID else { return }
+            let safeName = (suggested ?? file.displayName).replacingOccurrences(of: "/", with: "_")
+            let tempDir = attachmentsDirectory.appendingPathComponent(request.uuidString, isDirectory: true)
             let targetURL = tempDir.appendingPathComponent(safeName)
-            try data.write(to: targetURL, options: .atomic)
+            try await Task.detached {
+                try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                try data.write(to: targetURL, options: .atomic)
+            }.value
+            guard request == attachmentID else {
+                try? FileManager.default.removeItem(at: tempDir)
+                return
+            }
             downloadedPreviewURL = targetURL
         } catch {
+            guard request == attachmentID else { return }
             haptics.trigger(.warning)
             attachmentError = error.localizedDescription
         }
@@ -908,28 +987,20 @@ public final class AppViewModel {
     }
 
     private func handleUnauthenticated() async {
+        guard isAuthenticated else { return }
+        needsSignIn = true
         globalBannerError = "Сессия истекла. Войдите снова."
     }
 
     private static func pickCurrentPeriod(from periods: [PeriodItemDTO], today: CalendarDay = .today) -> PeriodItemDTO? {
-        if let active = periods.first(where: { p in
+        if let active = periods.filter({ p in
             guard let s = p.startDay, let e = p.endDay else { return false }
             return today >= s && today <= e
-        }) {
+        }).min(by: { ($0.endDay ?? today) < ($1.endDay ?? today) }) {
             return active
         }
         let sorted = periods.sorted { ($0.endDay ?? .today) > ($1.endDay ?? .today) }
         return sorted.first(where: { ($0.endDay ?? .today) <= today }) ?? periods.last
     }
 
-    private func mergeLessonArrays(existing: [HomeworkLessonDTO], incoming: [HomeworkLessonDTO]) -> [HomeworkLessonDTO] {
-        var map: [String: HomeworkLessonDTO] = [:]
-        func key(_ item: HomeworkLessonDTO) -> String {
-            if let id = item.identity?.id { return "id:\(id)" }
-            return "\(item.datetimeFrom ?? "")|\(item.subjectId ?? 0)|\(item.number ?? 0)"
-        }
-        for item in existing { map[key(item)] = item }
-        for item in incoming { map[key(item)] = item }
-        return Array(map.values)
-    }
 }

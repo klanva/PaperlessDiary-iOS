@@ -83,6 +83,13 @@ struct SubjectHistoryView: View {
                         if vm.isLoadingSubjectHistory {
                             ProgressView("Загружаем историю уроков…")
                                 .padding(.top, 40)
+                        } else if let error = vm.historyError, let subject = selectedSubject {
+                            ContentUnavailableView {
+                                Label(error, systemImage: "wifi.exclamationmark")
+                            } actions: {
+                                Button("Повторить") { Task { await vm.loadSubjectHistory(subject: subject) } }
+                                    .adaptiveGlassButton()
+                            }
                         } else if !searchText.isEmpty && filteredLessons.isEmpty {
                             ContentUnavailableView.search
                                 .padding(.top, 40)

@@ -98,7 +98,7 @@ struct LessonLiveActivityWidget: Widget {
                             .tint(context.state.isBreak ? .orange : .green)
                         }
                         if let next = context.state.nextSubjectName, !next.isEmpty, !context.state.isBreak {
-                            Text("Дальше: \(next) · ДЗ на завтра: \(context.state.remainingHomeworkCount)")
+                            Text("Дальше: \(next) · Осталось ДЗ: \(context.state.remainingHomeworkCount)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

@@ -73,9 +73,10 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
         if let tint {
             content
                 .background(tint.gradient, in: Capsule())
+        } else if reduceTransparency {
+            content.background(Color(.secondarySystemBackground), in: Capsule())
         } else {
-            content
-                .background(.ultraThinMaterial, in: Capsule())
+            content.background(.ultraThinMaterial, in: Capsule())
         }
     }
 }
@@ -91,9 +92,10 @@ private struct FloatingGlassClearCapsuleModifier: ViewModifier {
         if #available(iOS 26.0, *), !reduceTransparency {
             let glass = interactive ? Glass.clear.interactive() : Glass.clear
             content.glassEffect(glass, in: .capsule)
+        } else if reduceTransparency {
+            content.background(Color(.darkGray), in: Capsule())
         } else {
-            content
-                .background(Color.white.opacity(0.22), in: Capsule())
+            content.background(Color.white.opacity(0.22), in: Capsule())
         }
 #else
         content
@@ -223,6 +225,20 @@ private struct AdaptiveTabBarMinimizeModifier: ViewModifier {
     }
 }
 
+private struct ZoomSheetModifier<ID: Hashable>: ViewModifier {
+    let sourceID: ID
+    let namespace: Namespace.ID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if let namespace, !reduceMotion {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
 public extension View {
     func floatingGlassCapsule(tint: Color? = nil, interactive: Bool = true) -> some View {
         modifier(FloatingGlassCapsuleModifier(tint: tint, interactive: interactive))
@@ -307,11 +323,7 @@ public extension View {
 
     @ViewBuilder
     func adaptiveZoomSheetTransition<ID: Hashable>(sourceID: ID, in namespace: Namespace.ID?) -> some View {
-        if let namespace {
-            self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
-        } else {
-            self
-        }
+        modifier(ZoomSheetModifier(sourceID: sourceID, namespace: namespace))
     }
 }
 
@@ -352,7 +364,7 @@ public struct AdaptiveTickSlider: View {
             set: { raw in
                 let clamped = min(range.upperBound, max(range.lowerBound, raw))
                 if step > 0 {
-                    let snapped = (clamped / step).rounded() * step
+                    let snapped = clamped == range.upperBound ? clamped : range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
                     value = min(range.upperBound, max(range.lowerBound, snapped))
                 } else {
                     value = clamped
@@ -483,6 +495,7 @@ private struct LiveLessonAccessoryContent: View {
                         Spacer(minLength: 4)
                         if end > start {
                             Text(timerInterval: start...end, countsDown: true)
+                                .frame(width: 62, alignment: .trailing)
                                 .font(.caption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
@@ -512,6 +525,7 @@ private struct LiveLessonAccessoryContent: View {
                         if end > start {
                             Text(timerInterval: start...end, countsDown: true)
                                 .font(.subheadline.monospacedDigit().weight(.bold))
+                                .frame(width: 78, alignment: .trailing)
                                 .foregroundStyle(live.phase == .inProgress ? Color.green : Color.accentColor)
                         }
                     }

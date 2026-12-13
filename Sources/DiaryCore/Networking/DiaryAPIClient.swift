@@ -198,7 +198,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
             ],
             maxPages: 5
         )
-        return items.filter { !$0.isVacation }
+        return items
     }
 
     public func fetchStudiedSubjects(educationId: Int, groupId: Int) async throws -> [StudiedSubject] {
@@ -393,17 +393,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
             contentType: "application/x-www-form-urlencoded; charset=UTF-8",
             body: body
         )
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw DiaryAPIError.serverMessage("Сервер не подтвердил перевод. Проверьте баланс перед повтором.")
-        }
-        let payload = (root["data"] as? [String: Any]) ?? root
-        if let err = Self.extractNetrikaError(payload) {
-            throw DiaryAPIError.serverMessage(err)
-        }
-        let confirmed = Self.isTransferConfirmed(payload) || Self.isTransferConfirmed(root)
-        if !confirmed {
-            throw DiaryAPIError.serverMessage("Нет подтверждения сервера. Обновите счета и проверьте баланс.")
-        }
+        try FoodTransfer.checkResponse(data)
     }
 
     private func loadFoodPaymentKey(regId: String) async throws -> String {
@@ -607,19 +597,6 @@ public final class DiaryAPIClient: @unchecked Sendable {
             return msg
         }
         return nil
-    }
-
-    private static func isTransferConfirmed(_ obj: [String: Any]) -> Bool {
-        if let code = obj["errorCode"] {
-            let cStr = String(describing: code).lowercased()
-            if ["0", "ok", "success", "error_success"].contains(cStr) {
-                return true
-            }
-        }
-        if let success = obj["success"] as? Bool, success {
-            return true
-        }
-        return obj["transactionid"] != nil || obj["transactionId"] != nil
     }
 
     public static func formatTransferAmount(_ amount: Decimal) -> String {

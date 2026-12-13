@@ -81,6 +81,13 @@ public struct CalendarDay: Hashable, Comparable, Codable, Sendable, Identifiable
         }
     }
 
+    public var weekStart: CalendarDay { addingDays(1 - isoWeekday) }
+
+    public var week: [CalendarDay] {
+        let monday = weekStart
+        return (0..<7).map { monday.addingDays($0) }
+    }
+
     public var ruShortDateTitle: String {
         let months = [
             "января", "февраля", "марта", "апреля", "мая", "июня",
@@ -100,21 +107,15 @@ public struct CalendarDay: Hashable, Comparable, Codable, Sendable, Identifiable
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
-        let datePart = String(trimmed.split(separator: " ").first ?? Substring(trimmed))
-        if datePart.contains(".") {
-            let comps = datePart.split(separator: ".").compactMap { Int($0) }
-            if comps.count == 3, comps[2] >= 1900 {
-                return CalendarDay(year: comps[2], month: comps[1], day: comps[0])
-            }
-        }
-        let isoPart = String(datePart.split(separator: "T").first ?? Substring(datePart))
-        if isoPart.contains("-") {
-            let comps = isoPart.split(separator: "-").compactMap { Int($0) }
-            if comps.count == 3, comps[0] >= 1900 {
-                return CalendarDay(year: comps[0], month: comps[1], day: comps[2])
-            }
-        }
-        return nil
+        let part = trimmed.prefix { $0 != " " && $0 != "T" }
+        let ru = part.contains(".")
+        let fields = part.split(separator: ru ? "." : "-", omittingEmptySubsequences: false)
+        guard fields.count == 3, let year = Int(fields[ru ? 2 : 0]), (1900...9999).contains(year),
+              let month = Int(fields[1]), (1...12).contains(month), let day = Int(fields[ru ? 0 : 2]), day > 0 else { return nil }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard day <= lengths[month - 1] else { return nil }
+        return CalendarDay(year: year, month: month, day: day)
     }
 }
 
@@ -122,33 +123,33 @@ public struct CalendarDay: Hashable, Comparable, Codable, Sendable, Identifiable
 public enum DiaryDates {
     public static let moscowTimeZone: TimeZone = TimeZone(identifier: "Europe/Moscow") ?? TimeZone(secondsFromGMT: 3 * 3600)!
 
-    public static var moscowCalendar: Calendar {
+    public static let moscowCalendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = moscowTimeZone
         cal.firstWeekday = 2 // Monday
         cal.locale = Locale(identifier: "ru_RU")
         return cal
+    }()
+
+    // Immutable once configured. Foundation date formatters support concurrent reads on iOS.
+    private static let formatters: [DateFormatter] = [
+        "dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm", "dd.MM.yyyy",
+        "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = moscowCalendar
+        formatter.timeZone = moscowTimeZone
+        formatter.dateFormat = format
+        return formatter
     }
 
     public static func parseServerDateTime(_ raw: String?) -> Date? {
         guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
             return nil
         }
-        let formats = [
-            "dd.MM.yyyy HH:mm:ss",
-            "dd.MM.yyyy HH:mm",
-            "dd.MM.yyyy",
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd'T'HH:mm:ssXXXXX",
-            "yyyy-MM-dd'T'HH:mm:ss",
-            "yyyy-MM-dd"
-        ]
-        for fmt in formats {
-            let df = DateFormatter()
-            df.calendar = moscowCalendar
-            df.timeZone = moscowTimeZone
-            df.locale = Locale(identifier: "en_US_POSIX")
-            df.dateFormat = fmt
+        for df in formatters {
             if let d = df.date(from: s) {
                 return d
             }
@@ -157,15 +158,11 @@ public enum DiaryDates {
     }
 
     public static func timeString(_ raw: String?) -> String? {
-        guard let date = parseServerDateTime(raw) else {
-            return nil
-        }
-        let df = DateFormatter()
-        df.calendar = moscowCalendar
-        df.timeZone = moscowTimeZone
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "HH:mm"
-        return df.string(from: date)
+        minutesOfDay(raw).map(timeLabel)
+    }
+
+    public static func timeLabel(_ minutes: Int) -> String {
+        String(format: "%02d:%02d", minutes / 60, minutes % 60)
     }
 
     public static func minutesOfDay(_ raw: String?) -> Int? {

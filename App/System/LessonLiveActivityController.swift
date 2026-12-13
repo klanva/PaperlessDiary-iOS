@@ -47,7 +47,7 @@ public final class LessonLiveActivityController {
             return
         }
 
-        let live = SharedDiarySnapshotStore.computeLiveLesson(from: snapshot.todayLessons)
+        let live = SharedDiarySnapshotStore.computeLiveLesson(from: snapshot.forDay()?.todayLessons ?? [])
         guard live.phase != .finished, let targetLesson = live.lesson else {
             await endAll()
             lastStatusMessage = "На сегодня уроки уже закончились"
@@ -56,13 +56,13 @@ public final class LessonLiveActivityController {
 
         let now = Date()
         let start = live.startDate ?? now
-        let end = max(start.addingTimeInterval(60), live.endDate ?? now.addingTimeInterval(2700))
+        let end = live.endDate ?? now.addingTimeInterval(2700)
 
         let state = LessonLiveActivityAttributes.ContentState(
             subjectName: targetLesson.subjectName,
             lessonNumber: targetLesson.number,
             isBreak: live.phase == .upcoming,
-            nextSubjectName: live.phase == .upcoming ? targetLesson.subjectName : live.nextLesson?.subjectName,
+            nextSubjectName: live.nextLesson?.subjectName,
             startTime: start,
             endTime: end,
             remainingHomeworkCount: snapshot.tomorrowRemainingCount

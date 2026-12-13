@@ -12,8 +12,7 @@ struct MainTabView: View {
 
     var body: some View {
         let prefs = vm.preferences
-        ZStack(alignment: .top) {
-            TimelineView(.explicit(bellDates)) { context in
+        TimelineView(.explicit(bellDates)) { context in
                 let liveState = computeLive(at: context.date)
 
                 TabView(selection: $vm.activeTab) {
@@ -36,12 +35,7 @@ struct MainTabView: View {
                 ) {
                     if let live = liveState {
                         LiveLessonAccessoryView(live: live) {
-                            vm.haptics.trigger(.navigation)
-                            if prefs.isTabVisible(.schedule) {
-                                vm.activeTab = .schedule
-                            } else {
-                                Task { await vm.toggleLiveLessonActivity() }
-                            }
+                            vm.openTab(.schedule, date: vm.today)
                         }
                     }
                 }
@@ -52,7 +46,7 @@ struct MainTabView: View {
             }
             .environment(\.profileMorphNamespace, profileMorphNamespace)
 
-            // Top Apple-native floating status / toast pills (zero overlap with bottom Liquid Glass Tab Bar)
+        .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
                 if let err = vm.globalBannerError {
                     HStack(spacing: 10) {
@@ -64,24 +58,26 @@ struct MainTabView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(2)
                         Spacer(minLength: 4)
-                        Button("Повторить") {
+                        Button(vm.needsSignIn ? "Войти" : "Повторить") {
                             vm.haptics.trigger(.tap)
-                            Task { await vm.refreshAll(forceNetwork: true) }
+                            Task {
+                                if vm.needsSignIn { await vm.logout() }
+                                else { await vm.refreshAll(forceNetwork: true) }
+                            }
                         }
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
-                        Button {
-                            vm.globalBannerError = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
+                        if !vm.needsSignIn {
+                            Button { vm.globalBannerError = nil } label: {
+                                Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
+                                    .frame(width: 36, height: 36)
+                            }
+                            .accessibilityLabel("Закрыть")
                         }
-                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .floatingGlassCapsule(tint: nil, interactive: true)
+                    .padding(.vertical, 6)
+                    .floatingGlassRounded(cornerRadius: 18, interactive: false)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -100,11 +96,27 @@ struct MainTabView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .padding(.top, 6)
+            .padding(.vertical, vm.globalBannerError != nil || vm.copyToastText != nil ? 4 : 0)
         }
         .animation(.spring(duration: 0.28), value: vm.copyToastText)
         .animation(.spring(duration: 0.28), value: vm.globalBannerError)
         .quickLookPreview($vm.downloadedPreviewURL)
+        .sheet(item: $vm.presentedTab) { tab in
+            NavigationStack {
+                Group {
+                    switch tab {
+                    case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
+                    case .schedule: ScheduleTabView(vm: vm, embedInNavigationStack: false)
+                    case .food: FoodTabView(vm: vm, embedInNavigationStack: false)
+                    default: EmptyView()
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Готово") { vm.presentedTab = nil } }
+                }
+            }
+            .adaptiveSheetChrome()
+        }
         .sheet(isPresented: $vm.showPlannerModal) {
             NavigationStack {
                 HomeworkPlannerView(vm: vm, embedInNavigationStack: false, isModal: true)
@@ -132,10 +144,25 @@ struct MainTabView: View {
                 vm.activeTab = newTabs.first ?? .diary
             }
         }
+        .onChange(of: prefs.isTransferHwEnabled) { _, enabled in
+            vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
+            Task { await vm.rebuildHomeworkAndSchedule() }
+        }
+        .onChange(of: prefs.isUsedWeight) { _, enabled in
+            vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
+            vm.publishSystemSnapshot(reindexSpotlight: true)
+        }
+        .onChange(of: prefs.gradeRoundingCutoff) { _, _ in vm.publishSystemSnapshot() }
+        .task(id: vm.today) {
+            let midnight = vm.today.addingDays(1).toDate(hour: 0)
+            try? await Task.sleep(for: .seconds(max(0, midnight.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            Task { await vm.updateSchoolDay() }
+        }
     }
 
     private func computeLive(at date: Date) -> LiveLessonState? {
-        guard let snap = vm.latestSnapshot, !snap.todayLessons.isEmpty else { return nil }
+        guard let snap = vm.latestSnapshot?.forDay(CalendarDay(date: date)), !snap.todayLessons.isEmpty else { return nil }
         let live = SharedDiarySnapshotStore.computeLiveLesson(from: snap.todayLessons, now: date)
         return live.phase == .finished ? nil : live
     }
@@ -176,8 +203,8 @@ struct StudentHeaderToolbar: ToolbarContent {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(vm.selectedStudent?.firstName ?? "Ученик")
-                            .font(.subheadline.weight(.semibold))
+                        Text(vm.studentMonogram)
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.semibold))
                     }

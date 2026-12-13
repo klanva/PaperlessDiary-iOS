@@ -88,3 +88,23 @@ jobs:
         with:
           name: PaperlessDiary-signed-ipa
           path: PaperlessDiary-signed.ipa
+  simulator:
+    name: Native UI and screenshots
+    runs-on: macos-26
+    if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate app and test scheme
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Exercise SwiftUI on compact iPhone
+        run: bash scripts/test_simulator.sh
+      - name: Upload simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperlessDiary-simulator
+          path: Screenshots
+          if-no-files-found: warn

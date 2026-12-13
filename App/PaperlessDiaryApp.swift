@@ -54,6 +54,7 @@ struct PaperlessDiaryApp: App {
         WindowGroup {
             RootContainerView(vm: vm)
                 .environment(vm)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
                 .task {
                     await vm.bootstrap()
                     processPendingQuickActionIfAny()
@@ -72,6 +73,7 @@ struct PaperlessDiaryApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
+                        Task { await vm.updateSchoolDay() }
                         vm.syncPendingWidgetOverridesIfNeeded()
                         vm.consumePendingRouteIfNeeded()
                         vm.liveActivity.syncStatus()
@@ -80,7 +82,7 @@ struct PaperlessDiaryApp: App {
                             Task { await vm.biometricLock.authenticate() }
                         }
                     case .background:
-                        vm.biometricLock.lockIfEnabled(enabled: vm.preferences.biometricLockEnabled)
+                        vm.biometricLock.lockIfEnabled(enabled: vm.isAuthenticated && vm.preferences.biometricLockEnabled)
                     default:
                         break
                     }
@@ -121,9 +123,10 @@ private struct RootContainerView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.systemGroupedBackground))
-                } else if vm.isAuthenticated {
+                } else if vm.isAuthenticated && !vm.biometricLock.isLocked {
                     MainTabView(vm: vm)
-                } else {
+                        .id(vm.selectedStudent?.educationId)
+                } else if !vm.isAuthenticated {
                     LoginView(vm: vm)
                 }
             }
@@ -151,7 +154,7 @@ private struct BiometricLockOverlayView: View {
                 Circle()
                     .fill(Color.accentColor.opacity(0.14))
                     .frame(width: 84, height: 84)
-                Image(systemName: "faceid")
+                Image(systemName: lockManager.biometryDisplayName == "Touch ID" ? "touchid" : "lock.shield.fill")
                     .font(.system(size: 38, weight: .medium))
                     .foregroundStyle(Color.accentColor)
                     .symbolEffect(.pulse, isActive: lockManager.isLocked)
@@ -188,6 +191,6 @@ private struct BiometricLockOverlayView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial)
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 }

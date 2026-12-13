@@ -107,10 +107,12 @@ public final class DiaryPreferences {
     public var completedTaskBehavior: CompletedTaskBehavior {
         didSet { defaults.set(completedTaskBehavior.rawValue, forKey: "completedTaskBehavior") }
     }
+    private var cutoff: Double
     public var gradeRoundingCutoff: Double {
-        didSet {
-            let clamped = min(0.80, max(0.50, (gradeRoundingCutoff * 20).rounded() / 20))
-            defaults.set(clamped, forKey: "gradeRoundingCutoff")
+        get { cutoff }
+        set {
+            cutoff = GradeThresholds(cutoff: newValue).cutoff
+            defaults.set(cutoff, forKey: "gradeRoundingCutoff")
         }
     }
     public var hapticsEnabled: Bool {
@@ -174,11 +176,8 @@ public final class DiaryPreferences {
         let rawBehavior = defaults.string(forKey: "completedTaskBehavior") ?? CompletedTaskBehavior.strike.rawValue
         self.completedTaskBehavior = CompletedTaskBehavior(rawValue: rawBehavior) ?? .strike
 
-        if let storedCutoff = defaults.object(forKey: "gradeRoundingCutoff") as? Double {
-            self.gradeRoundingCutoff = min(0.80, max(0.50, (storedCutoff * 20).rounded() / 20))
-        } else {
-            self.gradeRoundingCutoff = GradeThresholds.defaultCutoff
-        }
+        let storedCutoff = defaults.object(forKey: "gradeRoundingCutoff") as? Double
+        self.cutoff = GradeThresholds(cutoff: storedCutoff ?? GradeThresholds.defaultCutoff).cutoff
 
         self.hapticsEnabled = defaults.object(forKey: "hapticsEnabled") as? Bool ?? true
         let rawProfile = defaults.string(forKey: "hapticsProfile") ?? HapticsProfile.crisp.rawValue

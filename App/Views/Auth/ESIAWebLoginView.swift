@@ -12,7 +12,7 @@ struct ESIAWebLoginView: View {
     let onTokenCaptured: (String, [String: String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var currentHost: String = "esia.gosuslugi.ru"
+    @State private var currentHost: String = ""
     @State private var isLoadingPage = true
     @State private var canGoBack = false
     @State private var canGoForward = false
@@ -37,11 +37,10 @@ struct ESIAWebLoginView: View {
                         dismiss()
                     }
                 )
-                .ignoresSafeArea(edges: .bottom)
 
                 if isLoadingPage {
-                    ProgressView()
-                        .progressViewStyle(.linear)
+                    ProgressView("Загрузка…").padding(10)
+                        .floatingGlassCapsule(interactive: false).padding(.top, 8).allowsHitTesting(false)
                 }
 
                 if let err = loadError {
@@ -72,13 +71,13 @@ struct ESIAWebLoginView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text("Госуслуги (ЕСИА)")
+                        Text("Госуслуги")
                             .font(.subheadline.weight(.semibold))
                         HStack(spacing: 3) {
                             Image(systemName: "lock.fill")
                                 .font(.system(size: 9))
-                            Text(currentHost)
-                                .font(.caption2)
+                            Text(currentHost.isEmpty ? initialURL.host ?? "" : currentHost)
+                                .font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .foregroundStyle(.secondary)
                     }
@@ -124,7 +123,6 @@ private struct WebViewContainer: UIViewRepresentable {
         cfg.websiteDataStore = .nonPersistent()
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         cfg.allowsInlineMediaPlayback = true
-        cfg.applicationNameForUserAgent = "Version/26.0 Mobile/15E148 Safari/604.1"
 
         let webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = context.coordinator
@@ -153,11 +151,28 @@ private struct WebViewContainer: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.cancel()
+        uiView.navigationDelegate = nil
+        uiView.uiDelegate = nil
+        uiView.stopLoading()
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var parent: WebViewContainer
         private var finished = false
         private var pendingFinishWork: Task<Void, Never>?
         var lastCommandSeq: Int
+
+        func cancel() {
+            finished = true
+            pendingFinishWork?.cancel()
+        }
+
+        private static func isSchoolDomain(_ domain: String) -> Bool {
+            let host = domain.lowercased()
+            return host == "petersburgedu.ru" || host.hasSuffix(".petersburgedu.ru")
+        }
 
         init(parent: WebViewContainer) {
             self.parent = parent
@@ -184,7 +199,7 @@ private struct WebViewContainer: UIViewRepresentable {
         ) {
             if let url = navigationAction.request.url,
                let scheme = url.scheme?.lowercased(),
-               !["http", "https", "about", "data", "blob"].contains(scheme) {
+               !["https", "about", "data", "blob"].contains(scheme) {
                 // Prevent WebKit unsupported-URL errors when Gosuslugi offers deep links to its native app.
                 decisionHandler(.cancel)
                 return
@@ -254,7 +269,7 @@ private struct WebViewContainer: UIViewRepresentable {
                 var jar: [String: String] = [:]
                 for c in cookies {
                     let dom = c.domain.lowercased()
-                    if dom.contains("petersburgedu.ru") && !c.value.isEmpty {
+                    if Self.isSchoolDomain(dom) && !c.value.isEmpty {
                         jar[c.name] = c.value
                     }
                 }
@@ -274,11 +289,11 @@ private struct WebViewContainer: UIViewRepresentable {
                     self.pendingFinishWork?.cancel()
                     self.pendingFinishWork = Task { @MainActor [weak self, weak webView] in
                         try? await Task.sleep(nanoseconds: 250_000_000)
-                        guard let self, let webView, !self.finished else { return }
+                        guard !Task.isCancelled, let self, let webView, !self.finished else { return }
                         let latest = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-                        guard !self.finished else { return }
+                        guard !Task.isCancelled, !self.finished else { return }
                         var merged = jar
-                        for c in latest where c.domain.lowercased().contains("petersburgedu.ru") && !c.value.isEmpty {
+                        for c in latest where Self.isSchoolDomain(c.domain) && !c.value.isEmpty {
                             merged[c.name] = c.value
                         }
                         let finalRaw = merged["X-JWT-Token"] ?? rawJWT

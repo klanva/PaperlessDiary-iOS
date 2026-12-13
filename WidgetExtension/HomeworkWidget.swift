@@ -31,14 +31,15 @@ struct HomeworkWidgetProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (HomeworkWidgetEntry) -> Void) {
-        completion(HomeworkWidgetEntry(date: Date(), snapshot: SharedDiarySnapshotStore.load()))
+        completion(HomeworkWidgetEntry(date: Date(), snapshot: SharedDiarySnapshotStore.load()?.forDay()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HomeworkWidgetEntry>) -> Void) {
         let now = Date()
-        let entry = HomeworkWidgetEntry(date: now, snapshot: SharedDiarySnapshotStore.load())
-        let refresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
-        completion(Timeline(entries: [entry], policy: .after(refresh)))
+        let snapshot = SharedDiarySnapshotStore.load()
+        let midnight = CalendarDay(date: now).addingDays(1).toDate(hour: 0)
+        let entries = [now, midnight].map { HomeworkWidgetEntry(date: $0, snapshot: snapshot?.forDay(CalendarDay(date: $0))) }
+        completion(Timeline(entries: entries, policy: .atEnd))
     }
 }
 
@@ -213,7 +214,7 @@ private struct HomeworkWidgetView: View {
             }
 
             if let tasks = snap?.tomorrowTasks, !tasks.isEmpty {
-                ForEach(tasks.prefix(4)) { item in
+                ForEach(tasks.sorted { !$0.isCompleted && $1.isCompleted }.prefix(4)) { item in
                     Button(intent: ToggleHomeworkWidgetIntent(taskId: item.id)) {
                         HStack(spacing: 6) {
                             Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")

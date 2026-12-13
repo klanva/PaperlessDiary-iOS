@@ -9,6 +9,7 @@ import LocalAuthentication
 public final class BiometricLockManager {
     public var isLocked: Bool = false
     public var authError: String?
+    private var inProgress = false
 
     public init() {}
 
@@ -38,6 +39,9 @@ public final class BiometricLockManager {
     }
 
     public func authenticate() async {
+        guard !inProgress, isLocked else { return }
+        inProgress = true
+        defer { inProgress = false }
 #if canImport(LocalAuthentication)
         let context = LAContext()
         context.localizedCancelTitle = "Отмена"

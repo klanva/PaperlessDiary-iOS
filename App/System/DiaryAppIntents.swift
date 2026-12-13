@@ -9,7 +9,7 @@ public struct TomorrowHomeworkIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let snapshot = SharedDiarySnapshotStore.load() else {
+        guard let snapshot = SharedDiarySnapshotStore.load()?.forDay() else {
             return .result(dialog: "Откройте приложение Дневник один раз, чтобы загрузить домашние задания.")
         }
 
@@ -18,7 +18,7 @@ public struct TomorrowHomeworkIntent: AppIntent {
         }
 
         let active = snapshot.tomorrowTasks.filter { !$0.isCompleted }
-        if active.isEmpty {
+        if snapshot.tomorrowRemainingCount == 0 {
             return .result(dialog: "Все \(snapshot.tomorrowTotalCount) заданий на \(snapshot.tomorrowTitle) уже выполнены.")
         }
 
@@ -34,7 +34,7 @@ public struct CurrentLessonIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let snapshot = SharedDiarySnapshotStore.load() else {
+        guard let snapshot = SharedDiarySnapshotStore.load()?.forDay() else {
             return .result(dialog: "Расписание ещё не синхронизировано. Откройте Дневник.")
         }
 

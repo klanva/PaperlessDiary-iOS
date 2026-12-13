@@ -25,6 +25,23 @@ public actor LocalCacheStore {
         read([StudentProfile].self, fileName: "students_v1.json")
     }
 
+    public struct StudentData: Sendable {
+        public let lessons: [HomeworkLessonDTO]
+        public let schedule: [TimetableItem]
+        public let subjects: [StudiedSubject]
+        public let periods: [PeriodItemDTO]
+        public let accounts: [FoodAccountDTO]
+        public let sales: [FoodSaleDTO]
+        public let events: [GatewayItemDTO]
+    }
+
+    public func studentData(educationId id: Int) -> StudentData {
+        StudentData(lessons: loadLessons(educationId: id) ?? [], schedule: loadTimetable(educationId: id) ?? [],
+                    subjects: loadSubjects(educationId: id) ?? [], periods: loadPeriods(educationId: id) ?? [],
+                    accounts: loadFoodAccounts(educationId: id) ?? [], sales: loadFoodSales(educationId: id) ?? [],
+                    events: loadGateway(educationId: id) ?? [])
+    }
+
     public func savePeriods(_ periods: [PeriodItemDTO], educationId: Int) {
         write(periods, fileName: "scope_periods_\(educationId).json")
     }

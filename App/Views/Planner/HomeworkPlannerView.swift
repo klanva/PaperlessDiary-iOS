@@ -230,20 +230,20 @@ struct HomeworkPlannerView: View {
                 mode = .day
             }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(summary.date.ruWeekdayName)
-                        .font(.body.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
 
                     Text(shortCompactDate(summary.date))
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
 
                     if isToday {
                         Circle()
                             .fill(Color.accentColor)
-                            .frame(width: 6, height: 6)
+                            .frame(width: 5.5, height: 5.5)
                             .accessibilityLabel("Сегодня")
                     }
 
@@ -276,40 +276,52 @@ struct HomeworkPlannerView: View {
                         }
                     }
                 }
-                .frame(height: 3.5)
+                .frame(height: 3)
 
-                FlowWrapStack(spacing: 6) {
-                    ForEach(chips) { chip in
+                HStack(spacing: 5) {
+                    let previewChips = Array(chips.prefix(3))
+                    let overflowCount = max(0, chips.count - previewChips.count)
+                    ForEach(previewChips) { chip in
                         let visual = SubjectVisuals.visual(for: chip.subject)
                         HStack(spacing: 4) {
                             if chip.isDone {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.system(size: 8, weight: .bold))
                                     .foregroundStyle(.green)
                             } else {
                                 Circle()
                                     .fill(visual.color)
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: 5.5, height: 5.5)
                             }
-                            Text(chip.totalCount > 1 ? "\(chip.subject) · \(chip.totalCount)" : chip.subject)
+                            Text(shortSubjectChipTitle(chip.subject))
                                 .font(.caption2.weight(.medium))
                                 .strikethrough(chip.isDone)
                                 .foregroundStyle(chip.isDone ? .secondary : .primary)
                                 .lineLimit(1)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
                         .background(
                             (chip.isDone ? Color.green.opacity(0.10) : Color(.tertiarySystemFill)),
                             in: Capsule()
                         )
                     }
+                    if overflowCount > 0 {
+                        Text("+\(overflowCount)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
+                    }
+                    Spacer(minLength: 0)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 14))
         .swipeActions(edge: .trailing) {
             if allDone {
                 Button("Снять всё", systemImage: "arrow.uturn.backward") {
@@ -335,6 +347,22 @@ struct HomeworkPlannerView: View {
             let stat = counts[name] ?? (0, 0)
             return PlannerSubjectChip(subject: name, totalCount: stat.total, completedCount: stat.done)
         }
+    }
+
+    private func shortSubjectChipTitle(_ name: String) -> String {
+        let lower = name.lowercased()
+        if lower.hasPrefix("русский язык") { return "Русский" }
+        if lower.hasPrefix("английский язык") { return "Английский" }
+        if lower.hasPrefix("немецкий язык") { return "Немецкий" }
+        if lower.hasPrefix("французский язык") { return "Французский" }
+        if lower.hasPrefix("физическая культура") { return "Физкультура" }
+        if lower.hasPrefix("обществознание") { return "Общество" }
+        if lower.hasPrefix("информатика") { return "Информатика" }
+        if lower.hasPrefix("окружающий мир") { return "Окр. мир" }
+        if let firstWord = name.split(separator: " ").first, name.count > 13 {
+            return String(firstWord)
+        }
+        return name
     }
 
     private func shortCompactDate(_ date: CalendarDay) -> String {

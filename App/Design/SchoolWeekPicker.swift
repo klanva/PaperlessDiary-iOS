@@ -292,11 +292,13 @@ private struct DayLabel: View, Equatable {
                 let ratio = CGFloat(day.total - remaining) / CGFloat(max(1, day.total))
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(highlighted ? ink.opacity(0.28) : Color.primary.opacity(0.10))
+                        .fill(highlighted ? ink.opacity(0.28) : Color.primary.opacity(0.11))
                         .frame(width: 18, height: 3)
-                    Capsule()
-                        .fill(highlighted ? ink : theme.color)
-                        .frame(width: max(4, 18 * ratio), height: 3)
+                    if ratio > 0 {
+                        Capsule()
+                            .fill(highlighted ? ink : theme.color)
+                            .frame(width: max(4, 18 * ratio), height: 3)
+                    }
                 }
             } else {
                 HStack(spacing: 3) {

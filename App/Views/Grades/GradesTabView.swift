@@ -128,11 +128,7 @@ struct GradesTabView: View {
 
                     Toggle("Учитывать вес оценок", isOn: $prefs.isUsedWeight)
 
-                    Picker("Порог оценки «5»", selection: $prefs.gradeRoundingCutoff) {
-                        ForEach(GradeThresholds.choices, id: \.self) { cutoff in
-                            Text(GradeCalculator.formatAverage(4 + cutoff)).tag(cutoff)
-                        }
-                    }
+                    GradeThresholdPicker(cutoff: $prefs.gradeRoundingCutoff)
 
                     Divider()
 

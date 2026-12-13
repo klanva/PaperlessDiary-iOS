@@ -183,12 +183,27 @@ struct MoreAndSettingsView: View {
                     Toggle("Вес оценок в среднем", isOn: $prefs.isUsedWeight)
                     Toggle("Подсветка оценок цветом", isOn: $prefs.highlightMarks)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        LabeledContent("Порог оценки «5»") {
-                            Text(GradeCalculator.formatAverage(thresholds.minForFive))
-                                .font(.subheadline.monospacedDigit().bold())
-                                .contentTransition(.numericText())
-                                .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Порог оценки «5»")
+                            Spacer(minLength: 6)
+                            Menu {
+                                GradeThresholdPicker(cutoff: $prefs.gradeRoundingCutoff)
+                                    .pickerStyle(.inline)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(GradeCalculator.formatAverage(thresholds.minForFive))
+                                        .font(.subheadline.monospacedDigit().bold())
+                                        .contentTransition(.numericText())
+                                    Image(systemName: "chevron.up.chevron.down").font(.caption2.bold())
+                                }
+                                .fixedSize().frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Выбрать порог оценки «5»")
+                            .accessibilityValue(GradeCalculator.formatAverage(thresholds.minForFive))
+                            .accessibilityIdentifier("settings.gradeThresholdMenu")
                         }
 
                         AdaptiveTickSlider(
@@ -210,6 +225,7 @@ struct MoreAndSettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
+                            .accessibilityIdentifier("settings.gradeRule")
                     }
                     .padding(.vertical, 4)
 

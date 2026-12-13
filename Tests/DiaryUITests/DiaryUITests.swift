@@ -180,6 +180,7 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 6))
         capture("12-settings")
         app.buttons["Готово"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForNonExistence(timeout: 5))
         app.buttons["diary.calendar"].tap()
         XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 6))
         capture("13-calendar")
@@ -200,8 +201,7 @@ final class DiaryUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             XCTAssertTrue(slider.isHittable)
-            // adjust(toNormalizedSliderPosition:) is best effort. Hold at the target detent
-            // so that iOS receives the final drag position before lifting the finger.
+            // Exercise both end stops. Interior detents depend on the native thumb's drag offset.
             let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
             let target = slider.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5))
             thumb.press(forDuration: 0.2, thenDragTo: target, withVelocity: XCUIGestureVelocity(120), thenHoldForDuration: 0.5)
@@ -212,7 +212,17 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(threshold.waitForExistence(timeout: 5))
         XCTAssertEqual(threshold.label, "4,80")
         capture("22-threshold-grades")
-        dragThreshold(from: 0.94, to: 0.35)
+        dragThreshold(from: 0.94, to: -0.05)
+        let rule = app.staticTexts["settings.gradeRule"].firstMatch
+        XCTAssertTrue(rule.waitForExistence(timeout: 5))
+        XCTAssertTrue(rule.label.contains("4,50"))
+        let menu = app.descendants(matching: .any)["settings.gradeThresholdMenu"].firstMatch
+        menu.tap()
+        let schoolDefault = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "4,60")).firstMatch
+        XCTAssertTrue(schoolDefault.waitForExistence(timeout: 5))
+        capture("24-threshold-choices")
+        schoolDefault.tap()
+        XCTAssertTrue(rule.label.contains("4,60"))
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(threshold.waitForExistence(timeout: 5))
         XCTAssertEqual(threshold.label, "4,60")

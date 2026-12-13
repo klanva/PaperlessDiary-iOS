@@ -2,6 +2,18 @@ import SwiftUI
 import DiaryCore
 import QuickLook
 
+struct GradeThresholdPicker: View {
+    @Binding var cutoff: Double
+
+    var body: some View {
+        Picker("Порог оценки «5»", selection: $cutoff) {
+            ForEach(GradeThresholds.choices, id: \.self) { value in
+                Text(GradeCalculator.formatAverage(4 + value)).tag(value)
+            }
+        }
+    }
+}
+
 struct ConditionalGlassCapsuleSelection: ViewModifier {
     let isSelected: Bool
     let id: String

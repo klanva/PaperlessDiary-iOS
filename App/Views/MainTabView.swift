@@ -12,6 +12,13 @@ struct MainTabView: View {
         let active: Bool
     }
 
+    private var showsBellPanel: Bool {
+        if #available(iOS 26.1, *), vm.activeTab == .schedule, (vm.scheduleDay ?? vm.today) == vm.today {
+            return false
+        }
+        return vm.preferences.showLiveLessonAccessory
+    }
+
     var body: some View {
         let prefs = vm.preferences
         let schedule = BellSchedule(today: vm.today, lessons: vm.latestSnapshot?.todayLessons ?? [], active: scenePhase == .active)
@@ -25,7 +32,7 @@ struct MainTabView: View {
             }
         }
         .adaptiveTabBarMinimize()
-        .adaptiveLessonBottomAccessory(isEnabled: prefs.showLiveLessonAccessory && live != nil) {
+        .adaptiveLessonBottomAccessory(isEnabled: showsBellPanel && live != nil) {
             if let live {
                 LiveLessonAccessoryView(live: live) { vm.openTab(.schedule, date: vm.today) }
             }

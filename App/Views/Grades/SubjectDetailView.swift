@@ -95,9 +95,10 @@ struct SubjectDetailView: View {
                                 vm.haptics.trigger(.tap)
                                 showCalculator = true
                             } label: {
-                                Label("Калькулятор", systemImage: "plus.forwardslash.minus")
+                                Text("Калькулятор")
                                     .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
+                                    .lineLimit(1).minimumScaleFactor(0.85)
+                                    .frame(maxWidth: .infinity, minHeight: 30)
                             }
                             .adaptiveGlassButton(prominent: false)
                             .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
@@ -106,9 +107,10 @@ struct SubjectDetailView: View {
                                 vm.haptics.trigger(.tap)
                                 showCorrection = true
                             } label: {
-                                Label("Исправить", systemImage: "wand.and.stars")
+                                Text("Исправить")
                                     .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
+                                    .lineLimit(1).minimumScaleFactor(0.85)
+                                    .frame(maxWidth: .infinity, minHeight: 30)
                             }
                             .adaptiveGlassButton(prominent: true)
                             .adaptiveZoomTransitionSource("corrSheet", in: sheetMorphNamespace)
@@ -282,7 +284,8 @@ struct SubjectDetailView: View {
         }
         if avg + 1e-6 >= thresholds.minForFive {
             let margin = avg - thresholds.minForFive
-            return "Порог «5» (\(GradeCalculator.formatAverage(thresholds.minForFive))) выполнен · запас +\(GradeCalculator.formatAverage(margin))"
+            if margin < 0.005 { return "Достигнут порог пятёрки" }
+            return "Выше порога пятёрки на \(GradeCalculator.formatAverage(margin))"
         }
         let target = thresholds.suggestedTarget(from: avg)
         let targetGrade = thresholds.roundedGrade(for: target)
@@ -366,12 +369,13 @@ struct SubjectDetailView: View {
             .frame(height: 152)
             .accessibilityLabel("График среднего балла по предмету \(summary.subjectName)")
 
-            HStack {
-                Text("Проведите пальцем по графику для деталей")
+            let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                Text("Проведите по графику")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Text("— — «5» (\(GradeCalculator.formatAverage(thresholds.minForFive)))")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Порог «5» · \(GradeCalculator.formatAverage(thresholds.minForFive))")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.green)
             }

@@ -64,7 +64,7 @@ struct ScheduleTabView: View {
                                     return (5...60).contains(gap) ? gap : nil
                                 }()
 
-                                lessonRow(slot, isLive: isLive, isPast: isPast, isLast: isLast, live: liveToday)
+                                lessonRow(slot, isLive: isLive, isPast: isPast, isLast: isLast)
                                 .padding(.horizontal, 16)
 
                                 if let breakMins = nextBreakMinutes {
@@ -121,7 +121,7 @@ struct ScheduleTabView: View {
         Task { await vm.ensureWeek(day) }
     }
 
-    private func lessonRow(_ slot: ScheduleSlot, isLive: Bool, isPast: Bool, isLast: Bool, live: LiveLessonState?) -> some View {
+    private func lessonRow(_ slot: ScheduleSlot, isLive: Bool, isPast: Bool, isLast: Bool) -> some View {
         let card = vm.calendar?.days[date]?.items.first { $0.normalizedSubject == slot.normName && $0.order == slot.number }
             ?? HomeworkDayCard(subject: slot.subjectName, subjectId: slot.subjectId, tasks: [], order: slot.number, issuedDate: nil, isPlaceholder: true)
         let context = LessonDetailSheetContext(card: card, sectionDate: date, startTime: slot.startTimeLabel, endTime: slot.endTimeLabel)
@@ -130,7 +130,7 @@ struct ScheduleTabView: View {
             detail = context
         } label: {
             StructuredScheduleRow(slot: slot, isLive: isLive, isPast: isPast, isLast: isLast,
-                                  hasHomeworkToday: !card.isPlaceholder, liveState: isLive ? live : nil)
+                                   hasHomeworkToday: !card.isPlaceholder)
         }
         .buttonStyle(.plain)
         .adaptiveZoomTransitionSource(context.id, in: lessons)
@@ -166,7 +166,7 @@ struct ScheduleTabView: View {
                     .symbolEffect(.pulse, isActive: isRunning)
 
                 if let lesson = live.lesson {
-                    Text(isRunning ? "СЕЙЧАС · \(lesson.number) УРОК" : "СКОРО · \(lesson.number) УРОК")
+                    Text(isRunning ? "СЕЙЧАС · УРОК \(lesson.number)" : "ДАЛЕЕ · УРОК \(lesson.number)")
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .tracking(0.6)
                         .foregroundStyle(statusColor)
@@ -193,23 +193,12 @@ struct ScheduleTabView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(2)
 
-                        HStack(spacing: 6) {
-                            Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-
-                            if let next = live.nextLesson {
-                                Text("· Дальше: \(next.subjectName) (\(next.startTimeLabel))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        if let end = currentSlots.last?.endTimeLabel {
-                            Text("Конец занятий в \(end)")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.tertiary)
+                        Text("\(lesson.startTimeLabel)–\(lesson.endTimeLabel)")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        if let next = live.nextLesson {
+                            Text("Затем \(next.subjectName) в \(next.startTimeLabel)")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -262,7 +251,6 @@ private struct StructuredScheduleRow: View {
     let isPast: Bool
     let isLast: Bool
     let hasHomeworkToday: Bool
-    let liveState: LiveLessonState?
 
     private var durationMinutes: Int {
         slot.effectiveEnd - slot.startMinutes
@@ -329,42 +317,14 @@ private struct StructuredScheduleRow: View {
 
                     Spacer(minLength: 6)
 
-                    if isLive,
-                       let live = liveState,
-                       live.phase == .inProgress,
-                       let start = live.startDate,
-                       let end = live.endDate,
-                       end > start {
-                        Text(timerInterval: start...end, countsDown: true)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .frame(width: 48, alignment: .trailing)
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.green, in: Capsule())
-                    } else if isLive {
+                    if isLive {
                         Text("Сейчас")
                             .font(.caption2.bold())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.green)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.green, in: Capsule())
+                            .background(Color.green.opacity(0.12), in: Capsule())
                     }
-                }
-
-                if isLive,
-                   let live = liveState,
-                   live.phase == .inProgress,
-                   let start = live.startDate,
-                   let end = live.endDate,
-                   end > start {
-                    ProgressView(timerInterval: start...end, countsDown: false) {
-                        EmptyView()
-                    } currentValueLabel: {
-                        EmptyView()
-                    }
-                    .tint(.green)
                 }
             }
             .padding(14)

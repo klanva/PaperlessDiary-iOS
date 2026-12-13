@@ -608,8 +608,10 @@ private struct FoodTransferSheet: View {
                             }
                             Spacer()
                         }
+                        .frame(minHeight: 32)
                     }
                     .adaptiveGlassButton(prominent: true)
+                    .controlSize(.large)
                     .disabled(!vm.canTransfer || amountText.isEmpty)
                     .accessibilityIdentifier("transfer.review")
                     .listRowBackground(Color.clear)

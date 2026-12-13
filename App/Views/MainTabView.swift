@@ -13,7 +13,7 @@ struct MainTabView: View {
     }
 
     private var showsBellPanel: Bool {
-        if #available(iOS 26.1, *), vm.activeTab == .schedule, (vm.scheduleDay ?? vm.today) == vm.today {
+        if #available(iOS 26.1, *), vm.activeTab == .schedule, vm.selectedDiaryDate == vm.today {
             return false
         }
         return vm.preferences.showLiveLessonAccessory
@@ -28,7 +28,7 @@ struct MainTabView: View {
                 Tab(tab.title, systemImage: tab.systemImage, value: tab) {
                     tabContent(for: tab)
                 }
-                .badge(tab == .planner && vm.activeTab != .planner ? vm.tomorrowRemainingCount : 0)
+                .badge(tab == .diary && vm.activeTab != .diary ? vm.tomorrowRemainingCount : 0)
             }
         }
         .adaptiveTabBarMinimize()
@@ -104,7 +104,7 @@ struct MainTabView: View {
                     case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
                     case .schedule: ScheduleTabView(vm: vm, embedInNavigationStack: false)
                     case .food: FoodTabView(vm: vm, embedInNavigationStack: false)
-                    default: EmptyView()
+                    case .diary: DiaryTabView(vm: vm, embedInNavigationStack: false)
                     }
                 }
                 .toolbar {
@@ -112,12 +112,6 @@ struct MainTabView: View {
                 }
             }
             .adaptiveSheetChrome()
-        }
-        .sheet(isPresented: $vm.showPlannerModal) {
-            NavigationStack {
-                HomeworkPlannerView(vm: vm, embedInNavigationStack: false, isModal: true)
-            }
-            .adaptiveSheetChrome(detents: [.large])
         }
         .sheet(isPresented: $vm.showSettingsSheet) {
             MoreAndSettingsView(vm: vm)
@@ -153,9 +147,8 @@ struct MainTabView: View {
     private func tabContent(for tab: DiaryTabID) -> some View {
         switch tab {
         case .diary: DiaryTabView(vm: vm)
-        case .planner: HomeworkPlannerView(vm: vm, embedInNavigationStack: true, isModal: false)
-        case .grades: GradesTabView(vm: vm)
         case .schedule: ScheduleTabView(vm: vm)
+        case .grades: GradesTabView(vm: vm)
         case .food: FoodTabView(vm: vm)
         }
     }

@@ -43,7 +43,9 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(first.isSelected)
         first.press(forDuration: 0.12, thenDragTo: second)
         XCTAssertTrue(second.isSelected)
-        progress.tap()
+        let onlyHw = app.buttons["diary.onlyHomework"].firstMatch
+        XCTAssertTrue(onlyHw.waitForExistence(timeout: 5))
+        onlyHw.tap()
         let task = app.buttons["Готово, Алгебра"].firstMatch
         XCTAssertTrue(task.waitForExistence(timeout: 6))
         XCTAssertTrue(second.isSelected)
@@ -121,7 +123,7 @@ final class DiaryUITests: XCTestCase {
         outstanding.tap()
         XCTAssertTrue(app.buttons["Вернуть все в план"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["Готово"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Вернуть в план, Алгебра"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Вернуть, Алгебра"].firstMatch.waitForExistence(timeout: 5))
     }
 
     func testSwitchFromGradesToScheduleAndBack() {

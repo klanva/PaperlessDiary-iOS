@@ -8,6 +8,13 @@ import UIKit
 import WidgetKit
 #endif
 
+public enum DiaryViewMode: String, CaseIterable, Identifiable, Sendable {
+    case day = "День"
+    case week = "Неделя"
+
+    public var id: String { rawValue }
+}
+
 public enum GradesSelectionMode: Hashable, Identifiable, Sendable {
     case period(PeriodItemDTO)
     case finalGrades
@@ -44,7 +51,7 @@ public final class AppViewModel {
     public var isLoadingSession = true
     public var loginError: String?
     public var activeTab: DiaryTabID = .diary
-    public var showPlannerModal = false
+    public var diaryViewMode: DiaryViewMode = .day
     public var showSettingsSheet = false
     public var globalBannerError: String?
     public var isRefreshingAll = false
@@ -81,11 +88,10 @@ public final class AppViewModel {
         return next
     }
 
-    public var plannerDay: CalendarDay?
-    public var scheduleDay: CalendarDay?
     public var diaryError: String?
     public var marksError: String?
     public var historyError: String?
+    /// Single unified date shared across Diary and Schedule so tabs never drift out of sync.
     public var selectedDiaryDate: CalendarDay = .today
     public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
     public var diaryRangeEnd: CalendarDay = CalendarDay.today.addingDays(14)
@@ -298,11 +304,11 @@ public final class AppViewModel {
         isRefreshingAll = false
         students = []
         selectedStudent = nil
-        showPlannerModal = false
         showSettingsSheet = false
         presentedTab = nil
         deferredRoute = nil
         activeTab = .diary
+        diaryViewMode = .day
         preferences.selectedEducationId = 0
         biometricLock.lockIfEnabled(enabled: false)
         SharedDiarySnapshotStore.clear()
@@ -338,8 +344,7 @@ public final class AppViewModel {
         diaryRangeStart = today.addingDays(-horizon)
         diaryRangeEnd = today.addingDays(horizon)
         selectedDiaryDate = today
-        plannerDay = nil
-        scheduleDay = nil
+        diaryViewMode = .day
         rawLessons = []
         rawTimetable = []
         schoolPeriods = []
@@ -645,45 +650,55 @@ public final class AppViewModel {
         guard selectedStudent != nil else { deferredRoute = url; return }
         switch route {
         case .diary(let date):
-            openTab(.diary)
+            openTab(.diary, date: date)
+            diaryViewMode = .day
             if let date {
-                Task { await jumpToDate(date) }
+                Task { await ensureWeek(date) }
             }
         case .planner:
-            openTab(.planner)
+            openHomeworkFocus(on: preparationDay)
         case .grades: openTab(.grades)
         case .schedule: openTab(.schedule)
         case .food: openTab(.food)
         case .more:
             showSettingsSheet = true
-            showPlannerModal = false
         case .toggleLiveActivity:
-            openTab(.schedule)
+            openTab(.schedule, date: today)
             Task { await toggleLiveLessonActivity() }
         }
     }
 
+    /// Jumps directly into the unified Diary prepared for homework completion (deep links, Siri, Control Center).
+    public func openHomeworkFocus(on date: CalendarDay) {
+        selectedDiaryDate = date
+        diaryViewMode = .day
+        openTab(.diary, date: date)
+        Task { await ensureWeek(date) }
+    }
+
     public func openTab(_ tab: DiaryTabID, date: CalendarDay? = nil) {
-        if tab == .planner { plannerDay = date }
-        if tab == .schedule { scheduleDay = date }
+        if let date, selectableDates.contains(date) {
+            selectedDiaryDate = date
+        }
         showSettingsSheet = false
         let hidden = !preferences.isTabVisible(tab)
-        showPlannerModal = hidden && tab == .planner
-        presentedTab = hidden && tab != .planner ? tab : nil
+        presentedTab = hidden ? tab : nil
         if !hidden { activeTab = tab }
     }
 
     public func handleQuickAction(type: String) {
         switch type {
-        case "com.andrewbpc.paperlessdiary.tomorrow":
-            openTab(.diary)
-            selectedDiaryDate = preparationDay
-        case "com.andrewbpc.paperlessdiary.planner":
-            openTab(.planner)
+        case "com.andrewbpc.paperlessdiary.tomorrow",
+             "com.andrewbpc.paperlessdiary.planner":
+            openHomeworkFocus(on: preparationDay)
+        case "com.andrewbpc.paperlessdiary.week":
+            selectedDiaryDate = today
+            diaryViewMode = .week
+            openTab(.diary, date: today)
         case "com.andrewbpc.paperlessdiary.grades":
             openTab(.grades)
         case "com.andrewbpc.paperlessdiary.schedule":
-            openTab(.schedule)
+            openTab(.schedule, date: today)
         default:
             break
         }
@@ -747,9 +762,8 @@ public final class AppViewModel {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self else { return }
             let span = self.preferences.diaryHorizonDays
-            let focus = [self.selectedDiaryDate, self.plannerDay, self.scheduleDay].compactMap { $0 }
-            let start = min(self.today.addingDays(-span), focus.min()?.weekStart ?? self.today)
-            let end = max(self.today.addingDays(span), focus.max()?.weekStart.addingDays(6) ?? self.today)
+            let start = min(self.today.addingDays(-span), self.selectedDiaryDate.weekStart)
+            let end = max(self.today.addingDays(span), self.selectedDiaryDate.weekStart.addingDays(6))
             await self.loadLessons(in: start...end)
         }
     }
@@ -759,8 +773,6 @@ public final class AppViewModel {
         guard now != today else { return }
         let previous = today
         if selectedDiaryDate == previous { selectedDiaryDate = now }
-        plannerDay = nil
-        scheduleDay = nil
         today = now
         hasCurrentBalance = false
         foodSpending = FoodSpending(sales: foodSales, today: now)

@@ -154,32 +154,6 @@ struct AttachmentButton: View {
     }
 }
 
-struct TaskProgressRing: View {
-    let summary: PlannerDaySummary
-    var size: CGFloat = 26
-
-    var body: some View {
-        let color = summary.remainingCount == 0 ? Color.green : Color.accentColor
-        let fraction = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
-        ZStack {
-            Circle().stroke(color.opacity(0.16), lineWidth: size * 0.11)
-            Circle().trim(from: 0, to: fraction)
-                .stroke(color.gradient, style: StrokeStyle(lineWidth: size * 0.11, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if summary.remainingCount == 0 {
-                Image(systemName: "checkmark").font(.system(size: size * 0.42, weight: .bold))
-            } else if size >= 40 {
-                Text("\(Int((fraction * 100).rounded()))%")
-                    .font(.system(size: size * 0.24, weight: .bold, design: .rounded))
-                    .contentTransition(.numericText())
-            }
-        }
-        .foregroundStyle(color)
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
 struct DiaryLoadStatus: View {
     let vm: AppViewModel
     let day: CalendarDay

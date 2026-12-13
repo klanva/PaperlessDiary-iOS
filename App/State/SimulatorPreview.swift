@@ -58,8 +58,7 @@ extension AppViewModel {
                 dateCreation: today.addingDays(-n).ruShortString + " 12:15:00", productName: "Комплексный обед", quantity: "1", sum: String(125 + n * 5))
         }
         selectedDiaryDate = date
-        scheduleDay = date
-        plannerDay = date
+        diaryViewMode = .day
         await rebuildHomeworkAndSchedule()
         if let task = plan(on: date)?.tasks.first {
             preferences.plannerCompletedMap = [demo.educationId: [task.id]]

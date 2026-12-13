@@ -5,9 +5,8 @@ import DiaryCore
 
 public enum DiaryTabID: String, CaseIterable, Codable, Identifiable, Sendable {
     case diary = "diary"
-    case planner = "planner"
-    case grades = "grades"
     case schedule = "schedule"
+    case grades = "grades"
     case food = "food"
 
     public var id: String { rawValue }
@@ -15,9 +14,8 @@ public enum DiaryTabID: String, CaseIterable, Codable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .diary: return "Дневник"
-        case .planner: return "План"
-        case .grades: return "Оценки"
         case .schedule: return "Уроки"
+        case .grades: return "Оценки"
         case .food: return "Питание"
         }
     }
@@ -25,10 +23,9 @@ public enum DiaryTabID: String, CaseIterable, Codable, Identifiable, Sendable {
     public var systemImage: String {
         switch self {
         case .diary: return "book.closed"
-        case .planner: return "checklist"
-        case .grades: return "chart.xyaxis.line"
         case .schedule: return "clock"
-        case .food: return "creditcard"
+        case .grades: return "chart.bar"
+        case .food: return "fork.knife"
         }
     }
 
@@ -157,7 +154,7 @@ public final class DiaryPreferences {
     public var visiblePrimaryTabs: [DiaryTabID] {
         didSet {
             let raw = visiblePrimaryTabs.map(\.rawValue)
-            defaults.set(raw, forKey: "visiblePrimaryTabsV2")
+            defaults.set(raw, forKey: "visiblePrimaryTabsV3")
         }
     }
     public var plannerCompletedMap: [Int: Set<String>] {
@@ -205,7 +202,7 @@ public final class DiaryPreferences {
         self.showLiveLessonAccessory = defaults.object(forKey: "showLiveLessonAccessory") as? Bool ?? true
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")
 
-        if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabsV2") {
+        if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabsV3") ?? defaults.stringArray(forKey: "visiblePrimaryTabsV2") {
             let parsed = rawTabs.compactMap(DiaryTabID.init(rawValue:))
             var ordered = parsed.contains(.diary) ? parsed : ([.diary] + parsed)
             if ordered.isEmpty { ordered = DiaryTabID.allCases }

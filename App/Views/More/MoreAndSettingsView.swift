@@ -229,7 +229,7 @@ struct MoreAndSettingsView: View {
                     }
                     .padding(.vertical, 4)
 
-                    Picker("Выполненные в плане", selection: $prefs.completedTaskBehavior) {
+                    Picker("Выполненные задания", selection: $prefs.completedTaskBehavior) {
                         ForEach(CompletedTaskBehavior.allCases) { b in
                             Text(b.title).tag(b)
                         }
@@ -419,9 +419,8 @@ struct MoreAndSettingsView: View {
     private func hiddenDestinationView(_ tab: DiaryTabID) -> some View {
         switch tab {
         case .diary: DiaryTabView(vm: vm, embedInNavigationStack: false)
-        case .planner: HomeworkPlannerView(vm: vm, embedInNavigationStack: false, isModal: false)
-        case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
         case .schedule: ScheduleTabView(vm: vm, embedInNavigationStack: false)
+        case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
         case .food: FoodTabView(vm: vm, embedInNavigationStack: false)
         }
     }

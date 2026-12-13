@@ -11,7 +11,7 @@ struct ScheduleTabView: View {
     @Namespace private var lessons
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var date: CalendarDay { vm.scheduleDay ?? vm.today }
+    private var date: CalendarDay { vm.selectedDiaryDate }
     private var currentSlots: [ScheduleSlot] { vm.slots(on: date) }
 
     var body: some View {
@@ -162,7 +162,7 @@ struct ScheduleTabView: View {
     private func select(_ day: CalendarDay) {
         guard vm.selectableDates.contains(day) else { return }
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-            vm.scheduleDay = day
+            vm.selectedDiaryDate = day
         }
         Task { await vm.ensureWeek(day) }
     }

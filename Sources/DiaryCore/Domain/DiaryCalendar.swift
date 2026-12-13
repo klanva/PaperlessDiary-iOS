@@ -6,6 +6,7 @@ public struct DiaryCalendar: Sendable {
     public let sections: [HomeworkDaySection]
     public let days: [CalendarDay: HomeworkDaySection]
     public let plan: [CalendarDay: PlannerDaySummary]
+    private let nextSchoolDays: [CalendarDay: CalendarDay]
 
     public init(lessons: [HomeworkLessonDTO], timetable: [TimetableItem], periods: [PeriodItemDTO],
                 range: ClosedRange<CalendarDay>, educationId: Int, transfer: Bool) {
@@ -18,6 +19,36 @@ public struct DiaryCalendar: Sendable {
         self.sections = sections
         self.days = Dictionary(uniqueKeysWithValues: sections.map { ($0.date, $0) })
         self.plan = Dictionary(uniqueKeysWithValues: summaries.map { ($0.date, $0) })
+        var next: CalendarDay?
+        var following: [CalendarDay: CalendarDay] = [:]
+        for section in sections.reversed() {
+            following[section.date] = next
+            if !section.items.isEmpty { next = section.date }
+        }
+        self.nextSchoolDays = following
+    }
+
+    public func preparationDay(after day: CalendarDay) -> CalendarDay {
+        if let next = nextSchoolDays[day] { return next }
+        if days[day] == nil, let section = sections.first(where: { $0.date > day && !$0.items.isEmpty }) {
+            return section.date
+        }
+        // A holiday can extend past the downloaded range. Jump over the entire break,
+        // then use the known weekday pattern instead of pointing the widget into it.
+        var candidate = day.addingDays(1)
+        var fallback: CalendarDay?
+        var checked = 0
+        while checked < 7 {
+            if let holiday = schedule.holidays.first(where: { $0.contains(candidate) }) {
+                candidate = holiday.upperBound.addingDays(1)
+                continue
+            }
+            if !schedule.slots(on: candidate).isEmpty { return candidate }
+            if fallback == nil, candidate.isoWeekday <= 5 { fallback = candidate }
+            checked += 1
+            candidate = candidate.addingDays(1)
+        }
+        return fallback ?? candidate
     }
 
     public func summary(on date: CalendarDay, completed: Set<String>) -> PlannerDaySummary? {

@@ -33,7 +33,6 @@ struct HomeworkPlannerView: View {
                     vm.plannerDay = date
                     if mode == .week && sameWeek { mode = .day }
                 }
-                Task { await vm.ensureWeek(date) }
             })
             DiaryLoadStatus(vm: vm, day: day)
             List {
@@ -91,6 +90,7 @@ struct HomeworkPlannerView: View {
             if embedInNavigationStack { StudentHeaderToolbar(vm: vm, tab: .planner) }
         }
         .onChange(of: mode) { _, _ in vm.haptics.trigger(.navigation) }
+        .task(id: day) { await vm.ensureWeek(day) }
     }
 
     private func progress(_ summary: PlannerDaySummary) -> some View {

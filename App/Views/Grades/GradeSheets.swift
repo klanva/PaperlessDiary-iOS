@@ -83,6 +83,7 @@ struct GradeCalculatorSheet: View {
                                         .frame(height: 36)
                                 }
                                 .adaptiveGlassButton(prominent: false)
+                                .accessibilityIdentifier("forecast.add.\(val)")
                             }
                         }
                     }

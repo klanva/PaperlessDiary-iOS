@@ -53,6 +53,9 @@ struct PaperlessDiaryApp: App {
     var body: some Scene {
         WindowGroup {
             RootContainerView(vm: vm)
+#if targetEnvironment(simulator)
+                .preferredColorScheme(ProcessInfo.processInfo.environment["DIARY_PREVIEW"] == "live" ? .dark : nil)
+#endif
                 .environment(vm)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .task {

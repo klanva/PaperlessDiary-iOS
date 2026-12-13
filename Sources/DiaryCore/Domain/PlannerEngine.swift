@@ -59,6 +59,11 @@ public struct PlannerDaySummary: Identifiable, Hashable, Sendable {
 
     public var completedCount: Int { max(0, totalCount - remainingCount) }
 
+    public func tasks(for card: HomeworkDayCard) -> [PlannerTaskItem] {
+        guard !card.isPlaceholder else { return [] }
+        return tasks.filter { $0.lessonOrder == card.order && $0.subject == card.subject }
+    }
+
     public func displaying(_ behavior: CompletedTaskBehavior) -> Self {
         let visible: [PlannerTaskItem]
         switch behavior {

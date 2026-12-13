@@ -64,6 +64,12 @@ final class DiaryUITests: XCTestCase {
         lesson.tap()
         XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 5))
         capture("07-lesson")
+        let outstanding = app.buttons["Отметить выполненным"].firstMatch
+        XCTAssertTrue(outstanding.waitForExistence(timeout: 5))
+        outstanding.tap()
+        XCTAssertTrue(app.buttons["Вернуть все в план"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Готово"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Вернуть в план, Алгебра"].firstMatch.waitForExistence(timeout: 5))
     }
 
     func testSwitchFromGradesToScheduleAndBack() {
@@ -77,6 +83,19 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 6))
     }
 
+    func testActiveLessonInDarkMode() throws {
+        let time = Calendar.current.dateComponents(in: TimeZone(identifier: "Europe/Moscow")!, from: Date())
+        let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+        try XCTSkipIf(minute < 2 || minute > 1437, "A lesson crossing midnight is outside the school day")
+        launch("live")
+        let accessory = app.buttons["lesson.accessory"].firstMatch
+        XCTAssertTrue(accessory.waitForExistence(timeout: 12))
+        capture("16-live-diary")
+        accessory.tap()
+        XCTAssertTrue(app.buttons["Вывести на экран блокировки"].firstMatch.waitForExistence(timeout: 6))
+        capture("17-live-schedule")
+    }
+
     func testFoodWallet() {
         launch("diary")
         XCTAssertTrue(app.tabBars.buttons["Питание"].firstMatch.waitForExistence(timeout: 12))
@@ -86,7 +105,19 @@ final class DiaryUITests: XCTestCase {
         capture("10-food")
         transfer.tap()
         XCTAssertTrue(app.buttons["Отмена"].firstMatch.waitForExistence(timeout: 6))
+        let review = app.buttons["transfer.review"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertFalse(review.isEnabled)
+        app.buttons["100 ₽"].firstMatch.tap()
+        XCTAssertTrue(review.isEnabled)
         capture("11-transfer")
+        review.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "100 ₽")).firstMatch.exists)
+        alert.buttons["Отмена"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(review.isEnabled)
     }
 
     func testProfileAndCalendar() {
@@ -100,5 +131,24 @@ final class DiaryUITests: XCTestCase {
         app.buttons["diary.calendar"].tap()
         XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 6))
         capture("13-calendar")
+    }
+
+    func testSubjectAndGradeForecast() {
+        launch("grades")
+        let algebra = app.buttons["grades.subject.Алгебра"].firstMatch
+        XCTAssertTrue(algebra.waitForExistence(timeout: 12))
+        algebra.tap()
+        let calculator = app.buttons["Калькулятор"].firstMatch
+        XCTAssertTrue(calculator.waitForExistence(timeout: 6))
+        capture("14-subject")
+        calculator.tap()
+        let add = app.buttons["forecast.add.5"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        add.tap()
+        let reset = app.buttons["Сброс"].firstMatch
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        capture("15-forecast")
+        reset.tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
     }
 }

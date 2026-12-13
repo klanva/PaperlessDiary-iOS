@@ -1,6 +1,5 @@
 import SwiftUI
 import DiaryCore
-import QuickLook
 
 struct MainTabView: View {
     @Bindable var vm: AppViewModel
@@ -91,7 +90,6 @@ struct MainTabView: View {
         }
         .animation(.spring(duration: 0.28), value: vm.copyToastText)
         .animation(.spring(duration: 0.28), value: vm.globalBannerError)
-        .quickLookPreview($vm.downloadedPreviewURL)
         .sheet(item: $vm.presentedTab) { tab in
             NavigationStack {
                 Group {
@@ -121,14 +119,6 @@ struct MainTabView: View {
                     sourceID: "profile_\(vm.activeTab.rawValue)",
                     in: profileMorphNamespace
                 )
-        }
-        .alert("Вложение", isPresented: Binding(
-            get: { vm.attachmentError != nil },
-            set: { if !$0 { vm.attachmentError = nil } }
-        )) {
-            Button("ОК", role: .cancel) { vm.attachmentError = nil }
-        } message: {
-            Text(vm.attachmentError ?? "")
         }
         .onChange(of: prefs.visiblePrimaryTabs) { _, newTabs in
             if !newTabs.contains(vm.activeTab) {

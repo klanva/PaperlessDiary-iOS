@@ -7,6 +7,11 @@ struct LessonDetailSheetContext: Identifiable, Hashable {
     let sectionDate: CalendarDay
     let startTime: String?
     let endTime: String?
+
+    func detents(for size: DynamicTypeSize) -> Set<PresentationDetent> {
+        if size >= .xxLarge || card.tasks.count > 1 || (!card.isPlaceholder && !card.estimates.isEmpty) { return [.large] }
+        return [.medium, .large]
+    }
 }
 
 /// Apple Calendar / Things 3-inspired full lesson sheet launched via iOS 26 zoom morphing
@@ -20,7 +25,7 @@ struct LessonDetailSheet: View {
     private var card: HomeworkDayCard { context.card }
     @Environment(\.dynamicTypeSize) private var typeSize
     private var tasks: [PlannerTaskItem] {
-        vm.plan(on: context.sectionDate)?.tasks.filter { $0.subject == card.subject } ?? []
+        vm.plan(on: context.sectionDate)?.tasks(for: card) ?? []
     }
     private var isDone: Bool { vm.isDiaryCardCompleted(card, on: context.sectionDate) }
 
@@ -48,16 +53,17 @@ struct LessonDetailSheet: View {
                                 .font(.title3.bold())
                                 .lineLimit(2)
 
-                            HStack(spacing: 6) {
-                                Text("\(context.sectionDate.ruWeekdayName), \(context.sectionDate.ruShortDateTitle)")
+                            let date = "\(context.sectionDate.ruWeekdayName), \(context.sectionDate.ruShortDateTitle)"
+                            Group {
                                 if let start = context.startTime, !start.isEmpty {
-                                    let end = context.endTime ?? ""
-                                    Text("·")
-                                    Text(end.isEmpty ? start : "\(start)–\(end)")
-                                        .monospacedDigit()
-                                }
+                                    let time = start + (context.endTime.map { "–" + $0 } ?? "")
+                                    ViewThatFits(in: .horizontal) {
+                                        Text("\(date) · \(time)").fixedSize()
+                                        VStack(alignment: .leading, spacing: 2) { Text(date); Text(time) }
+                                    }
+                                } else { Text(date) }
                             }
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         }
 
@@ -205,6 +211,7 @@ struct LessonDetailSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 12, for: .scrollContent)
             .adaptiveSoftScrollEdge(.vertical)
             .navigationTitle(card.order > 0 && card.order < 99 ? "Урок \(card.order)" : "Урок")
             .navigationBarTitleDisplayMode(.inline)

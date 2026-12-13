@@ -534,6 +534,7 @@ private struct LiveLessonAccessoryContent: View {
                 .padding(.vertical, 8)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("lesson.accessory")
         }
     }
 }

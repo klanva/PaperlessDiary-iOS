@@ -245,7 +245,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
                 URLQueryItem(name: "p_datetime_to", value: "\(toDay.ruShortString) 23:59:59"),
                 URLQueryItem(name: "p_educations[]", value: String(educationId))
             ],
-            maxPages: 20
+            maxPages: 150
         )
     }
 
@@ -345,6 +345,8 @@ public final class DiaryAPIClient: @unchecked Sendable {
             body: body
         )
         let env = try decoder.decode(FoodAccountsEnvelope.self, from: data)
+        try FoodTransfer.checkStatus(code: env.errorCode, message: env.errorMessage)
+        try FoodTransfer.checkStatus(code: env.data?.errorCode, message: env.data?.errorMessage)
         return env.resolvedAccounts
     }
 
@@ -363,6 +365,8 @@ public final class DiaryAPIClient: @unchecked Sendable {
             body: body
         )
         let env = try decoder.decode(FoodSalesEnvelope.self, from: data)
+        try FoodTransfer.checkStatus(code: env.errorCode, message: env.errorMessage)
+        try FoodTransfer.checkStatus(code: env.data?.errorCode, message: env.data?.errorMessage)
         return env.resolvedSales
     }
 
@@ -459,19 +463,10 @@ public final class DiaryAPIClient: @unchecked Sendable {
         queryItems: [URLQueryItem],
         maxPages: Int = 15
     ) async throws -> [T] {
-        let firstQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: "1")]
-        let firstEnv: MainResponse<T> = try await getJournalJSON(path: path, queryItems: firstQuery)
-        var allItems = firstEnv.data.items
-        let totalPages = min(maxPages, max(1, firstEnv.data.last ?? firstEnv.data.totalPages ?? 1))
-        guard totalPages > 1 else { return allItems }
-
-        for page in 2...totalPages {
-            let pageQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: String(page))]
-            let env: MainResponse<T> = try await getJournalJSON(path: path, queryItems: pageQuery)
-            if env.data.items.isEmpty { break }
-            allItems.append(contentsOf: env.data.items)
+        let base = queryItems.filter { $0.name != "p_page" }
+        return try await Self.allPages(maxPages: maxPages) { page in
+            try await self.getJournalJSON(path: path, queryItems: base + [URLQueryItem(name: "p_page", value: String(page))])
         }
-        return allItems
     }
 
     private func getRootAllPages<T: Decodable & Sendable>(
@@ -479,19 +474,29 @@ public final class DiaryAPIClient: @unchecked Sendable {
         queryItems: [URLQueryItem],
         maxPages: Int = 10
     ) async throws -> [T] {
-        let firstQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: "1")]
-        let firstEnv: MainResponse<T> = try await getRootJSON(path: path, queryItems: firstQuery)
-        var allItems = firstEnv.data.items
-        let totalPages = min(maxPages, max(1, firstEnv.data.last ?? firstEnv.data.totalPages ?? 1))
-        guard totalPages > 1 else { return allItems }
-
-        for page in 2...totalPages {
-            let pageQuery = queryItems.filter { $0.name != "p_page" } + [URLQueryItem(name: "p_page", value: String(page))]
-            let env: MainResponse<T> = try await getRootJSON(path: path, queryItems: pageQuery)
-            if env.data.items.isEmpty { break }
-            allItems.append(contentsOf: env.data.items)
+        let base = queryItems.filter { $0.name != "p_page" }
+        return try await Self.allPages(maxPages: maxPages) { page in
+            try await self.getRootJSON(path: path, queryItems: base + [URLQueryItem(name: "p_page", value: String(page))])
         }
-        return allItems
+    }
+
+    /// Incomplete refreshes must never replace an entire cached date interval.
+    static func allPages<T: Decodable & Sendable>(maxPages: Int, fetch: (Int) async throws -> MainResponse<T>) async throws -> [T] {
+        var items: [T] = []
+        var page = 1, last = 1, expected = 0
+        let incomplete = DiaryAPIError.serverMessage("Школа вернула неполные данные. Попробуйте обновить ещё раз.")
+        while page <= last {
+            try Task.checkCancellation()
+            let result = try await fetch(page).data
+            last = max(last, result.last ?? 0, result.totalPages ?? 0, result.next ?? 0)
+            if let count = result.totalItems { expected = count }
+            guard last <= maxPages, result.current == nil || result.current == page || (page == 1 && result.items.isEmpty),
+                  !result.items.isEmpty || (page == 1 && last == 1) else { throw incomplete }
+            items.append(contentsOf: result.items)
+            page += 1
+        }
+        guard items.count >= expected else { throw incomplete }
+        return items
     }
 
     private func getJournalJSON<T: Decodable & Sendable>(path: String, queryItems: [URLQueryItem]) async throws -> T {

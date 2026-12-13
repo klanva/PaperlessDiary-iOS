@@ -71,7 +71,9 @@ public final class AppViewModel {
     public private(set) var calendar: DiaryCalendar?
     public var diarySections: [HomeworkDaySection] { calendar?.sections ?? [] }
     public private(set) var today = CalendarDay.today
-    public var preparationDay: CalendarDay { PlannerEngine.preparationDay(today: today, sections: diarySections) }
+    public var preparationDay: CalendarDay {
+        calendar?.preparationDay(after: today) ?? PlannerEngine.preparationDay(today: today, sections: [])
+    }
     public var plannerDay: CalendarDay?
     public var scheduleDay: CalendarDay?
     public var diaryError: String?
@@ -121,21 +123,28 @@ public final class AppViewModel {
                 Task { await updateSchoolDay() }
                 return
             }
+            if let latestSnapshot, liveActivity.isActive {
+                await liveActivity.syncActiveIfRunning(snapshot: latestSnapshot)
+            }
         }
     }
 
     // Food & Turnstile
     public var foodAccounts: [FoodAccountDTO] = []
-    public var foodSales: [FoodSaleDTO] = []
+    public var foodSales: [FoodSaleDTO] = [] {
+        didSet { foodSpending = FoodSpending(sales: foodSales, today: today) }
+    }
+    public private(set) var foodSpending = FoodSpending(sales: [], today: .today)
+    var hasCurrentBalance = false
+    public var canTransfer: Bool { hasCurrentBalance && !isTransferring && !isLoadingFood && foodError == nil }
+    public private(set) var salesUnavailable = false
     public var gatewayEvents: [GatewayItemDTO] = []
     public var isLoadingFood = false
     public var foodError: String?
     public var isTransferring = false
 
     // Attachment preview & toast
-    public var downloadedPreviewURL: URL?
-    public var isDownloadingAttachment = false
-    public var attachmentError: String?
+    public private(set) var isDownloadingAttachment = false
     public var copyToastText: String?
 
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -289,8 +298,6 @@ public final class AppViewModel {
         pendingSpotlightReindex = false
         horizonUpdate?.cancel()
         dismissCopyToastImmediately()
-        downloadedPreviewURL = nil
-        attachmentError = nil
         isDownloadingAttachment = false
         latestSnapshot = nil
         calendar = nil
@@ -310,6 +317,8 @@ public final class AppViewModel {
         studiedSubjects = []
         subjectHistoryLessons = []
         foodAccounts = []
+        hasCurrentBalance = false
+        salesUnavailable = false
         foodSales = []
         gatewayEvents = []
         foodError = nil
@@ -404,7 +413,7 @@ public final class AppViewModel {
             studiedSubjects = saved.subjects
             schoolPeriods = saved.periods
             foodAccounts = saved.accounts
-            foodSales = saved.sales
+            foodSales = saved.sales.filter { !$0.isRemoved }
             gatewayEvents = saved.events
             if let period = Self.pickCurrentPeriod(from: periods) {
                 let mode = GradesSelectionMode.period(period)
@@ -514,7 +523,7 @@ public final class AppViewModel {
 
     private func plannerKeys(for card: HomeworkDayCard, on date: CalendarDay) -> [String] {
         guard !card.isPlaceholder else { return [] }
-        return calendar?.plan[date]?.tasks.filter { $0.subject == card.subject }.map(\.id) ?? []
+        return calendar?.plan[date]?.tasks(for: card).map(\.id) ?? []
     }
 
     public func toggleLiveLessonActivity() async {
@@ -668,14 +677,16 @@ public final class AppViewModel {
         await lessons
     }
 
-    private func loadLessons(in range: ClosedRange<CalendarDay>) async {
+    private func loadLessons(in range: ClosedRange<CalendarDay>, extending: Bool = false) async {
         guard let profile = selectedStudent else { return }
         let request = UUID()
         diaryID = request
         isLoadingDiary = true
         diaryError = nil
         defer { if request == diaryID { isLoadingDiary = false } }
-        let query = range.lowerBound.addingDays(-21)...range.upperBound.addingDays(7)
+        let first = extending && range.lowerBound == diaryRangeStart ? diaryRangeEnd : range.lowerBound
+        let last = extending && range.upperBound == diaryRangeEnd ? diaryRangeStart : range.upperBound
+        let query = first.addingDays(-21)...last.addingDays(7)
         do {
             let fetched = try await api.fetchLessons(educationId: profile.educationId, fromDay: query.lowerBound, toDay: query.upperBound)
             guard request == diaryID, !Task.isCancelled else { return }
@@ -718,6 +729,8 @@ public final class AppViewModel {
         plannerDay = nil
         scheduleDay = nil
         today = now
+        hasCurrentBalance = false
+        foodSpending = FoodSpending(sales: foodSales, today: now)
         guard isAuthenticated, selectedStudent != nil else { return }
         let span = preferences.diaryHorizonDays
         diaryRangeStart = min(now.addingDays(-span), selectedDiaryDate.weekStart)
@@ -733,7 +746,7 @@ public final class AppViewModel {
         if start < diaryRangeStart || end > diaryRangeEnd {
             let lo = min(start.addingDays(-7), diaryRangeStart)
             let hi = max(end.addingDays(7), diaryRangeEnd)
-            await loadLessons(in: lo...hi)
+            await loadLessons(in: lo...hi, extending: calendar != nil && !rawLessons.isEmpty)
         }
     }
 
@@ -898,16 +911,20 @@ public final class AppViewModel {
         async let gwTask = try? api.fetchGatewayEvents(educationId: profile.educationId, limit: 30)
 
         let (accResult, sales, gw) = await (accTask, salesTask, gwTask)
-        guard request == foodID, !Task.isCancelled else { return }
+        guard request == foodID, !Task.isCancelled,
+              scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
 
         switch accResult {
         case .success(let accs):
             foodAccounts = accs
             foodError = nil
+            hasCurrentBalance = true
         case .failure(let err):
             foodError = err.localizedDescription
+            hasCurrentBalance = false
         }
-        if let sales { foodSales = sales }
+        salesUnavailable = sales == nil
+        if let sales { foodSales = sales.filter { !$0.isRemoved } }
         if let gw { gatewayEvents = gw }
         if case .success(let accs) = accResult { await cache.saveFoodAccounts(accs, educationId: profile.educationId) }
         if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
@@ -916,7 +933,7 @@ public final class AppViewModel {
 
     public func refreshFoodNow() async {
         guard let profile = selectedStudent else { return }
-        guard !isLoadingFood else { return }
+        guard !isLoadingFood, !isTransferring else { return }
         await loadFoodAndGateway(for: profile, ticket: scopeGuard.epoch)
         haptics.trigger(.refreshSnap)
     }
@@ -925,19 +942,21 @@ public final class AppViewModel {
         guard let profile = selectedStudent else {
             throw DiaryAPIError.serverMessage("Ученик не выбран")
         }
-        guard !isTransferring, !isLoadingFood, foodError == nil else {
+        guard canTransfer else {
             throw DiaryAPIError.serverMessage("Дождитесь обновления баланса.")
         }
         try FoodTransfer.validate(from: fromId, to: toId, amount: amount, accounts: foodAccounts)
         let ticket = scopeGuard.epoch
         isTransferring = true
+        hasCurrentBalance = false
         defer { isTransferring = false }
-        try await api.transferBetweenFoodWallets(
-            regId: profile.regId,
-            fromAccountId: fromId,
-            toAccountId: toId,
-            amount: amount
-        )
+        do {
+            try await api.transferBetweenFoodWallets(regId: profile.regId, fromAccountId: fromId,
+                                                    toAccountId: toId, amount: amount)
+        } catch {
+            await loadFoodAndGateway(for: profile, ticket: ticket)
+            throw error
+        }
         guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
         haptics.trigger(.success)
         showToast("Перевод выполнен")
@@ -950,37 +969,33 @@ public final class AppViewModel {
         FileManager.default.temporaryDirectory.appendingPathComponent("DiaryAttachments", isDirectory: true)
     }
 
-    public func openAttachment(_ file: AttachmentFileDTO) async {
+    public func downloadAttachment(_ file: AttachmentFileDTO) async throws -> URL {
         guard let uuid = file.uuid, !uuid.isEmpty else {
-            attachmentError = "Отсутствует идентификатор вложения"
-            return
+            throw DiaryAPIError.serverMessage("Отсутствует идентификатор вложения")
         }
+        try Task.checkCancellation()
         let request = UUID()
         attachmentID = request
         haptics.trigger(.tap)
         isDownloadingAttachment = true
-        attachmentError = nil
         defer { if request == attachmentID { isDownloadingAttachment = false } }
 
+        let (data, suggested) = try await api.downloadAttachment(uuid: uuid)
+        guard request == attachmentID, !Task.isCancelled else { throw CancellationError() }
+        let name = (suggested ?? file.displayName).replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = ["", ".", ".."].contains(name) ? "Вложение" : name
+        let tempDir = attachmentsDirectory.appendingPathComponent(request.uuidString, isDirectory: true)
+        let targetURL = tempDir.appendingPathComponent(safeName, isDirectory: false)
         do {
-            let (data, suggested) = try await api.downloadAttachment(uuid: uuid)
-            guard request == attachmentID else { return }
-            let safeName = (suggested ?? file.displayName).replacingOccurrences(of: "/", with: "_")
-            let tempDir = attachmentsDirectory.appendingPathComponent(request.uuidString, isDirectory: true)
-            let targetURL = tempDir.appendingPathComponent(safeName)
             try await Task.detached {
                 try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
                 try data.write(to: targetURL, options: .atomic)
             }.value
-            guard request == attachmentID else {
-                try? FileManager.default.removeItem(at: tempDir)
-                return
-            }
-            downloadedPreviewURL = targetURL
+            guard request == attachmentID, !Task.isCancelled else { throw CancellationError() }
+            return targetURL
         } catch {
-            guard request == attachmentID else { return }
-            haptics.trigger(.warning)
-            attachmentError = error.localizedDescription
+            try? FileManager.default.removeItem(at: tempDir)
+            throw error
         }
     }
 

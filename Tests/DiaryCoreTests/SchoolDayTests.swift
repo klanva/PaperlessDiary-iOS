@@ -82,6 +82,60 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertFalse(result.contains { CalendarDay.parse($0.datetimeFrom) == monday })
     }
 
+    func testDoubleLessonKeepsTopicsGradesAndTasksSeparate() throws {
+        let pair = [1, 2].map { number in
+            HomeworkLessonDTO(number: number, datetimeFrom: "07.12.2026 \(8 + number):00:00", subjectName: "Алгебра",
+                contentName: "Тема \(number)", estimates: [LessonEstimateDTO(estimateValueCode: String(3 + number))],
+                tasks: [HomeworkTaskDTO(taskName: "№ \(number)"), HomeworkTaskDTO(taskName: "Повторить")])
+        }
+        let day = DiaryCalendar(lessons: pair.reversed(), timetable: [], periods: [], range: monday...monday, educationId: 1, transfer: false)
+        let cards = try XCTUnwrap(day.days[monday]?.items)
+        XCTAssertEqual(cards.map(\.lessonTopic), ["Тема 1", "Тема 2"])
+        XCTAssertEqual(cards.map { $0.estimates.first?.displayText }, ["4", "5"])
+        let plan = try XCTUnwrap(day.plan[monday])
+        XCTAssertEqual(plan.totalCount, 3)
+        XCTAssertEqual(plan.tasks(for: cards[0]).map(\.text), ["№ 1", "Повторить"])
+        XCTAssertEqual(plan.tasks(for: cards[1]).map(\.text), ["№ 2"])
+        let next = DiaryCalendar(lessons: pair + [lesson(1, order: 4), lesson(1, order: 2)], timetable: [],
+                                 periods: [], range: monday...monday.addingDays(1), educationId: 1, transfer: true)
+        XCTAssertEqual(next.plan[monday.addingDays(1)]?.tasks.map(\.lessonOrder), [2, 2, 2])
+    }
+
+    func testVacationContinuesPastWidgetHorizon() {
+        let holiday = PeriodItemDTO(identity: IdentityDTO(id: 2), name: "Каникулы", dateFrom: "08.12.2026", dateTo: "01.01.2027")
+        let calendar = DiaryCalendar(lessons: [lesson(0)], timetable: [], periods: [holiday], range: monday...monday.addingDays(7), educationId: 1, transfer: true)
+        XCTAssertEqual(calendar.preview(for: monday, completed: []).due.isoString, "2027-01-04")
+    }
+
+    func testSpendingUsesOneWindowAndIgnoresCancelledSales() {
+        func sale(_ n: Int, _ amount: String, removed: String = "0") -> FoodSaleDTO {
+            FoodSaleDTO(id: "\(n)", accountName: "", accountType: "", dateCreation: monday.addingDays(n).ruShortString,
+                        productName: "Обед", quantity: "1", sum: amount, removed: removed)
+        }
+        let spending = FoodSpending(sales: [sale(-30, "50"), sale(-29, "100,25"), sale(-5, "120", removed: "1"),
+            sale(0, "20,10"), sale(0, "29.65"), sale(1, "345")], today: monday)
+        XCTAssertEqual(spending.days.map(\.id), [monday.addingDays(-29), monday])
+        XCTAssertEqual(spending.total, 150)
+        XCTAssertEqual(spending.average, 50)
+        XCTAssertEqual(spending.days.last?.amount, Decimal(string: "49.75"))
+    }
+
+    func testPaginationRejectsPartialRefresh() async throws {
+        func response(_ page: Int, count: Int) throws -> MainResponse<Int> {
+            let items = count == 0 ? "[]" : "[\(page)]"
+            let body = #"{"data":{"current":\#(page),"total_pages":2,"total_items":2,"items":\#(items)}}"#
+            return try JSONDecoder().decode(MainResponse<Int>.self, from: Data(body.utf8))
+        }
+        let all = try await DiaryAPIClient.allPages(maxPages: 2) { try response($0, count: 1) }
+        XCTAssertEqual(all, [1, 2])
+        for limit in [1, 2] {
+            do {
+                _ = try await DiaryAPIClient.allPages(maxPages: limit) { try response($0, count: $0 == 1 ? 1 : 0) }
+                XCTFail("Missing page must preserve the previously cached interval")
+            } catch DiaryAPIError.serverMessage { }
+        }
+    }
+
     func testThresholdsAndForecast() {
         XCTAssertEqual(GradeThresholds().minForFive, 4.60)
         let high = GradeThresholds(cutoff: 0.80)

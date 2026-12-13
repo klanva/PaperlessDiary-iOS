@@ -58,7 +58,7 @@ public struct SharedDayPreview: Codable, Hashable, Sendable {
 
 extension DiaryCalendar {
     public func preview(for day: CalendarDay, completed: Set<String>) -> SharedDayPreview {
-        let due = PlannerEngine.preparationDay(today: day, sections: sections)
+        let due = preparationDay(after: day)
         let tasks = (plan[due]?.tasks ?? []).map { task in
             SharedHomeworkPreview(id: task.id, subject: task.subject, text: String(task.displayText.prefix(400)),
                                   isCompleted: completed.contains(task.id))
@@ -316,8 +316,7 @@ public enum SharedDiarySnapshotStore {
         return decoded
     }
 
-    /// Exact transition timestamps for `TimelineView(.explicit(...))` so live lesson UI
-    /// switches on the exact second each bell rings with zero background polling.
+    /// Shared boundaries for the app clock and WidgetKit timelines.
     public static func bellBoundaryDates(
         from slots: [SharedLessonSlot],
         now: Date = Date(),

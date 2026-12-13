@@ -11,16 +11,21 @@ extension AppViewModel {
                                   firstName: "Саша", surname: "Орлова")
         selectedStudent = demo
         students = [demo]
-        let date = today.isoWeekday > 5 ? today.weekStart.addingDays(7) : today
+        let live = screen == "live"
+        let date = live ? today : today.weekStart.addingDays(today.isoWeekday > 5 ? 7 : 0)
+        let time = DiaryDates.moscowCalendar.dateComponents([.hour, .minute], from: Date())
+        let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+        let currentStart = min(1394, max(1, minute - 15))
         let names = ["Алгебра", "Русский язык", "Физика", "История", "Геометрия", "Литература"]
         let topics = ["Квадратные уравнения", "Сложные предложения", "Сила трения", "Эпоха Просвещения", "Подобие треугольников", "Поэзия XIX века"]
         let tasks = [["Решить № 415, 418 и 420", "Повторить теорему Виета"], ["Упр. 164. Расставить знаки препинания, подчеркнуть грамматические основы."], ["§ 16, вопросы 1–3"], [], ["Задачи 56 и 58"], ["Выучить стихотворение наизусть"]]
         studiedSubjects = names.enumerated().map { StudiedSubject(id: $0.offset + 1, name: $0.element) }
         for offset in -10...9 {
             let day = date.addingDays(offset)
-            if day.isoWeekday > 5 { continue }
+            if day.isoWeekday > 5 && !(live && day == today) { continue }
             for (idx, name) in names.enumerated() {
-                let start = 540 + 55 * idx
+                let start = (live && day == today ? currentStart : 540) + 55 * idx
+                if start + 45 >= 1440 { break }
                 let work = tasks[idx].map { HomeworkTaskDTO(taskName: $0) }
                 let stamp = day.ruShortString + " "
                 let mark = LessonEstimateDTO(estimateTypeName: "Работа на уроке", estimateValueCode: "5", estimateValueName: "5")
@@ -47,9 +52,10 @@ extension AppViewModel {
         subjectGrades = GradeCalculator.groupBySubject(marks)
         foodAccounts = [FoodAccountDTO(id: "1", accountTypeId: "1", accountTypeName: "Обеды", customerName: "Саша", balanceText: "830,50"),
                         FoodAccountDTO(id: "2", accountTypeId: "2", accountTypeName: "Буфет", customerName: "Саша", balanceText: "225")]
-        for n in [0, 1, 2, 4, 5, 6, 8, 10] {
-            foodSales.append(FoodSaleDTO(id: String(n), accountName: "Обеды", accountType: "1",
-                dateCreation: today.addingDays(-n).ruShortString + " 12:15:00", productName: "Комплексный обед", quantity: "1", sum: String(125 + n * 5)))
+        hasCurrentBalance = true
+        foodSales = [0, 1, 2, 4, 5, 6, 8, 10].map { n in
+            FoodSaleDTO(id: String(n), accountName: "Обеды", accountType: "1",
+                dateCreation: today.addingDays(-n).ruShortString + " 12:15:00", productName: "Комплексный обед", quantity: "1", sum: String(125 + n * 5))
         }
         selectedDiaryDate = date
         scheduleDay = date
@@ -60,6 +66,7 @@ extension AppViewModel {
             publishSystemSnapshot()
         }
         activeTab = DiaryTabID(rawValue: screen) ?? .diary
+        if live { preferences.showLiveLessonAccessory = true }
         showSettingsSheet = screen == "settings"
         isAuthenticated = true
     }

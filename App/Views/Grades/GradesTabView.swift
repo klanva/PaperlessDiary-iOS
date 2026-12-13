@@ -350,6 +350,7 @@ struct GradesTabView: View {
                                     thresholds: thresholds
                                 )
                             }
+                            .accessibilityIdentifier("grades.subject.\(summary.subjectName)")
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button {
                                     vm.haptics.trigger(.tap)

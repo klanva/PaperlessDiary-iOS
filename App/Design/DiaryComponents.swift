@@ -73,11 +73,7 @@ struct TaskResources: View {
                     Link(destination: url) { chip(url.host ?? "Ссылка", icon: "arrow.up.right") }
                 }
                 ForEach(Array(task.files.enumerated()), id: \.offset) { _, file in
-                    Button { Task { await vm.openAttachment(file) } } label: {
-                        chip(file.displayName, icon: "paperclip")
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(vm.isDownloadingAttachment)
+                    AttachmentButton(file: file, vm: vm)
                 }
             }
         }
@@ -94,6 +90,55 @@ struct TaskResources: View {
             .background(Color.accentColor.opacity(0.1), in: Capsule())
             .frame(minHeight: 40)
             .contentShape(Rectangle())
+    }
+}
+
+/// Present Quick Look in the same presentation context as the tapped file, including inside a sheet.
+struct AttachmentButton: View {
+    let file: AttachmentFileDTO
+    let vm: AppViewModel
+    @State private var isLoading = false
+    @State private var preview: URL?
+    @State private var failure: String?
+
+    var body: some View {
+        Button { isLoading = true } label: {
+            HStack(spacing: 6) {
+                if isLoading { ProgressView().controlSize(.small) }
+                else { Image(systemName: "paperclip") }
+                Text(file.displayName).lineLimit(1).truncationMode(.middle)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 11).frame(minHeight: 32)
+            .background(Color.accentColor.opacity(0.1), in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(file.displayName)
+        .accessibilityHint("Открыть вложение")
+        .buttonStyle(.plain)
+        .disabled(isLoading || vm.isDownloadingAttachment)
+        .task(id: isLoading) {
+            guard isLoading else { return }
+            defer { isLoading = false }
+            do { preview = try await vm.downloadAttachment(file) }
+            catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled else { return }
+                vm.haptics.trigger(.warning)
+                failure = error.localizedDescription
+            }
+        }
+        .quickLookPreview($preview)
+        .onChange(of: preview) { previous, current in
+            if let previous, current == nil { try? FileManager.default.removeItem(at: previous.deletingLastPathComponent()) }
+        }
+        .alert("Не удалось открыть вложение", isPresented: Binding(
+            get: { failure != nil }, set: { if !$0 { failure = nil } }
+        )) {
+            Button("Повторить") { isLoading = true }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text(failure ?? "") }
     }
 }
 

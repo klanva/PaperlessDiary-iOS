@@ -199,39 +199,26 @@ public enum HomeworkTransferEngine {
         var count: Int
     }
 
+    private struct LessonKey: Hashable {
+        let subject: String
+        let order: Int
+
+        init(_ name: String, _ id: Int, _ number: Int) {
+            let normalized = normalizeName(name)
+            subject = normalized.isEmpty ? "#\(id)" : normalized
+            order = number > 0 ? number : 99
+        }
+    }
+
     private struct CardAccumulator {
-        let key: String
         let displaySubject: String
         let subjectId: Int?
         var tasks: [HomeworkTaskDTO] = []
-        var seenTaskKeys: Set<String> = []
-        var minOrder: Int = Int.max
         var latestIssuedDate: CalendarDay?
 
-        mutating func add(order: Int, issuedDate: CalendarDay?, tasks newTasks: [HomeworkTaskDTO]) {
-            if order > 0 && order < minOrder {
-                minOrder = order
-            }
-            if let issuedDate, latestIssuedDate == nil || issuedDate > latestIssuedDate! {
-                latestIssuedDate = issuedDate
-            }
-            for task in newTasks {
-                let sig = HomeworkTransferEngine.taskSignature(task)
-                if seenTaskKeys.insert(sig).inserted {
-                    tasks.append(task)
-                }
-            }
-        }
-
-        func toCard() -> HomeworkDayCard {
-            HomeworkDayCard(
-                subject: displaySubject,
-                subjectId: subjectId,
-                tasks: tasks,
-                order: minOrder == Int.max ? 99 : minOrder,
-                issuedDate: latestIssuedDate,
-                isPlaceholder: false
-            )
+        init(_ name: String, _ id: Int) {
+            displaySubject = name.isEmpty ? "#\(id)" : name
+            subjectId = id > 0 ? id : nil
         }
     }
 
@@ -464,32 +451,25 @@ public enum HomeworkTransferEngine {
         lessons: [HomeworkLessonDTO], index: LessonScheduleIndex,
         startDate: CalendarDay, endDate: CalendarDay, transferToNextLesson: Bool
     ) -> [HomeworkDaySection] {
-        var estimatesByDateAndSubject: [CalendarDay: [String: [LessonEstimateDTO]]] = [:]
-        var topicByDateAndSubject: [CalendarDay: [String: String]] = [:]
-
-        for lesson in lessons {
-            guard let day = CalendarDay.parse(lesson.datetimeFrom) else { continue }
-            let subjId = lesson.subjectId ?? 0
-            let subjName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = canonicalCardKey(subjectId: subjId, subjectName: subjName)
-            if let est = lesson.estimates, !est.isEmpty {
-                estimatesByDateAndSubject[day, default: [:]][key, default: []].append(contentsOf: est)
-            }
-            if let topic = lesson.contentName?.trimmingCharacters(in: .whitespacesAndNewlines), !topic.isEmpty {
-                topicByDateAndSubject[day, default: [:]][key] = topic
-            }
-        }
-
-        var byTargetDate: [CalendarDay: [String: CardAccumulator]] = [:]
+        var estimates: [CalendarDay: [LessonKey: [LessonEstimateDTO]]] = [:]
+        var topics: [CalendarDay: [LessonKey: String]] = [:]
+        var byTargetDate: [CalendarDay: [LessonKey: CardAccumulator]] = [:]
 
         for lesson in lessons {
             guard let issuedDate = CalendarDay.parse(lesson.datetimeFrom) else { continue }
-            let meaningful = extractMeaningfulTasks(lesson.tasks)
-            if meaningful.isEmpty { continue }
-
             let subjectId = lesson.subjectId ?? 0
             let subjectName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if subjectName.isEmpty && subjectId <= 0 { continue }
+
+            let source = LessonKey(subjectName, subjectId, lesson.number ?? 0)
+            if let values = lesson.estimates, !values.isEmpty {
+                estimates[issuedDate, default: [:]][source, default: []].append(contentsOf: values)
+            }
+            if let topic = lesson.contentName?.trimmingCharacters(in: .whitespacesAndNewlines), !topic.isEmpty {
+                topics[issuedDate, default: [:]][source] = topic
+            }
+            let meaningful = extractMeaningfulTasks(lesson.tasks)
+            if meaningful.isEmpty || issuedDate > endDate { continue }
 
             let target: TargetLessonResolution
             if transferToNextLesson {
@@ -500,75 +480,35 @@ public enum HomeworkTransferEngine {
 
             guard target.date >= startDate && target.date <= endDate else { continue }
 
-            let cardKey = canonicalCardKey(subjectId: subjectId, subjectName: subjectName)
-            var dayCards = byTargetDate[target.date] ?? [:]
-            var acc = dayCards[cardKey] ?? CardAccumulator(
-                key: cardKey,
-                displaySubject: subjectName.isEmpty ? "#\(subjectId)" : subjectName,
-                subjectId: subjectId > 0 ? subjectId : nil
-            )
-            acc.add(order: target.lessonNumber, issuedDate: issuedDate, tasks: meaningful)
-            dayCards[cardKey] = acc
-            byTargetDate[target.date] = dayCards
+            let slot = index.slots(on: target.date).first {
+                $0.number == target.lessonNumber && ($0.normName == source.subject || (subjectId > 0 && $0.subjectId == subjectId))
+            }
+            let name = slot?.subjectName ?? subjectName
+            let id = slot?.subjectId ?? subjectId
+            let key = LessonKey(name, id, target.lessonNumber)
+            var acc = byTargetDate[target.date]?[key] ?? CardAccumulator(name, id)
+            acc.latestIssuedDate = max(acc.latestIssuedDate ?? issuedDate, issuedDate)
+            acc.tasks.append(contentsOf: meaningful)
+            byTargetDate[target.date, default: [:]][key] = acc
         }
 
         var sections: [HomeworkDaySection] = []
         var cur = startDate
         while cur <= endDate {
-            let dayAccs = byTargetDate[cur] ?? [:]
-            var cards = dayAccs.values.map { $0.toCard() }
-
-            let schedule = index.slots(on: cur)
-
-            var minOrderBySubject: [String: Int] = [:]
-            var displayBySubject: [String: (name: String, id: Int?)] = [:]
-            for s in schedule where !s.normName.isEmpty {
-                let ord = s.number > 0 ? s.number : 99
-                minOrderBySubject[s.normName] = min(minOrderBySubject[s.normName] ?? Int.max, ord)
-                if displayBySubject[s.normName] == nil {
-                    displayBySubject[s.normName] = (s.subjectName, s.subjectId > 0 ? s.subjectId : nil)
-                }
+            var dayAccs = byTargetDate[cur] ?? [:]
+            for slot in index.slots(on: cur) {
+                let key = LessonKey(slot.subjectName, slot.subjectId, slot.number)
+                if dayAccs[key] == nil { dayAccs[key] = CardAccumulator(slot.subjectName, slot.subjectId) }
             }
-
-            var updatedCards: [HomeworkDayCard] = []
-            var seenNorms: Set<String> = []
-            for c in cards {
-                seenNorms.insert(c.normalizedSubject)
-                let ord = minOrderBySubject[c.normalizedSubject] ?? c.order
-                let key = canonicalCardKey(subjectId: c.subjectId ?? 0, subjectName: c.subject)
-                let est = estimatesByDateAndSubject[cur]?[key] ?? []
-                let topic = topicByDateAndSubject[cur]?[key]
-                updatedCards.append(HomeworkDayCard(
-                    subject: c.subject,
-                    subjectId: c.subjectId,
-                    tasks: c.tasks,
-                    estimates: est,
-                    lessonTopic: topic,
-                    order: ord,
-                    issuedDate: c.issuedDate,
-                    isPlaceholder: false
-                ))
+            // The portal can repeat the same homework on both periods of a double lesson.
+            var seen: [String: Set<String>] = [:]
+            let ordered = dayAccs.sorted { ($0.key.order, $0.key.subject) < ($1.key.order, $1.key.subject) }
+            let cards = ordered.map { key, acc in
+                let tasks = acc.tasks.filter { seen[key.subject, default: []].insert(taskSignature($0)).inserted }
+                return HomeworkDayCard(subject: acc.displaySubject, subjectId: acc.subjectId, tasks: tasks,
+                    estimates: estimates[cur]?[key] ?? [], lessonTopic: topics[cur]?[key], order: key.order,
+                    issuedDate: tasks.isEmpty ? nil : acc.latestIssuedDate, isPlaceholder: tasks.isEmpty)
             }
-
-            for (norm, ord) in minOrderBySubject where !seenNorms.contains(norm) {
-                guard let info = displayBySubject[norm] else { continue }
-                let key = canonicalCardKey(subjectId: info.id ?? 0, subjectName: info.name)
-                let est = estimatesByDateAndSubject[cur]?[key] ?? []
-                let topic = topicByDateAndSubject[cur]?[key]
-                let placeholderTask = HomeworkTaskDTO(taskCode: 0, taskName: noDataText)
-                updatedCards.append(HomeworkDayCard(
-                    subject: info.name,
-                    subjectId: info.id,
-                    tasks: [placeholderTask],
-                    estimates: est,
-                    lessonTopic: topic,
-                    order: ord,
-                    issuedDate: nil,
-                    isPlaceholder: true
-                ))
-            }
-
-            cards = sortDayCards(updatedCards)
             sections.append(HomeworkDaySection(date: cur, items: cards))
             cur = cur.addingDays(1)
         }
@@ -600,11 +540,6 @@ public enum HomeworkTransferEngine {
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .lowercased()
             .replacingOccurrences(of: "ё", with: "е")
-    }
-
-    private static func canonicalCardKey(subjectId: Int, subjectName: String) -> String {
-        let norm = normalizeName(subjectName)
-        return norm.isEmpty ? "id:\(subjectId)" : "name:\(norm)"
     }
 
     private static func sortAndDedupeSlots(_ slots: [ScheduleSlot]) -> [ScheduleSlot] {

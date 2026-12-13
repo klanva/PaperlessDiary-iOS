@@ -2,12 +2,6 @@ import SwiftUI
 import Charts
 import DiaryCore
 
-private struct DailyFoodSpend: Identifiable {
-    let id: String
-    let label: String
-    let amount: Double
-}
-
 /// Apple Wallet-inspired Food & School Turnstile view with rich cobalt pass card,
 /// clear Liquid Glass transfer CTA, categorized purchases, and turnstile timeline.
 struct FoodTabView: View {
@@ -21,39 +15,6 @@ struct FoodTabView: View {
         vm.foodAccounts.reduce(Decimal.zero) { acc, item in
             acc + (item.numericBalance ?? .zero)
         }
-    }
-
-    private var spendingChartData: [DailyFoodSpend] {
-        var totalsByDay: [CalendarDay: Double] = [:]
-        for sale in vm.foodSales {
-            guard let day = CalendarDay.parse(sale.dateCreation),
-                  let amount = parseSaleAmount(sale.sum),
-                  amount > 0 else { continue }
-            totalsByDay[day, default: 0] += amount
-        }
-        let sortedDays = totalsByDay.keys.sorted().suffix(7)
-        return sortedDays.map { day in
-            DailyFoodSpend(
-                id: day.isoString,
-                label: "\(day.day).\(String(format: "%02d", day.month))",
-                amount: totalsByDay[day] ?? 0
-            )
-        }
-    }
-
-    private var spentLast30Days: Double {
-        let cutoff = CalendarDay.today.addingDays(-30)
-        return vm.foodSales.reduce(0.0) { acc, sale in
-            guard let day = CalendarDay.parse(sale.dateCreation), day >= cutoff,
-                  let amount = parseSaleAmount(sale.sum), amount > 0 else { return acc }
-            return acc + amount
-        }
-    }
-
-    private var averagePurchaseAmount: Double {
-        let vals = vm.foodSales.compactMap { parseSaleAmount($0.sum) }.filter { $0 > 0 }
-        guard !vals.isEmpty else { return 0 }
-        return vals.reduce(0, +) / Double(vals.count)
     }
 
     var body: some View {
@@ -100,7 +61,7 @@ struct FoodTabView: View {
                         .padding(.vertical, 16)
                     }
                 } else {
-                    if vm.foodError != nil {
+                    if !vm.hasCurrentBalance && !vm.isLoadingFood {
                         Label("Баланс не обновился. Потяните вниз, чтобы повторить.", systemImage: "wifi.exclamationmark")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -147,17 +108,23 @@ struct FoodTabView: View {
                 }
             }
 
-            if !spendingChartData.isEmpty {
+            if !vm.foodSpending.days.isEmpty {
                 Section("Активность трат") {
                     appleCardSpendingWidget
                 }
             }
 
             Section("История покупок") {
-                if vm.foodSales.isEmpty {
+                if vm.salesUnavailable {
+                    Label("История покупок не обновилась", systemImage: "wifi.exclamationmark")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if vm.foodSales.isEmpty && vm.isLoadingFood {
+                    ProgressView("Загружаем покупки…")
+                } else if vm.foodSales.isEmpty {
                     Text("Покупок за последние 60 дней нет")
                         .foregroundStyle(.secondary)
-                } else {
+                }
+                if !vm.foodSales.isEmpty {
                     ForEach(vm.foodSales) { sale in
                         let cat = mealCategoryStyle(for: sale.productName)
                         HStack(alignment: .center, spacing: 12) {
@@ -242,7 +209,7 @@ struct FoodTabView: View {
         }
         .sheet(isPresented: $showTransferSheet) {
             FoodTransferSheet(vm: vm)
-                .adaptiveSheetChrome(detents: [.medium, .large])
+                .adaptiveSheetChrome(detents: [.large])
                 .adaptiveZoomSheetTransition(sourceID: "transferSheet", in: sheetMorphNamespace)
         }
     }
@@ -344,7 +311,7 @@ struct FoodTabView: View {
                         }
                         .buttonStyle(.plain)
                         .floatingGlassClearCapsule(interactive: true)
-                        .disabled(vm.isLoadingFood || vm.foodError != nil || vm.isTransferring)
+                        .disabled(!vm.canTransfer)
                         .layoutPriority(1)
                         .adaptiveZoomTransitionSource("transferSheet", in: sheetMorphNamespace)
                     }
@@ -375,7 +342,7 @@ struct FoodTabView: View {
                     Text("За 30 дней")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text("\(formatDecimalMoney(Decimal(spentLast30Days))) ₽")
+                    Text("\(formatDecimalMoney(vm.foodSpending.total)) ₽")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -388,7 +355,7 @@ struct FoodTabView: View {
                     Text("Средний чек")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text("\(formatDecimalMoney(Decimal(averagePurchaseAmount))) ₽")
+                    Text("\(formatDecimalMoney(vm.foodSpending.average)) ₽")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -397,10 +364,10 @@ struct FoodTabView: View {
                 Spacer(minLength: 0)
             }
 
-            Chart(spendingChartData) { item in
+            Chart(vm.foodSpending.days) { item in
                 BarMark(
-                    x: .value("День", item.label),
-                    y: .value("Сумма", item.amount)
+                    x: .value("День", String(item.id.ruShortString.prefix(5))),
+                    y: .value("Сумма", NSDecimalNumber(decimal: item.amount).doubleValue)
                 )
                 .foregroundStyle(Color.accentColor.gradient)
                 .cornerRadius(6)
@@ -434,13 +401,6 @@ struct FoodTabView: View {
         .padding(.vertical, 6)
     }
 
-    private func parseSaleAmount(_ raw: String) -> Double? {
-        let clean = raw.replacingOccurrences(of: "\u{00A0}", with: "")
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        return Double(clean)
-    }
-
     // MARK: - Formatting & Smart Category Icons
 
     private func walletIconStyle(for title: String) -> (symbol: String, color: Color) {
@@ -471,14 +431,18 @@ struct FoodTabView: View {
         return ("bag.fill", .indigo)
     }
 
-    private func formatDecimalMoney(_ dec: Decimal) -> String {
+    private static let moneyFormatter: NumberFormatter = {
         let nf = NumberFormatter()
         nf.numberStyle = .decimal
         nf.minimumFractionDigits = 2
         nf.maximumFractionDigits = 2
         nf.decimalSeparator = ","
         nf.groupingSeparator = " "
-        return nf.string(from: NSDecimalNumber(decimal: dec)) ?? "0,00"
+        return nf
+    }()
+
+    private func formatDecimalMoney(_ dec: Decimal) -> String {
+        Self.moneyFormatter.string(from: NSDecimalNumber(decimal: dec)) ?? "0,00"
     }
 
     private func formatMoney(_ raw: String) -> String {
@@ -646,7 +610,8 @@ private struct FoodTransferSheet: View {
                         }
                     }
                     .adaptiveGlassButton(prominent: true)
-                    .disabled(vm.isTransferring || vm.isLoadingFood || amountText.isEmpty || vm.foodError != nil)
+                    .disabled(!vm.canTransfer || amountText.isEmpty)
+                    .accessibilityIdentifier("transfer.review")
                     .listRowBackground(Color.clear)
                 }
             }

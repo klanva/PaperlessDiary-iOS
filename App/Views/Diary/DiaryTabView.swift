@@ -9,6 +9,7 @@ struct DiaryTabView: View {
     @State private var pickerDate = Date()
     @Namespace private var morph
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var date: CalendarDay { vm.selectedDiaryDate }
 
     var body: some View {
@@ -45,7 +46,7 @@ struct DiaryTabView: View {
         }
         .sheet(item: $detail) { target in
             LessonDetailSheet(context: target, vm: vm)
-                .adaptiveSheetChrome(detents: [.medium, .large])
+                .adaptiveSheetChrome(detents: target.detents(for: typeSize))
                 .adaptiveZoomSheetTransition(sourceID: target.id, in: morph)
         }
         .sheet(isPresented: $showCalendar) { calendarSheet }
@@ -125,7 +126,7 @@ struct DiaryTabView: View {
                 ForEach(cards) { card in
                     let slot = slots.first { $0.number == card.order && $0.normName == card.normalizedSubject }
                     let target = LessonDetailSheetContext(card: card, sectionDate: date, startTime: slot?.startTimeLabel, endTime: slot?.endTimeLabel)
-                    DiaryLessonRow(vm: vm, target: target, tasks: summary?.tasks.filter { $0.subject == card.subject } ?? []) {
+                    DiaryLessonRow(vm: vm, target: target, tasks: summary?.tasks(for: card) ?? []) {
                         vm.haptics.trigger(.tap)
                         detail = target
                     }

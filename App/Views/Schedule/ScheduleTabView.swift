@@ -7,6 +7,7 @@ struct ScheduleTabView: View {
 
     @State private var detail: LessonDetailSheetContext?
     @Namespace private var lessons
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var date: CalendarDay { vm.scheduleDay ?? vm.today }
     private var currentSlots: [ScheduleSlot] { vm.slots(on: date) }
 
@@ -98,7 +99,7 @@ struct ScheduleTabView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $detail) { target in
             LessonDetailSheet(context: target, vm: vm)
-                .adaptiveSheetChrome(detents: [.medium, .large])
+                .adaptiveSheetChrome(detents: target.detents(for: typeSize))
                 .adaptiveZoomSheetTransition(sourceID: target.id, in: lessons)
         }
         .toolbar {
@@ -279,9 +280,9 @@ private struct StructuredScheduleRow: View {
 
                 if let endLabel = slot.endTimeLabel, !endLabel.isEmpty {
                     Text(endLabel)
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 }
 
                 Circle()
@@ -311,9 +312,9 @@ private struct StructuredScheduleRow: View {
                             .lineLimit(2)
 
                         HStack(spacing: 6) {
-                            Text("\(slot.number > 0 ? "\(slot.number) ур." : "Урок") · \(durationMinutes) мин")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                            Text("\(slot.number > 0 ? "Урок \(slot.number)" : "Урок") · \(durationMinutes) мин")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
 
                             if hasHomeworkToday {
                                 Text("ДЗ")

@@ -1,6 +1,13 @@
 import Foundation
 
 public enum FoodTransfer {
+    static func checkStatus(code: FlexibleString?, message: String?) throws {
+        let value = code?.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let detail = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if ["0", "ok", "success", "error_success"].contains(value) || (value.isEmpty && detail.isEmpty) { return }
+        throw DiaryAPIError.serverMessage(detail.isEmpty ? "Сервис питания временно недоступен." : detail)
+    }
+
     public static func parseAmount(_ input: String) -> Decimal? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
         guard value.range(of: #"^[0-9]{1,7}(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,

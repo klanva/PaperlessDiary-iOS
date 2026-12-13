@@ -194,17 +194,8 @@ private struct SubjectHistoryLessonCard: View {
                         }
                         if let files = task.files, !files.isEmpty {
                             FlowWrapStack(spacing: 6) {
-                                ForEach(files) { file in
-                                    Button {
-                                        Task { await vm.openAttachment(file) }
-                                    } label: {
-                                        Label(file.displayName, systemImage: "paperclip")
-                                            .font(.caption.weight(.medium))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(Color(.tertiarySystemFill), in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
+                                ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                                    AttachmentButton(file: file, vm: vm)
                                 }
                             }
                         }

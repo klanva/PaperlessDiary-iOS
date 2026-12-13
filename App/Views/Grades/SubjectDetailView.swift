@@ -53,22 +53,13 @@ struct SubjectDetailView: View {
     @State private var showCalculator = false
     @State private var showCorrection = false
     @Namespace private var sheetMorphNamespace
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var useWeights: Bool { vm.preferences.isUsedWeight }
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
 
     private var currentAverage: Double? {
         summary.displayedAverage(useWeights: useWeights)
-    }
-
-    private var trendPoints: [GradeTrendPoint] {
-        GradeColorPalette.trendPoints(for: summary, useWeights: useWeights)
-    }
-
-    private var activePoint: GradeTrendPoint? {
-        guard let idx = selectedPointIndex else { return nil }
-        let clamped = min(max(1, idx), trendPoints.count)
-        return trendPoints.first(where: { $0.id == clamped })
     }
 
     private var gradeDistribution: [(grade: Int, count: Int)] {
@@ -79,6 +70,11 @@ struct SubjectDetailView: View {
     }
 
     var body: some View {
+        let trendPoints = GradeColorPalette.trendPoints(for: summary, useWeights: useWeights)
+        let activePoint = selectedPointIndex.flatMap { index -> GradeTrendPoint? in
+            guard !trendPoints.isEmpty else { return nil }
+            return trendPoints[min(max(1, index), trendPoints.count) - 1]
+        }
         let displayedAvg = activePoint?.runningAverage ?? currentAverage
         let accent = GradeColorPalette.color(for: displayedAvg, thresholds: thresholds)
 
@@ -86,14 +82,15 @@ struct SubjectDetailView: View {
             // Section 1: Apple Stocks Hero + Interactive Scrubbing Chart + Action Bar
             Section {
                 VStack(alignment: .leading, spacing: 14) {
-                    heroHeader(displayedAvg: displayedAvg, accent: accent)
+                    heroHeader(displayedAvg: displayedAvg, accent: accent, activePoint: activePoint)
 
                     if trendPoints.count >= 2 {
-                        interactiveStocksChart(accent: accent)
+                        interactiveStocksChart(accent: accent, points: trendPoints, selected: activePoint)
                     }
 
                     GlassControlGroup(spacing: 10) {
-                        HStack(spacing: 10) {
+                        let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                        layout {
                             Button {
                                 vm.haptics.trigger(.tap)
                                 showCalculator = true
@@ -227,7 +224,7 @@ struct SubjectDetailView: View {
 
     // MARK: - Hero Header (Zero vertical jump during chart scrubbing)
 
-    private func heroHeader(displayedAvg: Double?, accent: Color) -> some View {
+    private func heroHeader(displayedAvg: Double?, accent: Color, activePoint: GradeTrendPoint?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 SubjectIconBadge(subjectName: summary.subjectName, size: 42)
@@ -305,9 +302,7 @@ struct SubjectDetailView: View {
 
     // MARK: - Interactive Apple Stocks Chart
 
-    private func interactiveStocksChart(accent: Color) -> some View {
-        let points = trendPoints
-        let selected = activePoint
+    private func interactiveStocksChart(accent: Color, points: [GradeTrendPoint], selected: GradeTrendPoint?) -> some View {
         let base = points.contains { $0.runningAverage < 2 } ? 1.0 : 2.0
         return VStack(alignment: .leading, spacing: 6) {
             Chart {

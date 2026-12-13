@@ -232,7 +232,7 @@ public final class AppViewModel {
             await refreshAll(forceNetwork: true)
             return true
         } catch {
-            await tokenManager.clear()
+            await tokenManager.logout()
             haptics.trigger(.error)
             loginError = error.localizedDescription
             return false
@@ -254,7 +254,7 @@ public final class AppViewModel {
             await refreshAll(forceNetwork: true)
             return true
         } catch {
-            await tokenManager.clear()
+            await tokenManager.logout()
             haptics.trigger(.error)
             loginError = "Портал не подтвердил сессию. Попробуйте войти снова."
             return false
@@ -277,7 +277,7 @@ public final class AppViewModel {
             await refreshAll(forceNetwork: true)
             return true
         } catch {
-            await tokenManager.clear()
+            await tokenManager.logout()
             haptics.trigger(.error)
             loginError = "Ключ доступа не принят порталом. Проверьте значение и повторите."
             return false

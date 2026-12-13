@@ -162,26 +162,28 @@ struct LessonDetailSheet: View {
                                         Label(isDone ? "Вернуть все в план" : "Выполнить все задания",
                                               systemImage: isDone ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
                                             .font(.subheadline.weight(.semibold))
-                                            .frame(maxWidth: .infinity)
+                                            .frame(maxWidth: .infinity, minHeight: 30)
                                     }
                                     .adaptiveGlassButton(prominent: !isDone)
                                 }
 
-                                let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                                let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
                                 layout {
                                     Button {
                                         vm.copyHomeworkText(copyableText)
                                     } label: {
-                                        Label("Копировать", systemImage: "doc.on.doc")
+                                        Text("Копировать")
                                             .font(.subheadline.weight(.semibold))
-                                            .frame(maxWidth: .infinity)
+                                            .lineLimit(1).minimumScaleFactor(0.85)
+                                            .frame(maxWidth: .infinity, minHeight: 30)
                                     }
                                     .adaptiveGlassButton(prominent: false)
 
                                     ShareLink(item: copyableText) {
-                                        Label("Поделиться", systemImage: "square.and.arrow.up")
+                                        Text("Поделиться")
                                             .font(.subheadline.weight(.semibold))
-                                            .frame(maxWidth: .infinity)
+                                            .lineLimit(1).minimumScaleFactor(0.85)
+                                            .frame(maxWidth: .infinity, minHeight: 30)
                                     }
                                     .adaptiveGlassButton(prominent: false)
                                 }

@@ -97,7 +97,11 @@ struct HomeworkPlannerView: View {
         HStack(spacing: 14) {
             TaskProgressRing(summary: summary, size: 46)
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(summary.date.ruWeekdayName), \(summary.date.ruShortDateTitle)").font(.headline)
+                ViewThatFits(in: .horizontal) {
+                    Text("\(summary.date.ruWeekdayName), \(summary.date.ruShortDateTitle)").fixedSize()
+                    Text("\(summary.date.ruWeekdayShort), \(summary.date.ruShortDateTitle)")
+                }
+                .font(.headline)
                 Text(summary.remainingCount == 0 ? "Всё готово" : "Выполнено \(summary.completedCount) из \(summary.totalCount)")
                     .font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
             }

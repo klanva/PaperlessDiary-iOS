@@ -166,10 +166,21 @@ private struct DiaryLessonRow: View {
     private var card: HomeworkDayCard { target.card }
     private var done: Bool { !tasks.isEmpty && tasks.allSatisfy(\.isCompleted) }
     private var copy: String { HomeworkTextFormatter.copyableText(for: card) }
-    private var time: String {
-        let order = (1...98).contains(card.order) ? "\(card.order) урок" : "Задание"
-        guard let start = target.startTime else { return order }
-        return order + " · " + start + (target.endTime.map { "–" + $0 } ?? "")
+    private var time: some View {
+        let order = (1...98).contains(card.order) ? "Урок \(card.order)" : "Задание"
+        return Group {
+            if let start = target.startTime {
+                let span = start + (target.endTime.map { "–" + $0 } ?? "")
+                ViewThatFits(in: .horizontal) {
+                    Text("\(order) · \(span)").fixedSize()
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(order)
+                        Text(span).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                }
+            } else { Text(order) }
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
     }
 
     var body: some View {
@@ -180,7 +191,7 @@ private struct DiaryLessonRow: View {
                         SubjectIconBadge(subjectName: card.subject, size: 38).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(card.subject).font(.headline).multilineTextAlignment(.leading)
-                            Text(time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            time
                         }
                         Spacer(minLength: 0)
                         ForEach(Array(card.estimates.prefix(2).enumerated()), id: \.offset) { _, estimate in

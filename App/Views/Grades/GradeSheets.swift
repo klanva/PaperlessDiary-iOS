@@ -387,6 +387,7 @@ private struct GradeForecastHeroRow: View {
     let thresholds: GradeThresholds
     let canReset: Bool
     let onReset: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var delta: Double? {
         guard let base = baseAvg, let proj = projectedAvg else { return nil }
@@ -398,7 +399,8 @@ private struct GradeForecastHeroRow: View {
         let accent = GradeColorPalette.color(for: projectedAvg ?? baseAvg, thresholds: thresholds)
         let progress = min(1.0, max(0.0, (projectedAvg ?? baseAvg ?? 0) / 5.0))
 
-        HStack(spacing: 14) {
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             ZStack {
                 Circle()
                     .stroke(accent.opacity(0.16), lineWidth: 6)
@@ -422,9 +424,21 @@ private struct GradeForecastHeroRow: View {
             .frame(width: 50, height: 50)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let delta {
+                        let sign = delta > 0 ? "+" : "−"
+                        Text("\(sign)\(GradeCalculator.formatAverage(abs(delta)))")
+                            .font(.caption2.monospacedDigit().bold())
+                            .lineLimit(1).fixedSize()
+                            .foregroundStyle(delta > 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : .red)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background((delta > 0 ? Color.green : Color.red).opacity(0.14), in: Capsule())
+                            .contentTransition(.numericText())
+                    }
+                }
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(GradeCalculator.formatAverage(baseAvg))
@@ -439,20 +453,11 @@ private struct GradeForecastHeroRow: View {
                         .contentTransition(.numericText())
                         .foregroundStyle(accent)
 
-                    if let delta {
-                        let sign = delta > 0 ? "+" : "−"
-                        Text("\(sign)\(GradeCalculator.formatAverage(abs(delta)))")
-                            .font(.caption2.monospacedDigit().bold())
-                            .foregroundStyle(delta > 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : .red)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background((delta > 0 ? Color.green : Color.red).opacity(0.14), in: Capsule())
-                            .contentTransition(.numericText())
-                    }
                 }
+                .lineLimit(1).minimumScaleFactor(0.8)
             }
 
-            Spacer(minLength: 4)
+            if typeSize < .xxLarge { Spacer(minLength: 0) }
 
             if canReset {
                 Button("Сброс", action: onReset)

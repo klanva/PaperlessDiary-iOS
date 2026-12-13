@@ -140,7 +140,13 @@ struct MainTabView: View {
             vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
             vm.publishSystemSnapshot(reindexSpotlight: true)
         }
-        .onChange(of: prefs.gradeRoundingCutoff) { _, _ in vm.publishSystemSnapshot() }
+        .task(id: prefs.gradeRoundingCutoff) {
+            // Update the visible forecast immediately and coalesce widget writes during a drag.
+            guard let current = vm.latestSnapshot, current.gradeCutoff != prefs.gradeRoundingCutoff else { return }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            guard !Task.isCancelled, vm.latestSnapshot?.gradeCutoff != prefs.gradeRoundingCutoff else { return }
+            vm.publishSystemSnapshot()
+        }
     }
 
     @ViewBuilder

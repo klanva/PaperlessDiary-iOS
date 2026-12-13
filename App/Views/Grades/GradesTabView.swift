@@ -163,7 +163,7 @@ struct GradesTabView: View {
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
-            .adaptiveSheetChrome(detents: [.medium, .large])
+            .adaptiveSheetChrome(detents: [.large])
         }
         .sheet(item: $correctionSubject) { subject in
             GradeCorrectionSheet(
@@ -172,7 +172,7 @@ struct GradesTabView: View {
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
-            .adaptiveSheetChrome(detents: [.medium, .large])
+            .adaptiveSheetChrome(detents: [.large])
         }
     }
 
@@ -460,6 +460,7 @@ struct GradesTabView: View {
                             .font(.subheadline.monospacedDigit().bold())
                             .contentTransition(.numericText())
                             .foregroundStyle(Color.accentColor)
+                            .accessibilityIdentifier("grades.threshold")
                     }
                 }
             }

@@ -365,7 +365,8 @@ public struct AdaptiveTickSlider: View {
                 let clamped = min(range.upperBound, max(range.lowerBound, raw))
                 if step > 0 {
                     let snapped = clamped == range.upperBound ? clamped : range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
-                    value = min(range.upperBound, max(range.lowerBound, snapped))
+                    let tick = min(range.upperBound, max(range.lowerBound, snapped))
+                    if abs(value - tick) > step * 1e-6 { value = tick }
                 } else {
                     value = clamped
                 }

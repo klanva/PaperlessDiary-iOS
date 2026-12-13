@@ -203,9 +203,11 @@ struct MoreAndSettingsView: View {
                                 vm.haptics.trigger(.sliderDetent)
                             }
                         )
+                        .accessibilityIdentifier("settings.gradeThreshold")
+                        .accessibilityValue(GradeCalculator.formatAverage(thresholds.minForFive))
 
                         Text("«5» с \(GradeCalculator.formatAverage(thresholds.minForFive)) · «4» с \(GradeCalculator.formatAverage(thresholds.minForFour)) · «3» с \(GradeCalculator.formatAverage(thresholds.minForThree))")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
                     }

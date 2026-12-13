@@ -157,6 +157,36 @@ final class DiaryUITests: XCTestCase {
         capture("13-calendar")
     }
 
+    func testThresholdSliderAndRounding() {
+        launch("grades")
+        let threshold = app.staticTexts["grades.threshold"].firstMatch
+        XCTAssertTrue(threshold.waitForExistence(timeout: 12))
+        XCTAssertEqual(threshold.label, "4,60")
+        let profile = app.buttons["Профиль и настройки"].firstMatch
+        let slider = app.sliders["settings.gradeThreshold"].firstMatch
+        @MainActor func openThreshold() {
+            profile.tap()
+            XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 5))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.72))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.20))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            XCTAssertTrue(slider.isHittable)
+        }
+        openThreshold()
+        slider.adjust(toNormalizedSliderPosition: 1)
+        capture("21-threshold-slider")
+        app.buttons["Готово"].firstMatch.tap()
+        XCTAssertTrue(threshold.waitForExistence(timeout: 5))
+        XCTAssertEqual(threshold.label, "4,80")
+        capture("22-threshold-grades")
+        openThreshold()
+        slider.adjust(toNormalizedSliderPosition: 1.0 / 3.0)
+        app.buttons["Готово"].firstMatch.tap()
+        XCTAssertTrue(threshold.waitForExistence(timeout: 5))
+        XCTAssertEqual(threshold.label, "4,60")
+    }
+
     func testSubjectAndGradeForecast() {
         launch("grades")
         let algebra = app.buttons["grades.subject.Алгебра"].firstMatch

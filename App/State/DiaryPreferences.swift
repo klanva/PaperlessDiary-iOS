@@ -111,7 +111,9 @@ public final class DiaryPreferences {
     public var gradeRoundingCutoff: Double {
         get { cutoff }
         set {
-            cutoff = GradeThresholds(cutoff: newValue).cutoff
+            let next = GradeThresholds(cutoff: newValue).cutoff
+            guard cutoff != next else { return }
+            cutoff = next
             defaults.set(cutoff, forKey: "gradeRoundingCutoff")
         }
     }

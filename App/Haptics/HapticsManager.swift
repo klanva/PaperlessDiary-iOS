@@ -28,8 +28,10 @@ public final class HapticsManager {
     private let prefs: DiaryPreferences
 
 #if canImport(CoreHaptics)
+    private let supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
     private var engine: CHHapticEngine?
     private var engineNeedsStart = true
+    private var detentPlayer: (profile: HapticsProfile, intensity: Double, player: CHHapticPatternPlayer)?
     private var foregroundObserver: NSObjectProtocol?
 #endif
 #if canImport(UIKit)
@@ -70,9 +72,7 @@ public final class HapticsManager {
         guard prefs.hapticsEnabled else { return }
 
 #if canImport(CoreHaptics)
-        if prefs.hapticsProfile != .system,
-           CHHapticEngine.capabilitiesForHardware().supportsHaptics,
-           playCoreHaptic(event) {
+        if supportsHaptics, prefs.hapticsProfile != .system, playCoreHaptic(event) {
             return
         }
 #endif
@@ -84,7 +84,7 @@ public final class HapticsManager {
 
 #if canImport(CoreHaptics)
     private func setupEngineIfSupported() {
-        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        guard supportsHaptics else { return }
         do {
             let created = try CHHapticEngine()
             created.isAutoShutdownEnabled = true
@@ -95,6 +95,7 @@ public final class HapticsManager {
             }
             created.resetHandler = { [weak self] in
                 Task { @MainActor in
+                    self?.detentPlayer = nil
                     self?.engineNeedsStart = true
                 }
             }
@@ -113,7 +114,7 @@ public final class HapticsManager {
 
     @discardableResult
     private func ensureEngineStarted() -> CHHapticEngine? {
-        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return nil }
+        guard supportsHaptics else { return nil }
         if engine == nil {
             setupEngineIfSupported()
         }
@@ -131,14 +132,24 @@ public final class HapticsManager {
 
     private func playCoreHaptic(_ event: HapticEventKind) -> Bool {
         guard let activeEngine = ensureEngineStarted() else { return false }
-        let events = buildEvents(for: event)
-        guard !events.isEmpty else { return false }
         do {
+            // The same transient can play at each tick without allocating a player per drag update.
+            if event == .sliderDetent, let cached = detentPlayer,
+               cached.profile == prefs.hapticsProfile, cached.intensity == prefs.hapticsIntensity {
+                try cached.player.start(atTime: CHHapticTimeImmediate)
+                return true
+            }
+            let events = buildEvents(for: event)
+            guard !events.isEmpty else { return false }
             let pattern = try CHHapticPattern(events: events, parameters: [])
             let player = try activeEngine.makePlayer(with: pattern)
             try player.start(atTime: CHHapticTimeImmediate)
+            if event == .sliderDetent {
+                detentPlayer = (prefs.hapticsProfile, prefs.hapticsIntensity, player)
+            }
             return true
         } catch {
+            detentPlayer = nil
             engineNeedsStart = true
             return false
         }

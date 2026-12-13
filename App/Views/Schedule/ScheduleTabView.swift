@@ -306,7 +306,7 @@ private struct StructuredScheduleRow: View {
         let vis = SubjectVisuals.visual(for: slot.subjectName)
 
         HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 4) {
+            VStack(alignment: .trailing, spacing: 2) {
                 Text(slot.startTimeLabel ?? "\(slot.number) ур.")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
@@ -314,18 +314,19 @@ private struct StructuredScheduleRow: View {
 
                 if let endLabel = slot.endTimeLabel, !endLabel.isEmpty {
                     Text(endLabel)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
-
-                Circle()
-                    .fill(isLive ? Color.green : (isPast ? Color.secondary.opacity(0.32) : vis.color))
-                    .frame(width: isLive ? 10 : 8, height: isLive ? 10 : 8)
-                    .padding(.top, 2)
             }
-            .frame(width: 46)
-            .padding(.top, 10)
+            .frame(width: 42, alignment: .trailing)
+            .padding(.top, 14)
+
+            Circle()
+                .fill(isLive ? Color.green : (isPast ? Color.secondary.opacity(0.32) : vis.color))
+                .frame(width: isLive ? 9 : 7.5, height: isLive ? 9 : 7.5)
+                .frame(width: 10)
+                .padding(.top, 23)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 10) {
@@ -339,7 +340,8 @@ private struct StructuredScheduleRow: View {
                             .lineLimit(2)
 
                         HStack(spacing: 6) {
-                            Text("\(slot.number > 0 ? "Урок \(slot.number)" : "Урок") · \(durationMinutes) мин")
+                            let lessonLabel = slot.number > 0 ? "Урок \(slot.number)" : "Урок"
+                            Text(durationMinutes == 45 ? lessonLabel : "\(lessonLabel) · \(durationMinutes) мин")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
@@ -366,7 +368,7 @@ private struct StructuredScheduleRow: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
@@ -375,15 +377,15 @@ private struct StructuredScheduleRow: View {
                         .strokeBorder(Color.green.opacity(0.35), lineWidth: 1)
                 }
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, 6)
         }
         .background(alignment: .leading) {
             if !isLast {
                 Rectangle()
-                    .fill(Color.secondary.opacity(0.18))
+                    .fill(Color.secondary.opacity(0.16))
                     .frame(width: 1.5)
-                    .padding(.top, 46)
-                    .padding(.leading, 22.25)
+                    .padding(.top, 31)
+                    .padding(.leading, 56.25)
             }
         }
     }
@@ -398,28 +400,35 @@ private struct BreakTimelinePill: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(Color.secondary.opacity(0.18))
-                    .frame(width: 1.5, height: 26)
-            }
-            .frame(width: 46)
+            Color.clear
+                .frame(width: 42, height: 1)
 
-            HStack(spacing: 6) {
-                Image(systemName: isLongBreak ? "cup.and.saucer.fill" : "clock")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isLongBreak ? .orange : .secondary)
+            Rectangle()
+                .fill(Color.secondary.opacity(0.16))
+                .frame(width: 1.5, height: isLongBreak ? 26 : 16)
+                .frame(width: 10)
 
-                Text(isLongBreak ? "Большая перемена · \(minutes) мин" : "Перемена · \(minutes) мин")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
+            if isLongBreak {
+                HStack(spacing: 5) {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.orange)
+
+                    Text("Большая перемена · \(minutes) мин")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.10), in: Capsule())
+            } else {
+                Text("\(minutes) мин")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
 
             Spacer()
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, isLongBreak ? 6 : 4)
     }
 }

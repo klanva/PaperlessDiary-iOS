@@ -40,7 +40,7 @@ struct DiaryTabView: View {
                     Toggle("ДЗ к следующему уроку", isOn: $prefs.isTransferHwEnabled)
                     Button("Обновить", systemImage: "arrow.clockwise") { Task { await vm.refreshAll() } }
                         .disabled(vm.isRefreshingAll)
-                } label: { Label("Параметры дневника", systemImage: "ellipsis.circle") }
+                } label: { Label("Параметры дневника", systemImage: "ellipsis") }
             }
             if embedInNavigationStack { StudentHeaderToolbar(vm: vm) }
         }
@@ -88,20 +88,43 @@ struct DiaryTabView: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if let summary {
                     let dayTitle = "\(date.ruWeekdayName), \(date.ruShortDateTitle)"
-                    let progress = summary.remainingCount == 0 ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
+                    let allDone = summary.remainingCount == 0
+                    let progress = allDone ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
+                    let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
                     Button { vm.openTab(.planner, date: date) } label: {
                         HStack(spacing: 12) {
-                            TaskProgressRing(summary: summary, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(dayTitle).font(.headline)
                                 Text(progress)
                                     .font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
                             }
-                            Spacer(minLength: 0)
-                            Label("План", systemImage: "chevron.right").labelStyle(.iconOnly)
-                                .font(.footnote.bold()).foregroundStyle(.tertiary)
+                            Spacer(minLength: 8)
+                            HStack(spacing: 7) {
+                                if allDone {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.green)
+                                } else {
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(Color.primary.opacity(0.08))
+                                            .frame(width: 38, height: 5)
+                                        if frac > 0 {
+                                            Capsule()
+                                                .fill(Color.accentColor.gradient)
+                                                .frame(width: max(6, 38 * frac), height: 5)
+                                        }
+                                    }
+                                    Text("\(summary.completedCount)/\(summary.totalCount)")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .contentTransition(.numericText())
+                                }
+                                Label("План", systemImage: "chevron.right").labelStyle(.iconOnly)
+                                    .font(.caption.bold()).foregroundStyle(.tertiary)
+                            }
                         }
-                        .padding(.horizontal, 6).padding(.vertical, 8).contentShape(Rectangle())
+                        .padding(.horizontal, 4).padding(.vertical, 6).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(dayTitle)

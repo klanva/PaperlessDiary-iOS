@@ -6,6 +6,14 @@ private enum PlannerPeriodMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private struct PlannerSubjectChip: Identifiable {
+    let subject: String
+    let totalCount: Int
+    let completedCount: Int
+    var id: String { subject }
+    var isDone: Bool { totalCount > 0 && completedCount == totalCount }
+}
+
 struct HomeworkPlannerView: View {
     let vm: AppViewModel
     var embedInNavigationStack = true
@@ -17,7 +25,7 @@ struct HomeworkPlannerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var day: CalendarDay { vm.plannerDay ?? vm.preparationDay }
-    private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.22) }
+    private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.24) }
 
     var body: some View {
         if embedInNavigationStack { NavigationStack { content } }
@@ -61,27 +69,35 @@ struct HomeworkPlannerView: View {
                         }
                         .listRowBackground(Color.clear)
                     }
-                } else {
-                    ForEach(summaries) { summary in
-                        let visible = summary.displaying(prefs.completedTaskBehavior)
-                        Section {
-                            progress(summary)
-                            ForEach(Array(visible.tasks.enumerated()), id: \.element.id) { index, task in
-                                let showSubject = index == 0 || visible.tasks[index - 1].subject != task.subject
-                                taskRow(task, showSubject: showSubject)
-                            }
+                } else if mode == .week {
+                    Section {
+                        weekOverviewCard(summaries)
+                    }
+
+                    Section("По дням") {
+                        ForEach(summaries) { summary in
+                            weekDayOverviewRow(summary)
+                        }
+                    }
+                } else if let summary = summaries.first {
+                    let visible = summary.displaying(prefs.completedTaskBehavior)
+                    Section {
+                        dayProgressHeader(summary)
+                        ForEach(Array(visible.tasks.enumerated()), id: \.element.id) { index, task in
+                            let showSubject = index == 0 || visible.tasks[index - 1].subject != task.subject
+                            taskRow(task, showSubject: showSubject, isContinuation: !showSubject)
                         }
                     }
                 }
             }
             .id(mode == .day ? day.isoString : "week-\(day.weekStart.isoString)")
             .listStyle(.insetGrouped)
-            .contentMargins(.top, 8, for: .scrollContent)
+            .contentMargins(.top, 6, for: .scrollContent)
             .adaptiveSoftScrollEdge()
             .refreshable { await vm.refreshAll() }
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("План ДЗ")
+        .navigationTitle("План")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -96,7 +112,12 @@ struct HomeworkPlannerView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("К \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") { vm.plannerDay = nil; mode = .day }
+                    Button("К \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") {
+                        withAnimation(animation) {
+                            vm.plannerDay = nil
+                            mode = .day
+                        }
+                    }
                     Picker("Выполненные задания", selection: $prefs.completedTaskBehavior) {
                         ForEach(CompletedTaskBehavior.allCases) { Text($0.title).tag($0) }
                     }
@@ -139,34 +160,257 @@ struct HomeworkPlannerView: View {
         .adaptiveSheetChrome(detents: [.height(456), .large])
     }
 
-    private func progress(_ summary: PlannerDaySummary) -> some View {
-        HStack(spacing: 14) {
-            TaskProgressRing(summary: summary, size: 46)
-            VStack(alignment: .leading, spacing: 3) {
-                ViewThatFits(in: .horizontal) {
-                    Text("\(summary.date.ruWeekdayName), \(summary.date.ruShortDateTitle)").fixedSize()
-                    Text("\(summary.date.ruWeekdayShort), \(summary.date.ruShortDateTitle)")
+    // MARK: - Week Mode (Apple Fitness / Things-Style Scannable Weekly Overview)
+
+    private func weekOverviewCard(_ summaries: [PlannerDaySummary]) -> some View {
+        let total = summaries.reduce(0) { $0 + $1.totalCount }
+        let completed = summaries.reduce(0) { $0 + $1.completedCount }
+        let remaining = max(0, total - completed)
+        let allDone = total > 0 && remaining == 0
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("На эту неделю")
+                        .font(.headline)
+                    Text(allDone ? "Все задания недели выполнены" : "Выполнено \(completed) из \(total)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
                 }
-                .font(.headline)
-                Text(summary.remainingCount == 0 ? "Всё готово" : "Выполнено \(summary.completedCount) из \(summary.totalCount)")
-                    .font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    if allDone {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption.weight(.bold))
+                    }
+                    Text(allDone ? "Готово" : "Осталось \(remaining)")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .contentTransition(.numericText())
+                }
+                .foregroundStyle(allDone ? Color.green : Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background((allDone ? Color.green : Color.accentColor).opacity(0.12), in: Capsule())
             }
-            Spacer(minLength: 0)
-            Menu {
-                if summary.remainingCount > 0 {
-                    Button("Отметить всё", systemImage: "checkmark.circle") { mark(summary, completed: true) }
+
+            HStack(spacing: 5) {
+                ForEach(summaries) { summary in
+                    let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
+                    let done = summary.remainingCount == 0
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.08))
+                            if frac > 0 {
+                                Capsule()
+                                    .fill(done ? Color.green.gradient : Color.accentColor.gradient)
+                                    .frame(width: max(6, geo.size.width * frac))
+                            }
+                        }
+                    }
+                    .frame(height: 6)
                 }
-                if summary.completedCount > 0 {
-                    Button("Снять все отметки", systemImage: "arrow.uturn.backward") { mark(summary, completed: false) }
-                }
-                ShareLink(item: summary.tasks.map { "\($0.subject) — \($0.text)" }.joined(separator: "\n")) {
-                    Label("Поделиться планом", systemImage: "square.and.arrow.up")
-                }
-            } label: { Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44) }
-            .accessibilityLabel("Действия с заданиями на \(summary.date.ruShortDateTitle)")
+            }
+            .animation(animation, value: completed)
         }
-        .padding(.vertical, 6)
-        .listRowInsets(EdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 8))
+        .padding(.vertical, 4)
+    }
+
+    private func weekDayOverviewRow(_ summary: PlannerDaySummary) -> some View {
+        let chips = subjectChips(for: summary.tasks)
+        let isToday = summary.date == vm.today
+        let allDone = summary.remainingCount == 0
+        let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
+
+        return Button {
+            vm.haptics.trigger(.navigation)
+            withAnimation(animation) {
+                vm.plannerDay = summary.date
+                mode = .day
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(summary.date.ruWeekdayName)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+
+                    Text(shortCompactDate(summary.date))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    if isToday {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                            .accessibilityLabel("Сегодня")
+                    }
+
+                    Spacer(minLength: 6)
+
+                    if allDone {
+                        Label("Готово", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
+                    } else {
+                        Text("\(summary.completedCount) из \(summary.totalCount)")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(summary.completedCount > 0 ? Color.accentColor : .secondary)
+                            .contentTransition(.numericText())
+                    }
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.07))
+                        if frac > 0 {
+                            Capsule()
+                                .fill(allDone ? Color.green.gradient : Color.accentColor.gradient)
+                                .frame(width: max(6, geo.size.width * frac))
+                        }
+                    }
+                }
+                .frame(height: 3.5)
+
+                FlowWrapStack(spacing: 6) {
+                    ForEach(chips) { chip in
+                        let visual = SubjectVisuals.visual(for: chip.subject)
+                        HStack(spacing: 4) {
+                            if chip.isDone {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.green)
+                            } else {
+                                Circle()
+                                    .fill(visual.color)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text(chip.totalCount > 1 ? "\(chip.subject) · \(chip.totalCount)" : chip.subject)
+                                .font(.caption2.weight(.medium))
+                                .strikethrough(chip.isDone)
+                                .foregroundStyle(chip.isDone ? .secondary : .primary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            (chip.isDone ? Color.green.opacity(0.10) : Color(.tertiarySystemFill)),
+                            in: Capsule()
+                        )
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing) {
+            if allDone {
+                Button("Снять всё", systemImage: "arrow.uturn.backward") {
+                    mark(summary, completed: false)
+                }.tint(.orange)
+            } else {
+                Button("Всё готово", systemImage: "checkmark.circle") {
+                    mark(summary, completed: true)
+                }.tint(.green)
+            }
+        }
+    }
+
+    private func subjectChips(for tasks: [PlannerTaskItem]) -> [PlannerSubjectChip] {
+        var order: [String] = []
+        var counts: [String: (total: Int, done: Int)] = [:]
+        for task in tasks {
+            if counts[task.subject] == nil { order.append(task.subject) }
+            let cur = counts[task.subject] ?? (0, 0)
+            counts[task.subject] = (cur.total + 1, cur.done + (task.isCompleted ? 1 : 0))
+        }
+        return order.map { name in
+            let stat = counts[name] ?? (0, 0)
+            return PlannerSubjectChip(subject: name, totalCount: stat.total, completedCount: stat.done)
+        }
+    }
+
+    private func shortCompactDate(_ date: CalendarDay) -> String {
+        let shortMonth = DiaryDates.moscowCalendar.shortMonthSymbols[date.month - 1]
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return "\(date.day)\u{00A0}\(shortMonth)"
+    }
+
+    // MARK: - Day Mode (Clean Slim Progress + Cohesive Subject Grouping)
+
+    private func dayProgressHeader(_ summary: PlannerDaySummary) -> some View {
+        let allDone = summary.remainingCount == 0
+        let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(summary.date.ruWeekdayName), \(summary.date.ruShortDateTitle)")
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                    Text(allDone ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                }
+
+                Spacer(minLength: 4)
+
+                Text(allDone ? "Готово" : "\(summary.completedCount)/\(summary.totalCount)")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(allDone ? Color.green : (summary.completedCount > 0 ? Color.accentColor : Color.secondary))
+                    .contentTransition(.numericText())
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        (allDone ? Color.green : (summary.completedCount > 0 ? Color.accentColor : Color.secondary)).opacity(0.11),
+                        in: Capsule()
+                    )
+
+                Menu {
+                    if summary.remainingCount > 0 {
+                        Button("Отметить всё", systemImage: "checkmark.circle") { mark(summary, completed: true) }
+                    }
+                    if summary.completedCount > 0 {
+                        Button("Снять все отметки", systemImage: "arrow.uturn.backward") { mark(summary, completed: false) }
+                    }
+                    ShareLink(item: summary.tasks.map { "\($0.subject) — \($0.text)" }.joined(separator: "\n")) {
+                        Label("Поделиться планом", systemImage: "square.and.arrow.up")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Действия с заданиями на \(summary.date.ruShortDateTitle)")
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.08))
+                    if frac > 0 {
+                        Capsule()
+                            .fill(allDone ? Color.green.gradient : Color.accentColor.gradient)
+                            .frame(width: max(6, geo.size.width * frac))
+                    }
+                }
+            }
+            .frame(height: 4.5)
+            .animation(animation, value: summary.completedCount)
+        }
+        .padding(.vertical, 4)
+        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 10))
     }
 
     private func mark(_ summary: PlannerDaySummary, completed: Bool) {
@@ -179,7 +423,7 @@ struct HomeworkPlannerView: View {
         withAnimation(animation) { vm.togglePlannerTask(key: task.id, educationId: id) }
     }
 
-    private func taskRow(_ task: PlannerTaskItem, showSubject: Bool) -> some View {
+    private func taskRow(_ task: PlannerTaskItem, showSubject: Bool, isContinuation: Bool) -> some View {
         let actionTitle = task.isCompleted ? "Вернуть" : "Готово"
         let symbol = task.isCompleted ? "arrow.uturn.backward" : "checkmark"
         let visual = SubjectVisuals.visual(for: task.subject)
@@ -193,18 +437,27 @@ struct HomeworkPlannerView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(actionTitle), \(task.subject)")
             .accessibilityValue(task.isCompleted ? "Выполнено" : "В работе")
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 if showSubject {
-                    Text(task.subject).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(visual.color)
+                            .frame(width: 6, height: 6)
+                        Text(task.subject)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Text(task.displayText).strikethrough(task.isCompleted)
                     .foregroundStyle(task.isCompleted ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
                 TaskResources(task: task, vm: vm)
             }
-            .padding(.vertical, 10)
+            .padding(.top, isContinuation ? 2 : 9)
+            .padding(.bottom, 9)
         }
-        .listRowInsets(EdgeInsets(top: 3, leading: 7, bottom: 3, trailing: 16))
+        .listRowInsets(EdgeInsets(top: isContinuation ? 0 : 2, leading: 7, bottom: 2, trailing: 16))
+        .listRowSeparator(isContinuation ? .hidden : .automatic, edges: .top)
         .swipeActions(edge: .trailing) {
             Button(actionTitle, systemImage: symbol) { toggle(task) }.tint(task.isCompleted ? .orange : .green)
         }

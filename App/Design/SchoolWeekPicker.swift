@@ -9,9 +9,25 @@ struct SchoolWeekPicker: View {
     var highlightsWholeWeek = false
     var onCalendar: (() -> Void)? = nil
     let select: (CalendarDay) -> Void
-    private var title: String {
-        let month = DiaryDates.moscowCalendar.standaloneMonthSymbols[selection.month - 1]
-        return "\(month.capitalized) \(selection.year)"
+
+    private var monthTitle: String {
+        let month = DiaryDates.moscowCalendar.standaloneMonthSymbols[selection.month - 1].capitalized
+        return selection.year == vm.today.year ? month : "\(month) \(selection.year)"
+    }
+
+    private var weekSpanLabel: String {
+        let week = selection.week
+        guard let first = week.first, let last = week.last else { return "" }
+        if first.month == last.month {
+            let shortMonth = DiaryDates.moscowCalendar.shortMonthSymbols[last.month - 1]
+                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return "\(first.day)–\(last.day)\u{00A0}\(shortMonth)"
+        }
+        let m1 = DiaryDates.moscowCalendar.shortMonthSymbols[first.month - 1]
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let m2 = DiaryDates.moscowCalendar.shortMonthSymbols[last.month - 1]
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return "\(first.day)\u{00A0}\(m1) – \(last.day)\u{00A0}\(m2)"
     }
 
     var body: some View {
@@ -25,40 +41,66 @@ struct SchoolWeekPicker: View {
                            remaining: count, total: plan?.totalCount ?? 0, hasGrades: grades,
                            label: day.ruWeekdayShort, spokenDate: "\(day.ruWeekdayName), \(day.ruShortDateTitle)")
         }
-        VStack(spacing: 2) {
-            HStack(spacing: 0) {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
                 if let onCalendar {
                     Button(action: onCalendar) {
-                        HStack(spacing: 4) {
-                            Text(title)
-                            Image(systemName: "chevron.down").font(.caption2.bold())
+                        HStack(spacing: 5) {
+                            Text(monthTitle)
+                                .foregroundStyle(.primary)
+                            if highlightsWholeWeek {
+                                Text("· \(weekSpanLabel)")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(monthTitle), \(weekSpanLabel)")
                     .accessibilityHint("Выбрать дату в календаре")
                     .accessibilityIdentifier("diary.calendar")
                 } else {
-                    Text(title).foregroundStyle(.primary)
+                    Text(monthTitle)
+                        .foregroundStyle(.primary)
                 }
+
                 Spacer(minLength: 4)
+
                 if selection != vm.today {
-                    Button("Сегодня") { choose(vm.today) }
-                        .frame(minHeight: 44)
+                    Button { choose(vm.today) } label: {
+                        Text("Сегодня")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.accentColor.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
                 }
-                weekButton(-7)
-                weekButton(7)
+
+                HStack(spacing: 2) {
+                    weekButton(-7)
+                    weekButton(7)
+                }
             }
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .minimumScaleFactor(0.85)
             .padding(.leading, 18)
-            .padding(.trailing, 4)
+            .padding(.trailing, 10)
 
             WeekLens(days: days, selection: selection, showsProgress: showsProgress,
                      highlightsWholeWeek: highlightsWholeWeek,
                      theme: vm.preferences.accentTheme, select: select, haptics: vm.haptics)
-                .frame(height: 68)
-                .padding(.horizontal, 8)
+                .frame(height: 58)
+                .padding(.horizontal, 10)
         }
         .padding(.bottom, 6)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -66,10 +108,16 @@ struct SchoolWeekPicker: View {
 
     private func weekButton(_ delta: Int) -> some View {
         let target = selection.addingDays(delta)
+        let enabled = vm.selectableDates.contains(target)
         return Button { choose(target) } label: {
-            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").frame(width: 44, height: 44)
+            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(enabled ? Color.secondary : Color(.quaternaryLabel))
+                .frame(width: 34, height: 38)
+                .contentShape(Rectangle())
         }
-        .disabled(!vm.selectableDates.contains(target))
+        .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(delta < 0 ? "Предыдущая неделя" : "Следующая неделя")
     }
 
@@ -117,18 +165,6 @@ private struct WeekLens: View {
             let frame = LensFrame(width: width, offset: offset, stretch: stretch, lifted: lifted,
                                   dragging: position != nil, reduceMotion: reduceMotion)
             ZStack(alignment: .leading) {
-                if !showSinglePill {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(theme.color.opacity(0.11))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(theme.color.opacity(0.24), lineWidth: 1)
-                        }
-                        .frame(height: 64)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-
                 HStack(spacing: 0) {
                     ForEach(days.indices, id: \.self) { index in
                         dayButton(days[index], index: index)
@@ -137,7 +173,7 @@ private struct WeekLens: View {
                 }
                 if showSinglePill {
                     Color.clear
-                        .frame(width: frame.diameter, height: 63)
+                        .frame(width: frame.diameter, height: 54)
                         .floatingGlassCapsule(tint: theme.color, interactive: true)
                         .modifier(frame)
                         .allowsHitTesting(false)
@@ -146,25 +182,26 @@ private struct WeekLens: View {
                     // Clip the selected ink to the moving glass, including halfway between days.
                     HStack(spacing: 0) {
                         ForEach(days.indices, id: \.self) { index in
-                            DayLabel(day: days[index], showsProgress: showsProgress, theme: theme, highlighted: true)
+                            DayLabel(day: days[index], showsProgress: showsProgress,
+                                     weekMode: false, theme: theme, highlighted: true)
                                 .equatable().frame(width: width)
                         }
                     }
                     .mask(alignment: .leading) {
-                        Capsule().frame(width: frame.diameter, height: 63).modifier(frame)
+                        Capsule().frame(width: frame.diameter, height: 54).modifier(frame)
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
             }
-            .frame(height: 68)
+            .frame(height: 58)
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 6).updating($position) { value, state, _ in
                 if abs(value.translation.width) > abs(value.translation.height) { state = value.location.x }
             }.onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
                 let day = days[max(first, min(last, Int(value.location.x / width)))]
-                if day.enabled && day.date != selection { select(day.date) }
+                if day.enabled && (day.date != selection || highlightsWholeWeek) { select(day.date) }
             })
             .onChange(of: active) { _, _ in
                 if position != nil && days[active].enabled { haptics.trigger(.sliderDetent) }
@@ -179,7 +216,9 @@ private struct WeekLens: View {
             haptics.trigger(.navigation)
             select(day.date)
         } label: {
-            DayLabel(day: day, showsProgress: showsProgress, theme: theme, highlighted: false)
+            DayLabel(day: day, showsProgress: showsProgress,
+                     weekMode: highlightsWholeWeek && position == nil,
+                     theme: theme, highlighted: false)
                 .equatable().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -199,12 +238,12 @@ private struct LensFrame: ViewModifier {
     let dragging: Bool
     let reduceMotion: Bool
 
-    var diameter: CGFloat { max(1, width - 4) }
+    var diameter: CGFloat { max(1, width - 6) }
 
     func body(content: Content) -> some View {
         content
             .scaleEffect(x: lifted ? 1.08 + stretch : 1, y: lifted ? 1.07 - stretch * 0.3 : 1)
-            .offset(x: offset * width + 2)
+            .offset(x: offset * width + 3)
             .animation(reduceMotion || dragging ? nil : .snappy(duration: 0.24), value: offset)
             .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: lifted)
     }
@@ -213,6 +252,7 @@ private struct LensFrame: ViewModifier {
 private struct DayLabel: View, Equatable {
     let day: WeekDay
     let showsProgress: Bool
+    let weekMode: Bool
     let theme: DiaryAccentTheme
     let highlighted: Bool
 
@@ -220,32 +260,60 @@ private struct DayLabel: View, Equatable {
         let ink: Color = theme == .mint || theme == .orange ? .black : .white
         VStack(spacing: 2) {
             Text(day.label)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(highlighted ? ink : .secondary)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(highlighted ? ink.opacity(0.84) : .secondary)
+
             Text("\(day.date.day)")
-                .font(.system(size: 18, weight: day.today || highlighted ? .bold : .medium, design: .rounded))
+                .font(.system(size: 17, weight: day.today || highlighted ? .bold : .semibold, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(highlighted ? ink : (day.today ? theme.color : .primary))
-            HStack(spacing: 3) {
-                if let remaining = day.remaining {
-                    if remaining == 0 {
-                        Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(highlighted ? ink : .green)
-                    } else if showsProgress {
-                        Text("\(remaining)").font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(highlighted ? ink : theme.color)
-                    } else {
-                        Circle().fill(highlighted ? ink : theme.color).frame(width: 5, height: 5)
+                .frame(width: 28, height: 24)
+                .background {
+                    if weekMode && day.today {
+                        Circle()
+                            .fill(theme.color.opacity(0.14))
                     }
                 }
-                if day.hasGrades && !showsProgress {
-                    RoundedRectangle(cornerRadius: 1.2, style: .continuous)
-                        .fill(highlighted ? ink.opacity(0.92) : .green)
+
+            statusSlot(ink: ink)
+                .frame(height: 8)
+        }
+        .frame(maxWidth: .infinity, minHeight: 54)
+    }
+
+    @ViewBuilder
+    private func statusSlot(ink: Color) -> some View {
+        if let remaining = day.remaining, day.total > 0 {
+            if remaining == 0 {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(highlighted ? ink : .green)
+            } else if showsProgress {
+                let ratio = CGFloat(day.total - remaining) / CGFloat(max(1, day.total))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(highlighted ? ink.opacity(0.28) : Color.primary.opacity(0.10))
+                        .frame(width: 18, height: 3)
+                    Capsule()
+                        .fill(highlighted ? ink : theme.color)
+                        .frame(width: max(4, 18 * ratio), height: 3)
+                }
+            } else {
+                HStack(spacing: 3) {
+                    Circle()
+                        .fill(highlighted ? ink : theme.color)
                         .frame(width: 4.5, height: 4.5)
-                        .rotationEffect(.degrees(45))
+                    if day.hasGrades {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 5.5, weight: .bold))
+                            .foregroundStyle(highlighted ? ink.opacity(0.92) : .green)
+                    }
                 }
             }
-            .frame(height: 11)
+        } else if day.hasGrades && !showsProgress {
+            Image(systemName: "star.fill")
+                .font(.system(size: 5.5, weight: .bold))
+                .foregroundStyle(highlighted ? ink.opacity(0.92) : .green)
         }
-        .frame(maxWidth: .infinity, minHeight: 64)
     }
 }

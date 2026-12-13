@@ -159,4 +159,18 @@ final class SchoolDayTests: XCTestCase {
         }
         try FoodTransfer.checkResponse(Data(#"{"data":{"errorCode":0,"transactionId":"421"}}"#.utf8))
     }
+
+    func testConsensusWeeklyTemplateAndGapWeekResolution() {
+        // Two normal Wednesdays have Algebra at lesson 2; one outlier Wednesday has History instead.
+        let w1 = TimetableItem(number: 2, datetimeFrom: "02.12.2026 09:55:00", datetimeTo: "02.12.2026 10:40:00", subjectId: 4, subjectName: "Алгебра")
+        let w2 = TimetableItem(number: 2, datetimeFrom: "09.12.2026 09:55:00", datetimeTo: "09.12.2026 10:40:00", subjectId: 4, subjectName: "Алгебра")
+        let outlier = TimetableItem(number: 2, datetimeFrom: "16.12.2026 09:55:00", datetimeTo: "16.12.2026 10:40:00", subjectId: 9, subjectName: "История")
+        let lessons = [lesson(0, tasks: ["№ 7"]), lesson(21)] // Mon Dec 7 and Mon Dec 28 (gap week in between)
+        let index = HomeworkTransferEngine.buildLessonIndex(lessons: lessons, timetable: [w1, w2, outlier])
+        // Consensus Wednesday should still keep Algebra (2 vs 1), not the latest outlier.
+        XCTAssertEqual(index.effectiveWeekly[2].first?.subjectName, "Алгебра")
+        // Homework issued Mon Dec 7 should resolve to Wed Dec 9 (before Mon Dec 28).
+        let target = HomeworkTransferEngine.resolveTargetLesson(index: index, subjectId: 4, subjectName: "Алгебра", issuedDate: monday)
+        XCTAssertEqual(target, TargetLessonResolution(date: monday.addingDays(2), lessonNumber: 2))
+    }
 }

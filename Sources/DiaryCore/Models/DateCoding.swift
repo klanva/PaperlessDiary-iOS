@@ -94,7 +94,7 @@ public struct CalendarDay: Hashable, Comparable, Codable, Sendable, Identifiable
             "июля", "августа", "сентября", "октября", "ноября", "декабря"
         ]
         let mName = (1...12).contains(month) ? months[month - 1] : "\(month)"
-        return "\(day) \(mName)"
+        return "\(day)\u{00A0}\(mName)"
     }
 
     public static func < (lhs: CalendarDay, rhs: CalendarDay) -> Bool {

@@ -221,41 +221,67 @@ public final class AppViewModel {
         }
     }
 
-    public func signInWithEmail(email: String, password: String) async {
+    @discardableResult
+    public func signInWithEmail(email: String, password: String) async -> Bool {
         loginError = nil
         do {
             _ = try await api.loginWithEmail(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+            _ = try await api.fetchStudents()
             haptics.trigger(.success)
             isAuthenticated = true
             await refreshAll(forceNetwork: true)
+            return true
         } catch {
+            await tokenManager.clear()
             haptics.trigger(.error)
             loginError = error.localizedDescription
+            return false
         }
     }
 
-    public func completeWebLogin(jwtToken: String, cookies: [String: String]) async {
+    @discardableResult
+    public func completeWebLogin(jwtToken: String, cookies: [String: String]) async -> Bool {
         loginError = nil
         await tokenManager.saveCredentials(SessionCredentials(
             jwtToken: jwtToken,
             ssoKey: cookies["sso-key"],
             extraCookies: cookies
         ))
-        haptics.trigger(.success)
-        isAuthenticated = true
-        await refreshAll(forceNetwork: true)
+        do {
+            _ = try await api.fetchStudents()
+            haptics.trigger(.success)
+            isAuthenticated = true
+            await refreshAll(forceNetwork: true)
+            return true
+        } catch {
+            await tokenManager.clear()
+            haptics.trigger(.error)
+            loginError = "Портал не подтвердил сессию. Попробуйте войти снова."
+            return false
+        }
     }
 
-    public func completeManualTokenLogin(_ rawToken: String) async {
+    @discardableResult
+    public func completeManualTokenLogin(_ rawToken: String) async -> Bool {
         let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             loginError = "Вставьте непустой ключ доступа"
-            return
+            return false
         }
+        loginError = nil
         await tokenManager.updateToken(trimmed)
-        haptics.trigger(.success)
-        isAuthenticated = true
-        await refreshAll(forceNetwork: true)
+        do {
+            _ = try await api.fetchStudents()
+            haptics.trigger(.success)
+            isAuthenticated = true
+            await refreshAll(forceNetwork: true)
+            return true
+        } catch {
+            await tokenManager.clear()
+            haptics.trigger(.error)
+            loginError = "Ключ доступа не принят порталом. Проверьте значение и повторите."
+            return false
+        }
     }
 
     public func fetchESIALoginURL() async throws -> URL {

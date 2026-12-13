@@ -6,7 +6,10 @@ struct ScheduleTabView: View {
     var embedInNavigationStack: Bool = true
 
     @State private var detail: LessonDetailSheetContext?
+    @State private var showCalendar = false
+    @State private var pickerDate = Date()
     @Namespace private var lessons
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     private var date: CalendarDay { vm.scheduleDay ?? vm.today }
     private var currentSlots: [ScheduleSlot] { vm.slots(on: date) }
@@ -23,7 +26,10 @@ struct ScheduleTabView: View {
 
     private var scheduleContent: some View {
         VStack(spacing: 0) {
-            SchoolWeekPicker(vm: vm, selection: date, select: select)
+            SchoolWeekPicker(vm: vm, selection: date, onCalendar: {
+                pickerDate = date.toDate()
+                showCalendar = true
+            }, select: select)
             DiaryLoadStatus(vm: vm, day: date)
 
             let liveToday = date == vm.today ? vm.liveLesson : nil
@@ -106,6 +112,7 @@ struct ScheduleTabView: View {
                 .adaptiveSheetChrome(detents: target.detents(for: typeSize))
                 .adaptiveZoomSheetTransition(sourceID: target.id, in: lessons)
         }
+        .sheet(isPresented: $showCalendar) { calendarSheet }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Обновить", systemImage: "arrow.clockwise") {
@@ -119,9 +126,38 @@ struct ScheduleTabView: View {
         }
     }
 
+    private var calendarSheet: some View {
+        let bounds = vm.selectableDates
+        return NavigationStack {
+            ScrollView {
+                DatePicker("Выберите дату", selection: $pickerDate,
+                           in: bounds.lowerBound.toDate(hour: 0)...bounds.upperBound.toDate(hour: 23, minute: 59),
+                           displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .environment(\.calendar, DiaryDates.moscowCalendar)
+                    .environment(\.timeZone, DiaryDates.moscowTimeZone)
+                    .padding(.horizontal)
+            }
+            .navigationTitle("Календарь")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { showCalendar = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") {
+                        showCalendar = false
+                        select(CalendarDay(date: pickerDate))
+                    }
+                }
+            }
+        }
+        .adaptiveSheetChrome(detents: [.height(456), .large])
+    }
+
     private func select(_ day: CalendarDay) {
         guard vm.selectableDates.contains(day) else { return }
-        vm.scheduleDay = day
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            vm.scheduleDay = day
+        }
         Task { await vm.ensureWeek(day) }
     }
 
@@ -281,13 +317,6 @@ private struct StructuredScheduleRow: View {
                     .fill(isLive ? Color.green : (isPast ? Color.secondary.opacity(0.32) : vis.color))
                     .frame(width: isLive ? 10 : 8, height: isLive ? 10 : 8)
                     .padding(.top, 2)
-
-                if !isLast {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.18))
-                        .frame(width: 1.5)
-                        .frame(maxHeight: .infinity)
-                }
             }
             .frame(width: 46)
             .padding(.top, 10)
@@ -341,6 +370,15 @@ private struct StructuredScheduleRow: View {
                 }
             }
             .padding(.bottom, 8)
+        }
+        .background(alignment: .leading) {
+            if !isLast {
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.18))
+                    .frame(width: 1.5)
+                    .padding(.top, 46)
+                    .padding(.leading, 22.25)
+            }
         }
     }
 }

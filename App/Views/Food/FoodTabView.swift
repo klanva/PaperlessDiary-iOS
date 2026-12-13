@@ -431,27 +431,35 @@ struct FoodTabView: View {
         return ("bag.fill", .indigo)
     }
 
-    private static let moneyFormatter: NumberFormatter = {
-        let nf = NumberFormatter()
-        nf.numberStyle = .decimal
-        nf.minimumFractionDigits = 2
-        nf.maximumFractionDigits = 2
-        nf.decimalSeparator = ","
-        nf.groupingSeparator = " "
-        return nf
-    }()
-
     private func formatDecimalMoney(_ dec: Decimal) -> String {
-        Self.moneyFormatter.string(from: NSDecimalNumber(decimal: dec)) ?? "0,00"
+        formatDecimalRubles(dec)
     }
 
     private func formatMoney(_ raw: String) -> String {
-        let clean = raw.replacingOccurrences(of: "\u{00A0}", with: "")
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        guard let dec = Decimal(string: clean) else { return raw }
-        return formatDecimalMoney(dec)
+        formatRubles(raw)
     }
+}
+
+private let sharedRublesFormatter: NumberFormatter = {
+    let nf = NumberFormatter()
+    nf.numberStyle = .decimal
+    nf.minimumFractionDigits = 2
+    nf.maximumFractionDigits = 2
+    nf.decimalSeparator = ","
+    nf.groupingSeparator = " "
+    return nf
+}()
+
+private func formatDecimalRubles(_ dec: Decimal) -> String {
+    sharedRublesFormatter.string(from: NSDecimalNumber(decimal: dec)) ?? "0,00"
+}
+
+private func formatRubles(_ raw: String) -> String {
+    let clean = raw.replacingOccurrences(of: "\u{00A0}", with: "")
+        .replacingOccurrences(of: " ", with: "")
+        .replacingOccurrences(of: ",", with: ".")
+    guard let dec = Decimal(string: clean) else { return raw }
+    return formatDecimalRubles(dec)
 }
 
 private extension Color {
@@ -503,7 +511,7 @@ private struct FoodTransferSheet: View {
                 Section("Между счетами") {
                     Picker("Откуда", selection: $fromId) {
                         ForEach(vm.foodAccounts) { acc in
-                            Text("\(acc.displayTitle) (\(acc.balanceText) ₽)").tag(acc.id)
+                            Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
                         }
                     }
                     Button {
@@ -518,7 +526,7 @@ private struct FoodTransferSheet: View {
                     }
                     Picker("Куда", selection: $toId) {
                         ForEach(vm.foodAccounts.filter { $0.id != fromId }) { acc in
-                            Text("\(acc.displayTitle) (\(acc.balanceText) ₽)").tag(acc.id)
+                            Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
                         }
                     }
                 }
@@ -580,7 +588,7 @@ private struct FoodTransferSheet: View {
                     }
 
                     if let fromAcc = fromAccount {
-                        Text("Доступно: \(fromAcc.balanceText) ₽")
+                        Text("Доступно: \(formatRubles(fromAcc.balanceText)) ₽")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

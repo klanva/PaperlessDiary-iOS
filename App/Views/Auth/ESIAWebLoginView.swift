@@ -9,7 +9,14 @@ private enum ESIAWebCommand: Equatable {
 
 struct ESIAWebLoginView: View {
     let initialURL: URL
+    var onCancel: (() -> Void)? = nil
     let onTokenCaptured: (String, [String: String]) -> Void
+
+    static func clearBrowserSessionData() async {
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        await store.removeData(ofTypes: types, modifiedSince: .distantPast)
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var currentHost: String = ""
@@ -34,7 +41,7 @@ struct ESIAWebLoginView: View {
                     loadError: $loadError,
                     onTokenCaptured: { token, cookies in
                         onTokenCaptured(token, cookies)
-                        dismiss()
+                        if onCancel == nil { dismiss() }
                     }
                 )
 
@@ -67,7 +74,9 @@ struct ESIAWebLoginView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") { dismiss() }
+                    Button("Закрыть") {
+                        if let onCancel { onCancel() } else { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {

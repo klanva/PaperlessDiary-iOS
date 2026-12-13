@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct LoginView: View {
     let vm: AppViewModel
@@ -24,7 +27,7 @@ struct LoginView: View {
                     .padding(.top, 34)
 
                     VStack(alignment: .leading, spacing: 22) {
-                        feature("checklist", .blue, "Задания по дням", "Соберите план на неделю и отмечайте готовое с виджета.")
+                        feature("checklist", .accentColor, "Задания по дням", "Соберите план на неделю и отмечайте готовое с виджета.")
                         feature("chart.xyaxis.line", .green, "Прогноз оценок", "Узнайте, сколько пятёрок нужно до цели с учётом веса работ.")
                         feature("bell.badge", .orange, "До звонка", "Время до конца урока видно на экране блокировки.")
                     }
@@ -93,16 +96,38 @@ private struct ESIASignInSheet: View {
     @State private var loading = false
     @State private var provider: URL?
     @State private var failed = false
+    @State private var failureDetail: String?
     @State private var connecting = false
     @State private var detent = PresentationDetent.medium
+    @State private var showEmailLogin = false
+    @State private var showTokenLogin = false
+    @State private var cookiesCleared = false
 
     var body: some View {
         Group {
             if let provider {
-                ESIAWebLoginView(initialURL: provider) { token, cookies in
-                    connecting = true
-                    Task { await vm.completeWebLogin(jwtToken: token, cookies: cookies) }
-                }
+                ESIAWebLoginView(
+                    initialURL: provider,
+                    onCancel: {
+                        self.provider = nil
+                        detent = size.isAccessibilitySize ? .large : .medium
+                    },
+                    onTokenCaptured: { token, cookies in
+                        self.provider = nil
+                        connecting = true
+                        Task {
+                            let ok = await vm.completeWebLogin(jwtToken: token, cookies: cookies)
+                            connecting = false
+                            if ok {
+                                dismiss()
+                            } else {
+                                failed = true
+                                failureDetail = vm.loginError
+                                detent = size.isAccessibilitySize ? .large : .medium
+                            }
+                        }
+                    }
+                )
             } else {
                 NavigationStack {
                     ScrollView {
@@ -110,9 +135,18 @@ private struct ESIASignInSheet: View {
                             Image(systemName: failed ? "wifi.exclamationmark" : "person.badge.shield.checkmark.fill")
                                 .font(.system(size: 48)).foregroundStyle(Color.accentColor.gradient)
                                 .contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
-                            Text(failed ? "Не удалось подключиться" : "Вход через ЕСИА").font(.title2.bold())
-                            Text(failed ? "Проверьте подключение к интернету и попробуйте снова." : "Подтвердите вход на Госуслугах. После этого дневник откроется автоматически.")
+                            Text(connecting ? "Проверяем сессию…" : (failed ? "Не удалось подключиться" : "Вход через ЕСИА")).font(.title2.bold())
+                            Text(connecting
+                                 ? "Загружаем профиль ученика и сохраняем ключ в Связке ключей iPhone."
+                                 : (failed
+                                    ? (failureDetail ?? "Проверьте подключение к интернету и попробуйте снова.")
+                                    : "Подтвердите вход на Госуслугах. После этого дневник откроется автоматически."))
                                 .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            if cookiesCleared {
+                                Label("Данные браузера очищены", systemImage: "checkmark.circle.fill")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(.green)
+                            }
                         }
                         .multilineTextAlignment(.center).padding(.horizontal, 24).padding(.vertical, 12)
                         .frame(maxWidth: .infinity)
@@ -121,25 +155,59 @@ private struct ESIASignInSheet: View {
                     .safeAreaInset(edge: .bottom) {
                         Button {
                             vm.haptics.trigger(.tap)
+                            failed = false
+                            failureDetail = nil
                             loading = true
                         } label: {
-                            HStack {
-                                if loading { ProgressView().tint(.white) }
-                                Text(loading ? "Подключение…" : (failed ? "Повторить" : "Продолжить"))
+                            HStack(spacing: 8) {
+                                if loading || connecting { ProgressView().tint(.white) }
+                                Text(connecting ? "Проверка…" : (loading ? "Подключение…" : (failed ? "Повторить" : "Продолжить")))
                             }.font(.headline).frame(maxWidth: .infinity, minHeight: 32)
                         }
                         .controlSize(.large).adaptiveGlassButton(prominent: true)
-                        .disabled(loading).padding(.horizontal, 22).padding(.vertical, 12)
+                        .disabled(loading || connecting).padding(.horizontal, 22).padding(.vertical, 12)
                     }
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Отмена") { dismiss() }
+                                .disabled(connecting)
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                Button("По почте и паролю", systemImage: "envelope") {
+                                    detent = .large
+                                    showEmailLogin = true
+                                }
+                                Button("По ключу доступа", systemImage: "key") {
+                                    detent = .large
+                                    showTokenLogin = true
+                                }
+                                Divider()
+                                Button("Сбросить сессию браузера", systemImage: "arrow.counterclockwise") {
+                                    vm.haptics.trigger(.tap)
+                                    Task {
+                                        await ESIAWebLoginView.clearBrowserSessionData()
+                                        cookiesCleared = true
+                                    }
+                                }
+                            } label: {
+                                Label("Другие способы входа", systemImage: "ellipsis.circle")
+                            }
+                            .disabled(connecting)
+                        }
+                    }
+                    .navigationDestination(isPresented: $showEmailLogin) {
+                        NativeEmailLoginView(vm: vm) { dismiss() }
+                    }
+                    .navigationDestination(isPresented: $showTokenLogin) {
+                        NativeManualTokenView(vm: vm) { dismiss() }
                     }
                 }
             }
         }
         .presentationDragIndicator(.visible)
-        .presentationDetents(provider != nil || size.isAccessibilitySize ? [.large] : [.medium, .large], selection: $detent)
+        .presentationDetents(provider != nil || showEmailLogin || showTokenLogin || size.isAccessibilitySize ? [.large] : [.medium, .large], selection: $detent)
         .onAppear { if size.isAccessibilitySize { detent = .large } }
         .interactiveDismissDisabled(connecting)
         .task(id: loading) {
@@ -154,8 +222,130 @@ private struct ESIASignInSheet: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 failed = true
+                failureDetail = nil
                 vm.haptics.trigger(.error)
             }
         }
+    }
+}
+
+private struct NativeEmailLoginView: View {
+    let vm: AppViewModel
+    let onSuccess: () -> Void
+    @State private var email = ""
+    @State private var password = ""
+    @State private var submitting = false
+    @FocusState private var focused: Field?
+    private enum Field { case email, password }
+
+    var body: some View {
+        Form {
+            Section("Учётная запись портала") {
+                TextField("Электронная почта", text: $email)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focused, equals: .email)
+                    .submitLabel(.next)
+                    .onSubmit { focused = .password }
+                SecureField("Пароль", text: $password)
+                    .textContentType(.password)
+                    .focused($focused, equals: .password)
+                    .submitLabel(.go)
+                    .onSubmit { submit() }
+            }
+            if let error = vm.loginError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.red)
+                }
+            }
+            Section {
+                Button { submit() } label: {
+                    HStack(spacing: 8) {
+                        if submitting { ProgressView().tint(.white) }
+                        Text(submitting ? "Входим…" : "Войти")
+                    }.font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .controlSize(.large).adaptiveGlassButton(prominent: true)
+                .disabled(submitting || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                .listRowBackground(Color.clear)
+            } footer: {
+                Text("Поддерживается автозаполнение из «Паролей» iPhone и Face ID.")
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Почта и пароль")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func submit() {
+        guard !submitting else { return }
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !password.isEmpty else { return }
+        vm.haptics.trigger(.tap)
+        submitting = true
+        Task {
+            let ok = await vm.signInWithEmail(email: trimmed, password: password)
+            submitting = false
+            if ok { onSuccess() }
+        }
+    }
+}
+
+private struct NativeManualTokenView: View {
+    let vm: AppViewModel
+    let onSuccess: () -> Void
+    @State private var token = ""
+    @State private var submitting = false
+
+    var body: some View {
+        Form {
+            Section("Ключ X-JWT-Token") {
+                TextField("eyJ…", text: $token, axis: .vertical)
+                    .lineLimit(3...6)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.footnote.monospaced())
+#if canImport(UIKit)
+                Button("Вставить из буфера обмена", systemImage: "doc.on.clipboard") {
+                    if let pasted = UIPasteboard.general.string {
+                        vm.haptics.trigger(.tap)
+                        token = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+#endif
+            }
+            if let error = vm.loginError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.red)
+                }
+            }
+            Section {
+                Button {
+                    guard !submitting else { return }
+                    vm.haptics.trigger(.tap)
+                    submitting = true
+                    Task {
+                        let ok = await vm.completeManualTokenLogin(token)
+                        submitting = false
+                        if ok { onSuccess() }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if submitting { ProgressView().tint(.white) }
+                        Text(submitting ? "Проверяем…" : "Подключить")
+                    }.font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .controlSize(.large).adaptiveGlassButton(prominent: true)
+                .disabled(submitting || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .listRowBackground(Color.clear)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Ключ доступа")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

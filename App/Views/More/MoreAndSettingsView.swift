@@ -62,7 +62,7 @@ struct MoreAndSettingsView: View {
                             Divider().frame(height: 28)
                             profileStatTile(
                                 title: vm.latestSnapshot?.tomorrowTitle ?? "План ДЗ",
-                                value: vm.tomorrowRemainingCount > 0 ? "\(vm.tomorrowRemainingCount) ост." : ((vm.latestSnapshot?.tomorrowTotalCount ?? 0) > 0 ? "Готово" : "Нет ДЗ"),
+                                value: vm.tomorrowRemainingCount > 0 ? remainingTasksLabel(vm.tomorrowRemainingCount) : ((vm.latestSnapshot?.tomorrowTotalCount ?? 0) > 0 ? "Готово" : "Нет ДЗ"),
                                 color: vm.tomorrowRemainingCount == 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : Color.accentColor
                             )
                             Divider().frame(height: 28)
@@ -394,6 +394,17 @@ struct MoreAndSettingsView: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func remainingTasksLabel(_ count: Int) -> String {
+        let mod100 = count % 100
+        let mod10 = count % 10
+        if (11...14).contains(mod100) { return "\(count) задач" }
+        switch mod10 {
+        case 1: return "\(count) задача"
+        case 2, 3, 4: return "\(count) задачи"
+        default: return "\(count) задач"
+        }
     }
 
     private func hapticTestPill(_ title: String, event: HapticEventKind) -> some View {

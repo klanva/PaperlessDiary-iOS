@@ -6,6 +6,7 @@ struct SchoolWeekPicker: View {
     let vm: AppViewModel
     let selection: CalendarDay
     var showsProgress = false
+    var highlightsWholeWeek = false
     var onCalendar: (() -> Void)? = nil
     let select: (CalendarDay) -> Void
     private var title: String {
@@ -54,8 +55,9 @@ struct SchoolWeekPicker: View {
             .padding(.trailing, 4)
 
             WeekLens(days: days, selection: selection, showsProgress: showsProgress,
+                     highlightsWholeWeek: highlightsWholeWeek,
                      theme: vm.preferences.accentTheme, select: select, haptics: vm.haptics)
-                .frame(height: 66)
+                .frame(height: 68)
                 .padding(.horizontal, 8)
         }
         .padding(.bottom, 6)
@@ -94,6 +96,7 @@ private struct WeekLens: View {
     let days: [WeekDay]
     let selection: CalendarDay
     let showsProgress: Bool
+    let highlightsWholeWeek: Bool
     let theme: DiaryAccentTheme
     let select: (CalendarDay) -> Void
     let haptics: HapticsManager
@@ -110,36 +113,51 @@ private struct WeekLens: View {
             let active = Int(offset.rounded())
             let stretch = abs(offset - CGFloat(active)) * 0.30
             let lifted = !reduceMotion && position != nil
+            let showSinglePill = !highlightsWholeWeek || position != nil
             let frame = LensFrame(width: width, offset: offset, stretch: stretch, lifted: lifted,
                                   dragging: position != nil, reduceMotion: reduceMotion)
             ZStack(alignment: .leading) {
+                if !showSinglePill {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(theme.color.opacity(0.11))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(theme.color.opacity(0.24), lineWidth: 1)
+                        }
+                        .frame(height: 64)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+
                 HStack(spacing: 0) {
                     ForEach(days.indices, id: \.self) { index in
                         dayButton(days[index], index: index)
                             .frame(width: width)
                     }
                 }
-                Color.clear
-                    .frame(width: frame.diameter, height: 61)
-                    .floatingGlassCapsule(tint: theme.color, interactive: true)
-                    .modifier(frame)
+                if showSinglePill {
+                    Color.clear
+                        .frame(width: frame.diameter, height: 63)
+                        .floatingGlassCapsule(tint: theme.color, interactive: true)
+                        .modifier(frame)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+
+                    // Clip the selected ink to the moving glass, including halfway between days.
+                    HStack(spacing: 0) {
+                        ForEach(days.indices, id: \.self) { index in
+                            DayLabel(day: days[index], showsProgress: showsProgress, theme: theme, highlighted: true)
+                                .equatable().frame(width: width)
+                        }
+                    }
+                    .mask(alignment: .leading) {
+                        Capsule().frame(width: frame.diameter, height: 63).modifier(frame)
+                    }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-
-                // Clip the selected ink to the moving glass, including halfway between days.
-                HStack(spacing: 0) {
-                    ForEach(days.indices, id: \.self) { index in
-                        DayLabel(day: days[index], showsProgress: showsProgress, theme: theme, highlighted: true)
-                            .equatable().frame(width: width)
-                    }
                 }
-                .mask(alignment: .leading) {
-                    Capsule().frame(width: frame.diameter, height: 61).modifier(frame)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
-            .frame(height: 66)
+            .frame(height: 68)
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 6).updating($position) { value, state, _ in
                 if abs(value.translation.width) > abs(value.translation.height) { state = value.location.x }
@@ -157,7 +175,7 @@ private struct WeekLens: View {
     private func dayButton(_ day: WeekDay, index: Int) -> some View {
         let detail = day.remaining.map { "Выполнено \(day.total - $0) из \(day.total)" } ?? "Без заданий"
         return Button {
-            guard day.date != selection, position == nil else { return }
+            guard (day.date != selection || highlightsWholeWeek), position == nil else { return }
             haptics.trigger(.navigation)
             select(day.date)
         } label: {
@@ -220,11 +238,14 @@ private struct DayLabel: View, Equatable {
                     }
                 }
                 if day.hasGrades && !showsProgress {
-                    Circle().fill(highlighted ? ink : .green).frame(width: 5, height: 5)
+                    RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                        .fill(highlighted ? ink.opacity(0.92) : .green)
+                        .frame(width: 4.5, height: 4.5)
+                        .rotationEffect(.degrees(45))
                 }
             }
-            .frame(height: 10)
+            .frame(height: 11)
         }
-        .frame(maxWidth: .infinity, minHeight: 62)
+        .frame(maxWidth: .infinity, minHeight: 64)
     }
 }

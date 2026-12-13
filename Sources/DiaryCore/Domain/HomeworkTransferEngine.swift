@@ -375,12 +375,33 @@ public enum HomeworkTransferEngine {
             idx.realSlotsByDate[day] = sortAndDedupeSlots(slots)
         }
 
-        // Never copy a one-off substitution over a published weekly timetable.
-        for date in idx.realDatesWithLessons.sorted() {
-            idx.effectiveWeekly[date.isoWeekday - 1] = idx.realSlotsByDate[date] ?? []
+        // Build consensus weekly template from frequency-weighted timetable first,
+        // falling back to real lessons only for weekdays with no published timetable.
+        // This ensures a one-off shortened exam/holiday day never overwrites the normal week.
+        let consensusTimetable = normalizeTimetable(timetable)
+        for dowIdx in 0..<7 {
+            let slots = consensusTimetable[dowIdx].map { item in
+                let start = DiaryDates.minutesOfDay(item.datetimeFrom)
+                let end = DiaryDates.minutesOfDay(item.datetimeTo)
+                return ScheduleSlot(
+                    subjectId: item.subjectId,
+                    subjectName: item.subjectName,
+                    number: item.number,
+                    startMinutes: start ?? 0,
+                    endMinutes: end ?? 0,
+                    startTimeLabel: start.map(DiaryDates.timeLabel),
+                    endTimeLabel: end.map(DiaryDates.timeLabel)
+                )
+            }
+            if !slots.isEmpty {
+                idx.effectiveWeekly[dowIdx] = sortAndDedupeSlots(slots)
+            }
         }
-        for date in idx.timetableByDate.keys.sorted() {
-            idx.effectiveWeekly[date.isoWeekday - 1] = idx.timetableByDate[date] ?? []
+        for dowIdx in 0..<7 where idx.effectiveWeekly[dowIdx].isEmpty {
+            let realForDow = idx.realDatesWithLessons.filter { $0.isoWeekday - 1 == dowIdx }.sorted()
+            if let latest = realForDow.last, let slots = idx.realSlotsByDate[latest], !slots.isEmpty {
+                idx.effectiveWeekly[dowIdx] = slots
+            }
         }
         return idx
     }
@@ -393,33 +414,35 @@ public enum HomeworkTransferEngine {
     ) -> TargetLessonResolution {
         let norm = normalizeName(subjectName)
 
-        // Compare actual dates before using the weekly template. An explicit replacement
-        // supersedes that day's timetable, including when the original subject is absent.
+        // Compare actual dates alongside unpublished gap weeks before jumping to a later real lesson.
+        // An explicit real-lesson day (replacement/cancellation) supersedes that day's timetable.
         let actual = (index.bySubjectId[subjectId] ?? [:]).merging(index.bySubjectName[norm] ?? [:]) { id, _ in id }
         let nextActual = actual.keys.filter { $0 > issuedDate }.min()
-        for cand in index.timetableByDate.keys.sorted() where cand > issuedDate && !index.realDatesWithLessons.contains(cand) {
-            if let nextActual, cand >= nextActual { break }
-            if let slot = index.slots(on: cand).first(where: { (subjectId > 0 && $0.subjectId == subjectId) || (!norm.isEmpty && $0.normName == norm) }) {
-                return TargetLessonResolution(date: cand, lessonNumber: slot.number)
+        let maxProbe = nextActual ?? issuedDate.addingDays(maxFallbackDays)
+        var probe = issuedDate.addingDays(1)
+        var firstSchoolDay: CalendarDay?
+        var steps = 0
+
+        while probe <= maxProbe && steps < maxFallbackDays {
+            steps += 1
+            if let nextActual, probe == nextActual {
+                return TargetLessonResolution(date: nextActual, lessonNumber: actual[nextActual] ?? 0)
             }
+            if !index.realDatesWithLessons.contains(probe) {
+                let slots = index.slots(on: probe)
+                if !slots.isEmpty {
+                    if firstSchoolDay == nil { firstSchoolDay = probe }
+                    if let slot = slots.first(where: {
+                        (subjectId > 0 && $0.subjectId > 0 && $0.subjectId == subjectId) || (!norm.isEmpty && $0.normName == norm)
+                    }) {
+                        return TargetLessonResolution(date: probe, lessonNumber: slot.number)
+                    }
+                }
+            }
+            probe = probe.addingDays(1)
         }
         if let nextActual {
             return TargetLessonResolution(date: nextActual, lessonNumber: actual[nextActual] ?? 0)
-        }
-
-        var firstSchoolDay: CalendarDay?
-        for offset in 1...maxFallbackDays {
-            let cand = issuedDate.addingDays(offset)
-            let slots = index.slots(on: cand)
-            if slots.isEmpty { continue }
-            if firstSchoolDay == nil { firstSchoolDay = cand }
-            for slot in slots {
-                let idMatch = subjectId > 0 && slot.subjectId > 0 && subjectId == slot.subjectId
-                let nameMatch = !norm.isEmpty && norm == slot.normName
-                if idMatch || nameMatch {
-                    return TargetLessonResolution(date: cand, lessonNumber: slot.number)
-                }
-            }
         }
 
         if let firstSchoolDay {

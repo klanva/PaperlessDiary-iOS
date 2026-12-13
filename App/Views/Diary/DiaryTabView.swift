@@ -171,7 +171,9 @@ private struct DiaryLessonRow: View {
     let tasks: [PlannerTaskItem]
     let open: () -> Void
     private var card: HomeworkDayCard { target.card }
-    private var done: Bool { !tasks.isEmpty && tasks.allSatisfy(\.isCompleted) }
+    private var completedCount: Int { tasks.filter(\.isCompleted).count }
+    private var done: Bool { !tasks.isEmpty && completedCount == tasks.count }
+    private var isPartial: Bool { completedCount > 0 && completedCount < tasks.count }
     private var copy: String { HomeworkTextFormatter.copyableText(for: card) }
     private var time: some View {
         let order = (1...98).contains(card.order) ? "Урок \(card.order)" : "Задание"
@@ -212,13 +214,14 @@ private struct DiaryLessonRow: View {
                 .accessibilityIdentifier("lesson.\(card.order)")
                 if !tasks.isEmpty {
                     Button { vm.toggleDiaryCardCompleted(card, on: target.sectionDate) } label: {
-                        Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                            .font(.title2).foregroundStyle(done ? Color.green : Color.secondary)
+                        Image(systemName: done ? "checkmark.circle.fill" : (isPartial ? "circle.lefthalf.filled" : "circle"))
+                            .font(.title2).foregroundStyle(done ? Color.green : (isPartial ? Color.accentColor : Color.secondary))
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(done ? "Вернуть в план, \(card.subject)" : "Выполнить все задания, \(card.subject)")
+                    .accessibilityValue(isPartial ? "Выполнено \(completedCount) из \(tasks.count)" : "")
                 }
             }
             ForEach(tasks) { task in

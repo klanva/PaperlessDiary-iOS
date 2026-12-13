@@ -487,7 +487,10 @@ private struct SubjectStocksRow: View {
         let color = GradeColorPalette.color(for: avg, thresholds: thresholds)
         let recent = Array(summary.evaluatedMarks.prefix(typeSize.isAccessibilitySize ? 3 : 5))
         let points = typeSize >= .xxLarge ? [] : trend
-        let baseline = points.contains { $0.runningAverage < 2 } ? 1.0 : 2.0
+        let minVal = points.map(\.runningAverage).min() ?? 2.0
+        let maxVal = points.map(\.runningAverage).max() ?? 5.0
+        let baseline = max(1.0, minVal - 0.35)
+        let ceiling = min(5.15, max(baseline + 0.55, maxVal + 0.12))
 
         HStack(spacing: 10) {
             SubjectIconBadge(subjectName: summary.subjectName, size: 32)
@@ -537,7 +540,7 @@ private struct SubjectStocksRow: View {
                     .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     .foregroundStyle(color)
                 }
-                .chartYScale(domain: baseline...5.05)
+                .chartYScale(domain: baseline...ceiling)
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
                 .frame(width: 50, height: 24)

@@ -28,7 +28,7 @@ struct MainTabView: View {
                 Tab(tab.title, systemImage: tab.systemImage, value: tab) {
                     tabContent(for: tab)
                 }
-                .badge(tab == .planner ? vm.tomorrowRemainingCount : 0)
+                .badge(tab == .planner && vm.activeTab != .planner ? vm.tomorrowRemainingCount : 0)
             }
         }
         .adaptiveTabBarMinimize()

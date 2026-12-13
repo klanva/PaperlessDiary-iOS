@@ -56,10 +56,13 @@ struct LessonDetailSheet: View {
                             let date = "\(context.sectionDate.ruWeekdayName), \(context.sectionDate.ruShortDateTitle)"
                             Group {
                                 if let start = context.startTime, !start.isEmpty {
-                                    let time = start + (context.endTime.map { "–" + $0 } ?? "")
+                                    let time = start + (context.endTime.map { "\u{2060}–\u{2060}" + $0 } ?? "")
                                     ViewThatFits(in: .horizontal) {
                                         Text("\(date) · \(time)").fixedSize()
-                                        VStack(alignment: .leading, spacing: 2) { Text(date); Text(time) }
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(date)
+                                            Text(time).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                                        }
                                     }
                                 } else { Text(date) }
                             }
@@ -83,6 +86,7 @@ struct LessonDetailSheet: View {
                         .padding(.vertical, 2)
                     }
                 }
+                .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(0.92))
 
                 // Grades for this lesson
                 if !card.estimates.isEmpty {
@@ -106,6 +110,7 @@ struct LessonDetailSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(0.92))
                 }
 
                 // Homework Tasks & Attachments
@@ -147,6 +152,7 @@ struct LessonDetailSheet: View {
                 } header: {
                     Text("Домашнее задание")
                 }
+                .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(0.92))
 
                 // Quick Interactive Liquid Glass Actions
                 if !card.isPlaceholder {
@@ -210,12 +216,13 @@ struct LessonDetailSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(0.92))
                 }
             }
             .listStyle(.insetGrouped)
             .contentMargins(.top, 12, for: .scrollContent)
             .adaptiveSoftScrollEdge(.vertical)
-            .navigationTitle(card.order > 0 && card.order < 99 ? "Урок \(card.order)" : "Урок")
+            .navigationTitle(card.order > 0 && card.order < 99 ? "\(card.order) урок" : "Урок")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

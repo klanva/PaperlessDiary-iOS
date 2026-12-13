@@ -11,6 +11,8 @@ struct HomeworkPlannerView: View {
     var embedInNavigationStack = true
     var isModal = false
     @State private var mode = PlannerPeriodMode.day
+    @State private var showCalendar = false
+    @State private var pickerDate = Date()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,13 +29,23 @@ struct HomeworkPlannerView: View {
         let dates = mode == .day ? [day] : day.week
         let summaries = dates.compactMap { vm.plan(on: $0) }
         return VStack(spacing: 0) {
-            SchoolWeekPicker(vm: vm, selection: day, showsProgress: true, select: { date in
-                let sameWeek = date.weekStart == day.weekStart
-                withAnimation(animation) {
-                    vm.plannerDay = date
-                    if mode == .week && sameWeek { mode = .day }
+            SchoolWeekPicker(
+                vm: vm,
+                selection: day,
+                showsProgress: true,
+                highlightsWholeWeek: mode == .week,
+                onCalendar: {
+                    pickerDate = day.toDate()
+                    showCalendar = true
+                },
+                select: { date in
+                    let sameWeek = date.weekStart == day.weekStart
+                    withAnimation(animation) {
+                        vm.plannerDay = date
+                        if mode == .week && sameWeek { mode = .day }
+                    }
                 }
-            })
+            )
             DiaryLoadStatus(vm: vm, day: day)
             List {
                 if summaries.isEmpty {
@@ -54,7 +66,10 @@ struct HomeworkPlannerView: View {
                         let visible = summary.displaying(prefs.completedTaskBehavior)
                         Section {
                             progress(summary)
-                            ForEach(visible.tasks) { task in taskRow(task) }
+                            ForEach(Array(visible.tasks.enumerated()), id: \.element.id) { index, task in
+                                let showSubject = index == 0 || visible.tasks[index - 1].subject != task.subject
+                                taskRow(task, showSubject: showSubject)
+                            }
                         }
                     }
                 }
@@ -90,7 +105,38 @@ struct HomeworkPlannerView: View {
             if embedInNavigationStack { StudentHeaderToolbar(vm: vm, tab: .planner) }
         }
         .onChange(of: mode) { _, _ in vm.haptics.trigger(.navigation) }
+        .sheet(isPresented: $showCalendar) { calendarSheet }
         .task(id: day) { await vm.ensureWeek(day) }
+    }
+
+    private var calendarSheet: some View {
+        let bounds = vm.selectableDates
+        return NavigationStack {
+            ScrollView {
+                DatePicker("Выберите дату", selection: $pickerDate,
+                           in: bounds.lowerBound.toDate(hour: 0)...bounds.upperBound.toDate(hour: 23, minute: 59),
+                           displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .environment(\.calendar, DiaryDates.moscowCalendar)
+                    .environment(\.timeZone, DiaryDates.moscowTimeZone)
+                    .padding(.horizontal)
+            }
+            .navigationTitle("Календарь")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { showCalendar = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") {
+                        showCalendar = false
+                        withAnimation(animation) {
+                            vm.plannerDay = CalendarDay(date: pickerDate)
+                            mode = .day
+                        }
+                    }
+                }
+            }
+        }
+        .adaptiveSheetChrome(detents: [.height(456), .large])
     }
 
     private func progress(_ summary: PlannerDaySummary) -> some View {
@@ -133,7 +179,7 @@ struct HomeworkPlannerView: View {
         withAnimation(animation) { vm.togglePlannerTask(key: task.id, educationId: id) }
     }
 
-    private func taskRow(_ task: PlannerTaskItem) -> some View {
+    private func taskRow(_ task: PlannerTaskItem, showSubject: Bool) -> some View {
         let actionTitle = task.isCompleted ? "Вернуть" : "Готово"
         let symbol = task.isCompleted ? "arrow.uturn.backward" : "checkmark"
         let visual = SubjectVisuals.visual(for: task.subject)
@@ -148,7 +194,9 @@ struct HomeworkPlannerView: View {
             .accessibilityLabel("\(actionTitle), \(task.subject)")
             .accessibilityValue(task.isCompleted ? "Выполнено" : "В работе")
             VStack(alignment: .leading, spacing: 5) {
-                Text(task.subject).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                if showSubject {
+                    Text(task.subject).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
                 Text(task.displayText).strikethrough(task.isCompleted)
                     .foregroundStyle(task.isCompleted ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)

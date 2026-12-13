@@ -364,8 +364,10 @@ public struct AdaptiveTickSlider: View {
             set: { raw in
                 let clamped = min(range.upperBound, max(range.lowerBound, raw))
                 if step > 0 {
-                    let snapped = clamped == range.upperBound ? clamped : range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
-                    let tick = min(range.upperBound, max(range.lowerBound, snapped))
+                    let rawSnapped = clamped == range.upperBound ? clamped : range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
+                    let precision = step < 1.0 ? 100.0 : 1.0
+                    let clean = (rawSnapped * precision).rounded() / precision
+                    let tick = min(range.upperBound, max(range.lowerBound, clean))
                     if abs(value - tick) > step * 1e-6 { value = tick }
                 } else {
                     value = clamped

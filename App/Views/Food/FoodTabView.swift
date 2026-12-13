@@ -72,43 +72,6 @@ struct FoodTabView: View {
                 }
             }
 
-            if !vm.foodAccounts.isEmpty {
-                Section("Кошельки") {
-                    ForEach(vm.foodAccounts) { account in
-                        let style = walletIconStyle(for: account.displayTitle)
-                        HStack(spacing: 12) {
-                            Image(systemName: style.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 34, height: 34)
-                                .background(style.color.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(account.displayTitle)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                if !account.customerName.isEmpty {
-                                    Text(account.customerName)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer(minLength: 8)
-
-                            Text("\(formatMoney(account.balanceText)) ₽")
-                                .font(.system(size: 16, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .foregroundStyle(.primary)
-                                .fixedSize()
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-            }
-
             if !vm.foodSpending.days.isEmpty {
                 Section("Активность трат") {
                     appleCardSpendingWidget
@@ -195,12 +158,6 @@ struct FoodTabView: View {
         .navigationTitle("Питание")
         .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Обновить", systemImage: "arrow.clockwise") {
-                    vm.haptics.trigger(.tap)
-                    Task { await vm.refreshFoodNow() }
-                }
-            }
             if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm, tab: .food)
             }
@@ -230,10 +187,6 @@ struct FoodTabView: View {
                 .foregroundStyle(.white.opacity(0.82))
 
                 Spacer()
-
-                Image(systemName: "wave.3.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.65))
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -420,17 +373,6 @@ struct FoodTabView: View {
 
     // MARK: - Formatting & Smart Category Icons
 
-    private func walletIconStyle(for title: String) -> (symbol: String, color: Color) {
-        let low = title.lowercased()
-        if low.contains("горяч") || low.contains("основ") {
-            return ("fork.knife", .orange)
-        }
-        if low.contains("буфет") || low.contains("доп") {
-            return ("cup.and.saucer.fill", .teal)
-        }
-        return ("wallet.bifold.fill", .indigo)
-    }
-
     private func mealCategoryStyle(for name: String) -> (symbol: String, color: Color) {
         let low = name.lowercased()
         if low.contains("чай") || low.contains("кофе") || low.contains("сок") || low.contains("вода") || low.contains("компот") || low.contains("напит") || low.contains("какао") || low.contains("морс") {
@@ -525,25 +467,63 @@ private struct FoodTransferSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Между счетами") {
-                    Picker("Откуда", selection: $fromId) {
-                        ForEach(vm.foodAccounts) { acc in
-                            Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
+                Section("Направление перевода") {
+                    if vm.foodAccounts.count == 2, let fromAcc = fromAccount, let toAcc = toAccount {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(fromAcc.displayTitle)
+                                        .font(.headline)
+                                    Image(systemName: "arrow.right")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.secondary)
+                                    Text(toAcc.displayTitle)
+                                        .font(.headline)
+                                }
+                                Text("\(formatRubles(fromAcc.balanceText)) ₽ → \(formatRubles(toAcc.balanceText)) ₽")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Button {
+                                vm.haptics.trigger(.tap)
+                                let oldFrom = fromId
+                                fromId = toId
+                                toId = oldFrom
+                                sliderValue = 0
+                                amountText = ""
+                            } label: {
+                                Label("Поменять", systemImage: "arrow.left.arrow.right")
+                                    .labelStyle(.iconOnly)
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(width: 36, height: 36)
+                            }
+                            .adaptiveGlassButton(prominent: false)
+                            .accessibilityLabel("Поменять счета местами")
                         }
-                    }
-                    Button {
-                        vm.haptics.trigger(.tap)
-                        let oldFrom = fromId
-                        fromId = toId
-                        toId = oldFrom
-                        sliderValue = 0
-                        amountText = ""
-                    } label: {
-                        Label("Поменять счета местами", systemImage: "arrow.up.arrow.down")
-                    }
-                    Picker("Куда", selection: $toId) {
-                        ForEach(vm.foodAccounts.filter { $0.id != fromId }) { acc in
-                            Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
+                        .padding(.vertical, 2)
+                    } else {
+                        Picker("Откуда", selection: $fromId) {
+                            ForEach(vm.foodAccounts) { acc in
+                                Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
+                            }
+                        }
+                        Button {
+                            vm.haptics.trigger(.tap)
+                            let oldFrom = fromId
+                            fromId = toId
+                            toId = oldFrom
+                            sliderValue = 0
+                            amountText = ""
+                        } label: {
+                            Label("Поменять счета местами", systemImage: "arrow.up.arrow.down")
+                        }
+                        Picker("Куда", selection: $toId) {
+                            ForEach(vm.foodAccounts.filter { $0.id != fromId }) { acc in
+                                Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
+                            }
                         }
                     }
                 }

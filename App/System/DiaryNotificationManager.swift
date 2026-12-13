@@ -1,0 +1,321 @@
+import Foundation
+import Observation
+import DiaryCore
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
+#if canImport(BackgroundTasks)
+import BackgroundTasks
+#endif
+
+extension Notification.Name {
+    static let diaryNotificationDeepLink = Notification.Name("DiaryNotificationDeepLink")
+}
+
+#if canImport(UserNotifications)
+private final class DiaryNotificationDelegateProxy: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let openHomeworkAction = "OPEN_HOMEWORK"
+    static let snoozeOneHourAction = "SNOOZE_1H"
+    static let openGradesAction = "OPEN_GRADES"
+    static let openGatewayAction = "OPEN_GATEWAY"
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .list])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        if response.actionIdentifier == Self.snoozeOneHourAction {
+            let content = response.notification.request.content.mutableCopy() as? UNMutableNotificationContent ?? UNMutableNotificationContent()
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)
+            let snoozeRequest = UNNotificationRequest(
+                identifier: "homework-snooze-\(UUID().uuidString)",
+                content: content,
+                trigger: trigger
+            )
+            center.add(snoozeRequest) { _ in
+                completionHandler()
+            }
+            return
+        }
+
+        if let link = userInfo["deepLink"] as? String, let url = URL(string: link) {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .diaryNotificationDeepLink, object: url)
+            }
+        }
+        completionHandler()
+    }
+}
+#endif
+
+/// Native iOS local notification + BGAppRefresh coordinator (zero server, zero paid entitlements).
+@Observable
+@MainActor
+public final class DiaryNotificationManager {
+    public static let backgroundRefreshTaskID = "com.andrewbpc.paperlessdiary.refresh"
+
+    public private(set) var isAuthorized = false
+    public private(set) var isDenied = false
+    public private(set) var authorizationLoaded = false
+
+    @ObservationIgnored private let defaults: UserDefaults
+#if canImport(UserNotifications)
+    @ObservationIgnored private let delegateProxy = DiaryNotificationDelegateProxy()
+#endif
+    @ObservationIgnored private var configured = false
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func configure() {
+        guard !configured else { return }
+        configured = true
+#if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        center.delegate = delegateProxy
+
+        let openHw = UNNotificationAction(
+            identifier: DiaryNotificationDelegateProxy.openHomeworkAction,
+            title: "Открыть ДЗ",
+            options: [.foreground]
+        )
+        let snoozeHw = UNNotificationAction(
+            identifier: DiaryNotificationDelegateProxy.snoozeOneHourAction,
+            title: "Напомнить через час",
+            options: []
+        )
+        let hwCategory = UNNotificationCategory(
+            identifier: DiaryNotificationCategory.homeworkReminder.rawValue,
+            actions: [openHw, snoozeHw],
+            intentIdentifiers: [],
+            options: []
+        )
+
+        let openGrades = UNNotificationAction(
+            identifier: DiaryNotificationDelegateProxy.openGradesAction,
+            title: "Открыть оценки",
+            options: [.foreground]
+        )
+        let gradeCategory = UNNotificationCategory(
+            identifier: DiaryNotificationCategory.grade.rawValue,
+            actions: [openGrades],
+            intentIdentifiers: [],
+            options: []
+        )
+
+        let openFood = UNNotificationAction(
+            identifier: DiaryNotificationDelegateProxy.openGatewayAction,
+            title: "Открыть проходную",
+            options: [.foreground]
+        )
+        let gatewayCategory = UNNotificationCategory(
+            identifier: DiaryNotificationCategory.gateway.rawValue,
+            actions: [openFood],
+            intentIdentifiers: [],
+            options: []
+        )
+
+        center.setNotificationCategories([hwCategory, gradeCategory, gatewayCategory])
+#endif
+        Task { await refreshAuthorizationStatus() }
+    }
+
+    public func refreshAuthorizationStatus() async {
+#if canImport(UserNotifications)
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            isAuthorized = true
+            isDenied = false
+        case .denied:
+            isAuthorized = false
+            isDenied = true
+        default:
+            isAuthorized = false
+            isDenied = false
+        }
+        authorizationLoaded = true
+#endif
+    }
+
+    @discardableResult
+    public func requestAuthorizationIfNeeded() async -> Bool {
+#if canImport(UserNotifications)
+        configure()
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            isAuthorized = true
+            isDenied = false
+            authorizationLoaded = true
+            return true
+        case .denied:
+            isAuthorized = false
+            isDenied = true
+            authorizationLoaded = true
+            return false
+        default:
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+            await refreshAuthorizationStatus()
+            return granted
+        }
+#else
+        return false
+#endif
+    }
+
+    // MARK: - Baseline State Persistence (per student educationId)
+
+    public func loadState(for educationId: Int) -> DiaryNotificationState {
+        let key = "diaryNotificationState_\(educationId)"
+        guard let data = defaults.data(forKey: key),
+              let decoded = try? JSONDecoder().decode(DiaryNotificationState.self, from: data) else {
+            return DiaryNotificationState()
+        }
+        return decoded
+    }
+
+    public func saveState(_ state: DiaryNotificationState, for educationId: Int) {
+        let key = "diaryNotificationState_\(educationId)"
+        if let data = try? JSONEncoder().encode(state) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    public func clearAll(educationIds: [Int]) {
+        for id in educationIds {
+            defaults.removeObject(forKey: "diaryNotificationState_\(id)")
+        }
+#if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+#endif
+#if canImport(BackgroundTasks) && !targetEnvironment(simulator)
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundRefreshTaskID)
+#endif
+    }
+
+    // MARK: - Delivery & Local Scheduling
+
+    public func deliver(_ payloads: [DiaryNotificationPayload]) async {
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+        guard !payloads.isEmpty else { return }
+        await refreshAuthorizationStatus()
+        guard isAuthorized else { return }
+#if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        for payload in payloads {
+            let content = UNMutableNotificationContent()
+            content.title = payload.title
+            if let subtitle = payload.subtitle, !subtitle.isEmpty {
+                content.subtitle = subtitle
+            }
+            content.body = payload.body
+            content.sound = .default
+            content.threadIdentifier = payload.threadIdentifier
+            content.categoryIdentifier = payload.category.rawValue
+            content.userInfo = ["deepLink": payload.deepLink]
+            content.interruptionLevel = .active
+
+            let request = UNNotificationRequest(identifier: payload.id, content: content, trigger: nil)
+            try? await center.add(request)
+        }
+#endif
+    }
+
+    public func syncHomeworkReminder(
+        summary: PlannerDaySummary?,
+        preparationDay: CalendarDay,
+        today: CalendarDay,
+        enabled: Bool,
+        reminderMinutes: Int
+    ) async {
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+#if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        let oldIDs = pending.map(\.identifier).filter { $0.hasPrefix("homework-digest-") }
+        if !oldIDs.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: oldIDs)
+        }
+        guard enabled else { return }
+        await refreshAuthorizationStatus()
+        guard isAuthorized else { return }
+
+        guard let scheduled = DiaryNotificationEngine.buildHomeworkReminder(
+            summary: summary,
+            preparationDay: preparationDay,
+            today: today,
+            reminderMinutes: reminderMinutes,
+            now: Date()
+        ) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = scheduled.payload.title
+        content.body = scheduled.payload.body
+        content.sound = .default
+        content.threadIdentifier = scheduled.payload.threadIdentifier
+        content.categoryIdentifier = scheduled.payload.category.rawValue
+        content.userInfo = ["deepLink": scheduled.payload.deepLink]
+        content.interruptionLevel = .active
+
+        let comps = DiaryDates.moscowCalendar.dateComponents([.year, .month, .day, .hour, .minute], from: scheduled.fireDate)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let request = UNNotificationRequest(identifier: scheduled.payload.id, content: content, trigger: trigger)
+        try? await center.add(request)
+#endif
+    }
+
+    @discardableResult
+    public func sendTestNotification() async -> Bool {
+        let granted = await requestAuthorizationIfNeeded()
+        guard granted else { return false }
+#if canImport(UserNotifications)
+        let content = UNMutableNotificationContent()
+        content.title = "Алгебра · 5 (×1,5)"
+        content.subtitle = "Контрольная работа"
+        content.body = "Вышел на «5»! Средний: 4,55 → 4,67"
+        content.sound = .default
+        content.threadIdentifier = "diary.grades"
+        content.categoryIdentifier = DiaryNotificationCategory.grade.rawValue
+        content.userInfo = ["deepLink": "paperlessdiary://grades"]
+        content.interruptionLevel = .active
+
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+        let request = UNNotificationRequest(identifier: "diary-test-\(UUID().uuidString)", content: content, trigger: trigger)
+        try? await UNUserNotificationCenter.current().add(request)
+        return true
+#else
+        return false
+#endif
+    }
+
+    public func scheduleNextBackgroundRefresh(enabled: Bool) {
+#if canImport(BackgroundTasks) && !targetEnvironment(simulator)
+        let scheduler = BGTaskScheduler.shared
+        guard enabled else {
+            scheduler.cancel(taskRequestWithIdentifier: Self.backgroundRefreshTaskID)
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: Self.backgroundRefreshTaskID)
+        request.earliestBeginDate = DiaryNotificationEngine.nextBackgroundRefreshDate(from: Date())
+        try? scheduler.submit(request)
+#endif
+    }
+}

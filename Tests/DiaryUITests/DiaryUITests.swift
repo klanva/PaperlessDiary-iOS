@@ -43,9 +43,6 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(first.isSelected)
         first.press(forDuration: 0.12, thenDragTo: second)
         XCTAssertTrue(second.isSelected)
-        let onlyHw = app.buttons["diary.onlyHomework"].firstMatch
-        XCTAssertTrue(onlyHw.waitForExistence(timeout: 5))
-        onlyHw.tap()
         let task = app.buttons["Готово, Алгебра"].firstMatch
         XCTAssertTrue(task.waitForExistence(timeout: 6))
         XCTAssertTrue(second.isSelected)
@@ -198,9 +195,11 @@ final class DiaryUITests: XCTestCase {
         @MainActor func dragThreshold(from: CGFloat, to: CGFloat) {
             profile.tap()
             XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 5))
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.72))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.20))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+            if !slider.isHittable {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.65))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             XCTAssertTrue(slider.isHittable)
             // Exercise both end stops. Interior detents depend on the native thumb's drag offset.

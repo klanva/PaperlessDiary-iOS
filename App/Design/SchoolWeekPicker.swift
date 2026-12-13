@@ -36,11 +36,15 @@ struct SchoolWeekPicker: View {
         let days = selection.week.map { day in
             let plan = vm.calendar?.plan[day]
             let count = plan?.tasks.lazy.filter { !completed.contains($0.id) }.count
-            let grades = vm.calendar?.days[day]?.items.contains { !$0.estimates.isEmpty } ?? false
+            let hasLessons = !(vm.calendar?.schedule.slots(on: day).isEmpty ?? true)
+                || !(vm.calendar?.days[day]?.items.isEmpty ?? true)
             return WeekDay(date: day, today: day == vm.today, enabled: range.contains(day),
-                           remaining: count, total: plan?.totalCount ?? 0, hasGrades: grades,
+                           remaining: count, total: plan?.totalCount ?? 0, hasLessons: hasLessons,
                            label: day.ruWeekdayShort, spokenDate: "\(day.ruWeekdayName), \(day.ruShortDateTitle)")
         }
+        let showTodayButton = highlightsWholeWeek
+            ? selection.weekStart != vm.today.weekStart
+            : selection != vm.today
         VStack(spacing: 4) {
             HStack(spacing: 6) {
                 if let onCalendar {
@@ -71,7 +75,7 @@ struct SchoolWeekPicker: View {
 
                 Spacer(minLength: 4)
 
-                if selection != vm.today {
+                if showTodayButton {
                     Button { choose(vm.today) } label: {
                         Text("Сегодня")
                             .font(.caption.weight(.semibold))
@@ -134,7 +138,7 @@ private struct WeekDay: Equatable {
     let enabled: Bool
     let remaining: Int?
     let total: Int
-    let hasGrades: Bool
+    let hasLessons: Bool
     let label: String
     let spokenDate: String
 }
@@ -224,7 +228,7 @@ private struct WeekLens: View {
         .buttonStyle(.plain)
         .disabled(!day.enabled)
         .accessibilityLabel("\(day.today ? "Сегодня, " : "")\(day.spokenDate)")
-        .accessibilityValue("\(detail)\(day.hasGrades ? ", есть оценки" : "")")
+        .accessibilityValue(detail)
         .accessibilityAddTraits(day.date == selection ? .isSelected : [])
         .accessibilityIdentifier("schoolDay.\(index + 1)")
     }
@@ -283,39 +287,30 @@ private struct DayLabel: View, Equatable {
 
     @ViewBuilder
     private func statusSlot(ink: Color) -> some View {
-        if let remaining = day.remaining, day.total > 0 {
-            if remaining == 0 {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(highlighted ? ink : .green)
-            } else if showsProgress {
-                let ratio = CGFloat(day.total - remaining) / CGFloat(max(1, day.total))
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(highlighted ? ink.opacity(0.28) : Color.primary.opacity(0.11))
-                        .frame(width: 18, height: 3)
-                    if ratio > 0 {
+        if showsProgress {
+            if let remaining = day.remaining, day.total > 0 {
+                if remaining == 0 {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(highlighted ? ink : .green)
+                } else {
+                    let ratio = CGFloat(day.total - remaining) / CGFloat(max(1, day.total))
+                    ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(highlighted ? ink : theme.color)
-                            .frame(width: max(4, 18 * ratio), height: 3)
-                    }
-                }
-            } else {
-                HStack(spacing: 3) {
-                    Circle()
-                        .fill(highlighted ? ink : theme.color)
-                        .frame(width: 4.5, height: 4.5)
-                    if day.hasGrades {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 5.5, weight: .bold))
-                            .foregroundStyle(highlighted ? ink.opacity(0.92) : .green)
+                            .fill(highlighted ? ink.opacity(0.28) : Color.primary.opacity(0.11))
+                            .frame(width: 18, height: 3)
+                        if ratio > 0 {
+                            Capsule()
+                                .fill(highlighted ? ink : theme.color)
+                                .frame(width: max(4, 18 * ratio), height: 3)
+                        }
                     }
                 }
             }
-        } else if day.hasGrades && !showsProgress {
-            Image(systemName: "star.fill")
-                .font(.system(size: 5.5, weight: .bold))
-                .foregroundStyle(highlighted ? ink.opacity(0.92) : .green)
+        } else if day.hasLessons {
+            Circle()
+                .fill(highlighted ? ink.opacity(0.88) : Color.secondary.opacity(0.40))
+                .frame(width: 4.5, height: 4.5)
         }
     }
 }

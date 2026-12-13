@@ -88,6 +88,8 @@ struct SubjectDetailView: View {
                         interactiveStocksChart(accent: accent, points: trendPoints, selected: activePoint)
                     }
 
+                    let canFix = (currentAverage ?? 5.0) + 1e-6 < thresholds.minForFive
+                        && summary.evaluatedMarks.contains { $0.numericValue < 5 }
                     GlassControlGroup(spacing: 10) {
                         let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
                         layout {
@@ -100,20 +102,22 @@ struct SubjectDetailView: View {
                                     .lineLimit(1).minimumScaleFactor(0.85)
                                     .frame(maxWidth: .infinity, minHeight: 30)
                             }
-                            .adaptiveGlassButton(prominent: false)
+                            .adaptiveGlassButton(prominent: !canFix)
                             .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
 
-                            Button {
-                                vm.haptics.trigger(.tap)
-                                showCorrection = true
-                            } label: {
-                                Text("Исправить")
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1).minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity, minHeight: 30)
+                            if canFix {
+                                Button {
+                                    vm.haptics.trigger(.tap)
+                                    showCorrection = true
+                                } label: {
+                                    Text("Исправить")
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1).minimumScaleFactor(0.85)
+                                        .frame(maxWidth: .infinity, minHeight: 30)
+                                }
+                                .adaptiveGlassButton(prominent: true)
+                                .adaptiveZoomTransitionSource("corrSheet", in: sheetMorphNamespace)
                             }
-                            .adaptiveGlassButton(prominent: true)
-                            .adaptiveZoomTransitionSource("corrSheet", in: sheetMorphNamespace)
                         }
                     }
                     .padding(.top, 2)
@@ -369,12 +373,8 @@ struct SubjectDetailView: View {
             .frame(height: 152)
             .accessibilityLabel("График среднего балла по предмету \(summary.subjectName)")
 
-            let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
-            layout {
-                Text("Проведите по графику")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Spacer()
                 Text("Порог «5» · \(GradeCalculator.formatAverage(thresholds.minForFive))")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.green)
@@ -463,9 +463,9 @@ struct SubjectDetailView: View {
             }
             .frame(height: 10)
 
-            HStack(spacing: 12) {
-                ForEach(gradeDistribution, id: \.grade) { item in
-                    HStack(spacing: 4) {
+            HStack(spacing: 14) {
+                ForEach(nonZero, id: \.grade) { item in
+                    HStack(spacing: 5) {
                         Circle()
                             .fill(GradeColorPalette.color(forGrade: item.grade))
                             .frame(width: 7, height: 7)
@@ -474,12 +474,10 @@ struct SubjectDetailView: View {
                             .foregroundStyle(.secondary)
                         Text("\(item.count)")
                             .font(.caption.monospacedDigit().bold())
-                            .foregroundStyle(item.count > 0 ? .primary : .tertiary)
-                    }
-                    if item.grade != 2 {
-                        Spacer(minLength: 0)
+                            .foregroundStyle(.primary)
                     }
                 }
+                Spacer(minLength: 0)
             }
         }
         .padding(.vertical, 4)

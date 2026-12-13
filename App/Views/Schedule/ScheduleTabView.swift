@@ -83,7 +83,7 @@ struct ScheduleTabView: View {
                                             .opacity(reduced || phase.isIdentity ? 1.0 : 0.94)
                                     }
 
-                                if let breakMins = nextBreakMinutes {
+                                if let breakMins = nextBreakMinutes, breakMins >= 15 {
                                     BreakTimelinePill(minutes: breakMins)
                                         .padding(.horizontal, 16)
                                 }
@@ -120,12 +120,6 @@ struct ScheduleTabView: View {
         }
         .sheet(isPresented: $showCalendar) { calendarSheet }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Обновить", systemImage: "arrow.clockwise") {
-                    vm.haptics.trigger(.tap)
-                    Task { await vm.refreshAll(forceNetwork: true) }
-                }
-            }
             if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm, tab: .schedule)
             }
@@ -175,8 +169,7 @@ struct ScheduleTabView: View {
             vm.haptics.trigger(.tap)
             detail = context
         } label: {
-            StructuredScheduleRow(slot: slot, isLive: isLive, isPast: isPast, isLast: isLast,
-                                   hasHomeworkToday: !card.isPlaceholder)
+            StructuredScheduleRow(slot: slot, isLive: isLive, isPast: isPast, isLast: isLast)
         }
         .buttonStyle(.plain)
         .adaptiveZoomTransitionSource(context.id, in: lessons)
@@ -296,7 +289,6 @@ private struct StructuredScheduleRow: View {
     let isLive: Bool
     let isPast: Bool
     let isLast: Bool
-    let hasHomeworkToday: Bool
 
     private var durationMinutes: Int {
         slot.effectiveEnd - slot.startMinutes
@@ -339,21 +331,10 @@ private struct StructuredScheduleRow: View {
                             .foregroundStyle(isPast ? .secondary : .primary)
                             .lineLimit(2)
 
-                        HStack(spacing: 6) {
-                            let lessonLabel = slot.number > 0 ? "Урок \(slot.number)" : "Урок"
-                            Text(durationMinutes == 45 ? lessonLabel : "\(lessonLabel) · \(durationMinutes) мин")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            if hasHomeworkToday {
-                                Text("ДЗ")
-                                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                                    .foregroundStyle(vis.color)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(vis.color.opacity(0.14), in: Capsule())
-                            }
-                        }
+                        let lessonLabel = slot.number > 0 ? "Урок \(slot.number)" : "Урок"
+                        Text(durationMinutes == 45 ? lessonLabel : "\(lessonLabel) · \(durationMinutes) мин")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 6)

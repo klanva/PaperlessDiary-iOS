@@ -43,6 +43,7 @@ public final class AppViewModel {
     public let api: DiaryAPIClient
     public let liveActivity = LessonLiveActivityController()
     public let biometricLock = BiometricLockManager()
+    public let notifications = DiaryNotificationManager()
     @ObservationIgnored private let cache: LocalCacheStore
     @ObservationIgnored private let scopeGuard = StudentScopeGuard()
 
@@ -68,6 +69,14 @@ public final class AppViewModel {
 
     public var tomorrowRemainingCount: Int {
         latestSnapshot?.tomorrowRemainingCount ?? 0
+    }
+
+    public var hasBackgroundAlertsEnabled: Bool {
+        preferences.notifyNewGrades || preferences.notifyGateway || preferences.notifyLowBalance
+    }
+
+    public var hasAnyAlertsEnabled: Bool {
+        hasBackgroundAlertsEnabled || preferences.notifyHomeworkReminder
     }
 
     // Student Scope
@@ -219,11 +228,13 @@ public final class AppViewModel {
         isLoadingSession = false
 
         if hasTok {
+            notifications.configure()
             syncPendingWidgetOverridesIfNeeded()
             await loadCachedStudentsFirst()
             consumePendingRouteIfNeeded()
             liveActivity.syncStatus()
             await refreshAll(forceNetwork: true)
+            notifications.scheduleNextBackgroundRefresh(enabled: hasBackgroundAlertsEnabled)
         }
     }
 
@@ -311,6 +322,8 @@ public final class AppViewModel {
         diaryViewMode = .day
         preferences.selectedEducationId = 0
         biometricLock.lockIfEnabled(enabled: false)
+        let studentIds = Array(Set(students.map(\.educationId) + (selectedStudent.map { [$0.educationId] } ?? [])))
+        notifications.clearAll(educationIds: studentIds)
         SharedDiarySnapshotStore.clear()
         SpotlightIndexer.clearIndex()
 #if canImport(WidgetKit)
@@ -634,7 +647,36 @@ public final class AppViewModel {
             if let latest = self.latestSnapshot {
                 await self.liveActivity.syncActiveIfRunning(snapshot: latest)
             }
+            await self.syncEveningHomeworkReminder()
         }
+    }
+
+    public func syncEveningHomeworkReminder() async {
+        let prep = preparationDay
+        await notifications.syncHomeworkReminder(
+            summary: plan(on: prep),
+            preparationDay: prep,
+            today: today,
+            enabled: isAuthenticated && preferences.notifyHomeworkReminder,
+            reminderMinutes: preferences.homeworkReminderMinutes
+        )
+    }
+
+    /// Lightweight BGAppRefreshTask entry point: checks new grades, turnstile events, and low balance.
+    public func performBackgroundRefresh() async {
+        notifications.scheduleNextBackgroundRefresh(enabled: isAuthenticated && hasBackgroundAlertsEnabled)
+        guard isAuthenticated, hasBackgroundAlertsEnabled else { return }
+        guard let profile = selectedStudent else { return }
+        let ticket = scopeGuard.epoch
+        await withTaskGroup(of: Void.self) { group in
+            if preferences.notifyNewGrades {
+                group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket) }
+            }
+            if preferences.notifyGateway || preferences.notifyLowBalance {
+                group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
+            }
+        }
+        await syncEveningHomeworkReminder()
     }
 
     // MARK: - Deep Links & Quick Actions
@@ -931,6 +973,20 @@ public final class AppViewModel {
             subjectGrades = grouped
             publishSystemSnapshot(reindexSpotlight: true)
             await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
+            if !isFinal && preferences.notifyNewGrades {
+                let prev = notifications.loadState(for: profile.educationId)
+                let eval = DiaryNotificationEngine.evaluateNewMarks(
+                    previousState: prev,
+                    periodKey: cacheKey,
+                    marks: fetched,
+                    useWeights: preferences.isUsedWeight,
+                    thresholds: preferences.gradeThresholds
+                )
+                notifications.saveState(eval.state, for: profile.educationId)
+                if !eval.notifications.isEmpty {
+                    await notifications.deliver(eval.notifications)
+                }
+            }
         } catch DiaryAPIError.unauthenticated {
             guard request == marksID else { return }
             await handleUnauthenticated()
@@ -977,6 +1033,43 @@ public final class AppViewModel {
         if case .success(let accs) = accResult { await cache.saveFoodAccounts(accs, educationId: profile.educationId) }
         if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
         if let gw, request == foodID { await cache.saveGateway(gw, educationId: profile.educationId) }
+
+        if request == foodID {
+            var state = notifications.loadState(for: profile.educationId)
+            var outgoing: [DiaryNotificationPayload] = []
+
+            if let gw, preferences.notifyGateway {
+                let eval = DiaryNotificationEngine.evaluateNewGatewayEvents(
+                    previousState: state,
+                    events: gw,
+                    today: today,
+                    schoolName: profile.institutionName,
+                    todayLessons: latestSnapshot?.forDay(today)?.todayLessons ?? [],
+                    tomorrowRemainingCount: tomorrowRemainingCount,
+                    tomorrowTitle: latestSnapshot?.tomorrowTitle ?? preparationDay.ruShortDateTitle
+                )
+                state = eval.state
+                outgoing.append(contentsOf: eval.notifications)
+            }
+
+            if case .success(let accs) = accResult, preferences.notifyLowBalance {
+                let eval = DiaryNotificationEngine.evaluateLowBalance(
+                    previousState: state,
+                    accounts: accs,
+                    thresholdRub: preferences.lowBalanceThresholdRub,
+                    today: today
+                )
+                state = eval.state
+                if let alert = eval.notification {
+                    outgoing.append(alert)
+                }
+            }
+
+            notifications.saveState(state, for: profile.educationId)
+            if !outgoing.isEmpty {
+                await notifications.deliver(outgoing)
+            }
+        }
     }
 
     public func refreshFoodNow() async {

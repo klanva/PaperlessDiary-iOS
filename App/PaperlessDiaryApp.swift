@@ -73,10 +73,18 @@ struct PaperlessDiaryApp: App {
                         vm.handleQuickAction(type: actionType)
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .diaryNotificationDeepLink)) { note in
+                    if let url = note.object as? URL {
+                        vm.handleDeepLink(url)
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
-                        Task { await vm.updateSchoolDay() }
+                        Task {
+                            await vm.updateSchoolDay()
+                            await vm.notifications.refreshAuthorizationStatus()
+                        }
                         vm.syncPendingWidgetOverridesIfNeeded()
                         vm.consumePendingRouteIfNeeded()
                         vm.liveActivity.syncStatus()
@@ -85,6 +93,7 @@ struct PaperlessDiaryApp: App {
                             Task { await vm.biometricLock.authenticate() }
                         }
                     case .background:
+                        vm.notifications.scheduleNextBackgroundRefresh(enabled: vm.isAuthenticated && vm.hasBackgroundAlertsEnabled)
                         vm.biometricLock.lockIfEnabled(enabled: vm.isAuthenticated && vm.preferences.biometricLockEnabled)
                     default:
                         break
@@ -98,6 +107,9 @@ struct PaperlessDiaryApp: App {
                     }
                 }
 #endif
+        }
+        .backgroundTask(.appRefresh(DiaryNotificationManager.backgroundRefreshTaskID)) {
+            await vm.performBackgroundRefresh()
         }
     }
 

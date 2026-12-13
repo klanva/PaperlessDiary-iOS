@@ -28,7 +28,6 @@ struct MainTabView: View {
                 Tab(tab.title, systemImage: tab.systemImage, value: tab) {
                     tabContent(for: tab)
                 }
-                .badge(tab == .diary && vm.activeTab != .diary ? vm.tomorrowRemainingCount : 0)
             }
         }
         .adaptiveTabBarMinimize()
@@ -193,9 +192,7 @@ struct StudentHeaderToolbar: ToolbarContent {
                 vm.haptics.trigger(.tap)
                 vm.showSettingsSheet = true
             } label: {
-                Text(vm.studentMonogram)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "person.crop.circle")
             }
             .adaptiveZoomTransitionSource("profile_\(tab.rawValue)", in: profileMorphNamespace)
             .accessibilityLabel("Профиль и настройки")

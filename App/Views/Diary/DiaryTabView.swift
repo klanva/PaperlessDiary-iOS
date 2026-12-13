@@ -28,7 +28,7 @@ struct DiaryTabView: View {
             SchoolWeekPicker(
                 vm: vm,
                 selection: date,
-                showsProgress: isWeek || prefs.hideEmptySubjectsInDiary,
+                showsProgress: true,
                 highlightsWholeWeek: isWeek,
                 onCalendar: {
                     pickerDate = date.toDate()
@@ -227,85 +227,43 @@ struct DiaryTabView: View {
         let dayTitle = "\(date.ruWeekdayName), \(date.ruShortDateTitle)"
         let allDone = summary.remainingCount == 0
         let progress = allDone ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
-        let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
-        let onlyHw = vm.preferences.hideEmptySubjectsInDiary
-        let headerLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
 
-        return headerLayout {
-            Button {
-                vm.haptics.trigger(.navigation)
-                withAnimation(animation) { vm.diaryViewMode = .week }
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
+        return Button {
+            vm.haptics.trigger(.navigation)
+            withAnimation(animation) { vm.diaryViewMode = .week }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(dayTitle)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        Text(progress)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
+                    HStack(spacing: 6) {
                         if allDone {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.green)
-                        } else {
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.08))
-                                    .frame(width: 34, height: 4.5)
-                                if frac > 0 {
-                                    Capsule()
-                                        .fill(Color.accentColor.gradient)
-                                        .frame(width: max(5, 34 * frac), height: 4.5)
-                                }
-                            }
                         }
+                        Text(progress)
+                            .font(.subheadline)
+                            .foregroundStyle(allDone ? .green : .secondary)
+                            .contentTransition(.numericText())
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(dayTitle)
-            .accessibilityValue(progress)
-            .accessibilityHint("Открыть обзор недели")
-            .accessibilityIdentifier("diary.progress")
-
-            Button {
-                vm.haptics.trigger(onlyHw ? .toggleOff : .toggleOn)
-                withAnimation(animation) {
-                    vm.preferences.hideEmptySubjectsInDiary.toggle()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: onlyHw ? "checkmark.circle.fill" : "line.3.horizontal.decrease")
-                        .font(.caption2.weight(.semibold))
-                    Text("Только ДЗ")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(onlyHw ? Color.white : Color.accentColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    onlyHw ? Color.accentColor : Color.accentColor.opacity(0.11),
-                    in: Capsule()
-                )
-                .frame(minHeight: 38)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .accessibilityLabel("Только уроки с ДЗ")
-            .accessibilityAddTraits(onlyHw ? .isSelected : [])
-            .accessibilityIdentifier("diary.onlyHomework")
+            .padding(.horizontal, 4)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
+        .buttonStyle(.plain)
+        .accessibilityLabel(dayTitle)
+        .accessibilityValue(progress)
+        .accessibilityHint("Открыть обзор недели")
+        .accessibilityIdentifier("diary.progress")
     }
 
     private func orderedTasks(_ tasks: [PlannerTaskItem], behavior: CompletedTaskBehavior) -> [PlannerTaskItem] {

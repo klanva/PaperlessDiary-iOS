@@ -148,6 +148,30 @@ public final class DiaryPreferences {
     public var showLiveLessonAccessory: Bool {
         didSet { defaults.set(showLiveLessonAccessory, forKey: "showLiveLessonAccessory") }
     }
+    public var notifyNewGrades: Bool {
+        didSet { defaults.set(notifyNewGrades, forKey: "notifyNewGrades") }
+    }
+    public var notifyGateway: Bool {
+        didSet { defaults.set(notifyGateway, forKey: "notifyGateway") }
+    }
+    public var notifyHomeworkReminder: Bool {
+        didSet { defaults.set(notifyHomeworkReminder, forKey: "notifyHomeworkReminder") }
+    }
+    public var homeworkReminderMinutes: Int {
+        didSet {
+            let clamped = min(23 * 60 + 30, max(12 * 60, homeworkReminderMinutes))
+            defaults.set(clamped, forKey: "homeworkReminderMinutes")
+        }
+    }
+    public var notifyLowBalance: Bool {
+        didSet { defaults.set(notifyLowBalance, forKey: "notifyLowBalance") }
+    }
+    public var lowBalanceThresholdRub: Int {
+        didSet {
+            let clamped = min(1000, max(50, lowBalanceThresholdRub))
+            defaults.set(clamped, forKey: "lowBalanceThresholdRub")
+        }
+    }
     public var selectedEducationId: Int {
         didSet { defaults.set(selectedEducationId, forKey: "selectedEducationId") }
     }
@@ -200,6 +224,14 @@ public final class DiaryPreferences {
 
         self.biometricLockEnabled = defaults.object(forKey: "biometricLockEnabled") as? Bool ?? false
         self.showLiveLessonAccessory = defaults.object(forKey: "showLiveLessonAccessory") as? Bool ?? true
+        self.notifyNewGrades = defaults.object(forKey: "notifyNewGrades") as? Bool ?? true
+        self.notifyGateway = defaults.object(forKey: "notifyGateway") as? Bool ?? true
+        self.notifyHomeworkReminder = defaults.object(forKey: "notifyHomeworkReminder") as? Bool ?? true
+        let storedReminder = defaults.object(forKey: "homeworkReminderMinutes") as? Int
+        self.homeworkReminderMinutes = storedReminder.map { min(23 * 60 + 30, max(12 * 60, $0)) } ?? (19 * 60 + 30)
+        self.notifyLowBalance = defaults.object(forKey: "notifyLowBalance") as? Bool ?? true
+        let storedThreshold = defaults.object(forKey: "lowBalanceThresholdRub") as? Int
+        self.lowBalanceThresholdRub = storedThreshold.map { min(1000, max(50, $0)) } ?? 200
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")
 
         if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabsV3") ?? defaults.stringArray(forKey: "visiblePrimaryTabsV2") {

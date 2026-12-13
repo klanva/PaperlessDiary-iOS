@@ -61,7 +61,7 @@ struct DiaryWeekOverviewView: View {
         let remaining = max(0, total - completed)
         let allDone = total > 0 && remaining == 0
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("На эту неделю")
@@ -72,19 +72,14 @@ struct DiaryWeekOverviewView: View {
                         .contentTransition(.numericText())
                 }
                 Spacer(minLength: 8)
-                HStack(spacing: 4) {
-                    if allDone {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.caption.weight(.bold))
-                    }
-                    Text(allDone ? "Готово" : "Осталось \(remaining)")
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .contentTransition(.numericText())
+                if allDone {
+                    Label("Готово", systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.green.opacity(0.12), in: Capsule())
                 }
-                .foregroundStyle(allDone ? Color.green : Color.accentColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background((allDone ? Color.green : Color.accentColor).opacity(0.12), in: Capsule())
             }
 
             HStack(spacing: 5) {
@@ -240,10 +235,11 @@ struct DiaryWeekOverviewView: View {
             let cur = counts[task.subject] ?? (0, 0)
             counts[task.subject] = (cur.total + 1, cur.done + (task.isCompleted ? 1 : 0))
         }
-        return order.map { name in
+        let built = order.map { name in
             let stat = counts[name] ?? (0, 0)
             return PlannerSubjectChip(subject: name, totalCount: stat.total, completedCount: stat.done)
         }
+        return built.filter { !$0.isDone } + built.filter(\.isDone)
     }
 
     private func shortSubjectChipTitle(_ name: String) -> String {

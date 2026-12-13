@@ -87,12 +87,14 @@ struct DiaryTabView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if let summary {
+                    let dayTitle = "\(date.ruWeekdayName), \(date.ruShortDateTitle)"
+                    let progress = summary.remainingCount == 0 ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
                     Button { vm.openTab(.planner, date: date) } label: {
                         HStack(spacing: 12) {
                             TaskProgressRing(summary: summary, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(date.ruWeekdayName), \(date.ruShortDateTitle)").font(.headline)
-                                Text(summary.remainingCount == 0 ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)")
+                                Text(dayTitle).font(.headline)
+                                Text(progress)
                                     .font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
                             }
                             Spacer(minLength: 0)
@@ -102,6 +104,8 @@ struct DiaryTabView: View {
                         .padding(.horizontal, 6).padding(.vertical, 8).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(dayTitle)
+                    .accessibilityValue(progress)
                     .accessibilityHint("Открыть план на этот день")
                     .accessibilityIdentifier("diary.progress")
                 } else if section != nil && !cards.isEmpty {

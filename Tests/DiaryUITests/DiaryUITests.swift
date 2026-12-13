@@ -60,13 +60,18 @@ final class DiaryUITests: XCTestCase {
         launch("diary")
         let monday = app.buttons["schoolDay.1"]
         let friday = app.buttons["schoolDay.5"]
+        let progress = app.buttons["diary.progress"]
         XCTAssertTrue(monday.waitForExistence(timeout: 12))
+        XCTAssertEqual(progress.value as? String, "Выполнено 1 из 6")
         capture("18-gesture-start")
-        monday.press(forDuration: 0.18, thenDragTo: friday, withVelocity: .slow, thenHoldForDuration: 0.15)
+        // Cross several dates slowly enough to capture the lens between adjacent cells on CI.
+        let scrub = XCUIGestureVelocity(72)
+        monday.press(forDuration: 0.18, thenDragTo: friday, withVelocity: scrub, thenHoldForDuration: 0.15)
         XCTAssertTrue(friday.isSelected)
+        XCTAssertEqual(progress.value as? String, "Выполнено 0 из 6")
         let tabs = app.tabBars.buttons
         tabs["Дневник"].firstMatch.press(forDuration: 0.18, thenDragTo: tabs["Оценки"].firstMatch,
-                                        withVelocity: .slow, thenHoldForDuration: 0.15)
+                                        withVelocity: XCUIGestureVelocity(110), thenHoldForDuration: 0.15)
         XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(tabs["Оценки"].firstMatch.isSelected)
         tabs["Дневник"].firstMatch.tap()
@@ -77,7 +82,20 @@ final class DiaryUITests: XCTestCase {
         capture("19-lesson-actions")
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(friday.waitForExistence(timeout: 5))
+        XCTAssertTrue(friday.isSelected)
         capture("20-gesture-end")
+
+        let saturday = app.buttons["schoolDay.6"]
+        saturday.tap()
+        XCTAssertTrue(saturday.isSelected)
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["lesson.1"].firstMatch.exists)
+        capture("23-weekend")
+        saturday.press(forDuration: 0.18, thenDragTo: monday, withVelocity: scrub, thenHoldForDuration: 0.15)
+        XCTAssertTrue(monday.isSelected)
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertEqual(progress.value as? String, "Выполнено 1 из 6")
+        XCTAssertTrue(app.buttons["lesson.1"].firstMatch.exists)
     }
 
     func testLessonSheetAndLargeText() {

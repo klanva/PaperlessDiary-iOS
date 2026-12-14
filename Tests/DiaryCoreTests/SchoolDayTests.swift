@@ -158,6 +158,15 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertEqual(GradeCalculator.countNeeded(currentMarks: marks, addingGrade: 5, workWeight: 1.5, targetAverage: 4.6, useWeights: true), 1)
     }
 
+    func testUnreportedBalanceIsNotZeroAndCannotTriggerAnAlert() throws {
+        for raw in [#"{"id":"a"}"#, #"{"id":"b","sum":"20oops"}"#] {
+            let account = try JSONDecoder().decode(FoodAccountDTO.self, from: Data(raw.utf8))
+            XCTAssertNil(account.numericBalance)
+            XCTAssertNil(DiaryNotificationEngine.evaluateLowBalance(previousState: DiaryNotificationState(),
+                accounts: [account], thresholdRub: 200, today: monday).notification)
+        }
+    }
+
     func testMoneyAndConflictingServerResponses() throws {
         let accounts = ["A", "B"].map { FoodAccountDTO(id: $0, accountTypeId: "1", accountTypeName: $0, customerName: "", balanceText: "25,50") }
         let amount = try XCTUnwrap(FoodTransfer.parseAmount("25,50"))

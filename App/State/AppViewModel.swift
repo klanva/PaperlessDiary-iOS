@@ -158,7 +158,11 @@ public final class AppViewModel {
     }
     public private(set) var foodSpending = FoodSpending(sales: [], today: .today)
     var hasCurrentBalance = false
-    public var canTransfer: Bool { hasCurrentBalance && !isTransferring && !isLoadingFood && foodError == nil }
+    public var canTransfer: Bool {
+        hasCurrentBalance && !isTransferring && !isLoadingFood && foodError == nil &&
+        foodAccounts.count >= 2 && foodAccounts.allSatisfy { !$0.id.isEmpty && $0.numericBalance != nil } &&
+        Set(foodAccounts.map(\.id)).count == foodAccounts.count
+    }
     public private(set) var salesUnavailable = false
     public var gatewayEvents: [GatewayItemDTO] = []
     public var showGatewayHistory = false
@@ -183,6 +187,7 @@ public final class AppViewModel {
     @ObservationIgnored private var attachmentID = UUID()
     @ObservationIgnored private var gradePeriodChosenByUser = false
     @ObservationIgnored private var deferredRoute: URL?
+    @ObservationIgnored private var lastRefresh = Date.distantPast
     @ObservationIgnored private var horizonUpdate: Task<Void, Never>?
 
     public var selectableDates: ClosedRange<CalendarDay> {
@@ -211,10 +216,11 @@ public final class AppViewModel {
         let horizon = prefs.diaryHorizonDays
         self.diaryRangeStart = CalendarDay.today.addingDays(-horizon)
         self.diaryRangeEnd = CalendarDay.today.addingDays(horizon)
+        // Set the notification delegate at application creation, before SwiftUI mounts the first window.
+        notifications.configure { [weak self] url in self?.handleDeepLink(url) }
     }
 
     public func bootstrap() async {
-        notifications.configure()
 #if targetEnvironment(simulator)
         if let screen = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] {
             await loadPreview(screen)
@@ -404,6 +410,7 @@ public final class AppViewModel {
         let request = UUID()
         refreshID = request
         isRefreshingAll = true
+        lastRefresh = Date()
         globalBannerError = nil
         defer { if refreshID == request { isRefreshingAll = false } }
 
@@ -451,6 +458,7 @@ public final class AppViewModel {
         let id = profile.educationId
         let ticket = changed ? scopeGuard.selectStudent(educationId: id) : scopeGuard.epoch
         if changed {
+            syncPendingWidgetOverridesIfNeeded()
             resetStudentData()
             if selectedStudent != nil {
                 notifications.resetDeliveryScope()
@@ -672,25 +680,24 @@ public final class AppViewModel {
         // A system wake may launch the app without presenting a window.
         if isLoadingSession {
             guard await tokenManager.hasSession() else { return }
-            notifications.configure()
             isAuthenticated = true
             if selectedStudent == nil { await loadCachedStudentsFirst() }
         }
         notifications.scheduleNextBackgroundRefresh(enabled: isAuthenticated && hasBackgroundAlertsEnabled)
-        guard isAuthenticated, hasBackgroundAlertsEnabled else { return }
+        guard isAuthenticated, hasBackgroundAlertsEnabled, !isRefreshingAll, !isTransferring else { return }
         syncPendingWidgetOverridesIfNeeded()
         if CalendarDay.today != today {
             await updateSchoolDay()
             await syncEveningHomeworkReminder()
             return
         }
-        guard let profile = selectedStudent else { return }
+        guard let profile = selectedStudent else { await refreshAll(); return }
         let ticket = scopeGuard.epoch
         await withTaskGroup(of: Void.self) { group in
             if preferences.notifyNewGrades {
                 group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket, currentOnly: true) }
             }
-            if preferences.notifyHomeworkReminder && !isLoadingDiary {
+            if preferences.notifyHomeworkReminder && !isLoadingDiary && !isRefreshingAll {
                 group.addTask { await self.refreshUpcomingLessons(for: profile, ticket: ticket) }
             }
             if preferences.notifyGateway || preferences.notifyLowBalance {
@@ -702,7 +709,11 @@ public final class AppViewModel {
 
     private func refreshUpcomingLessons(for profile: StudentProfile, ticket: UInt64) async {
         guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket), !isLoadingDiary else { return }
-        await loadLessons(in: diaryRangeStart...diaryRangeEnd)
+        // A background wake must not re-download every week the user has browsed.
+        let start = max(today.addingDays(-7), diaryRangeStart)
+        let end = min(today.addingDays(14), diaryRangeEnd)
+        guard start <= end else { return }
+        await loadLessons(in: start...end, preserveRange: true)
     }
 
     // MARK: - Deep Links & Quick Actions
@@ -802,7 +813,7 @@ public final class AppViewModel {
         await lessons
     }
 
-    private func loadLessons(in range: ClosedRange<CalendarDay>, extending: Bool = false) async {
+    private func loadLessons(in range: ClosedRange<CalendarDay>, extending: Bool = false, preserveRange: Bool = false) async {
         guard let profile = selectedStudent else { return }
         let request = UUID()
         diaryID = request
@@ -821,8 +832,10 @@ public final class AppViewModel {
             }.value
             guard request == diaryID else { return }
             rawLessons = updated
-            diaryRangeStart = range.lowerBound
-            diaryRangeEnd = range.upperBound
+            if !preserveRange {
+                diaryRangeStart = range.lowerBound
+                diaryRangeEnd = range.upperBound
+            }
             await cache.saveLessons(rawLessons, educationId: profile.educationId)
             guard request == diaryID else { return }
             await rebuildHomeworkAndSchedule()
@@ -842,6 +855,20 @@ public final class AppViewModel {
             let start = min(self.today.addingDays(-span), self.selectedDiaryDate.weekStart)
             let end = max(self.today.addingDays(span), self.selectedDiaryDate.weekStart.addingDays(6))
             await self.loadLessons(in: start...end)
+        }
+    }
+
+    public func resumeSchoolDay() async {
+        let hadAccess = notifications.isAuthorized
+        await notifications.refreshAuthorizationStatus()
+        guard isAuthenticated, !isLoadingSession, selectedStudent != nil else { return }
+        if today != CalendarDay.today {
+            await updateSchoolDay()
+        } else if Date().timeIntervalSince(lastRefresh) >= 300 && !isTransferring && !isLoadingDiary {
+            await refreshAll()
+        }
+        if hadAccess != notifications.isAuthorized {
+            await syncEveningHomeworkReminder()
         }
     }
 
@@ -1069,7 +1096,7 @@ public final class AppViewModel {
         case .success(let accs):
             foodAccounts = accs
             foodError = nil
-            hasCurrentBalance = true
+            hasCurrentBalance = !accs.isEmpty && accs.allSatisfy { $0.numericBalance != nil }
         case .failure(let err):
             foodError = err.localizedDescription
             hasCurrentBalance = false
@@ -1082,7 +1109,7 @@ public final class AppViewModel {
         if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
         if let gw, request == foodID { await cache.saveGateway(gw, educationId: profile.educationId) }
 
-        if request == foodID {
+        if request == foodID && !Task.isCancelled {
             var state = notifications.loadState(for: profile.educationId)
             var outgoing: [DiaryNotificationPayload] = []
 

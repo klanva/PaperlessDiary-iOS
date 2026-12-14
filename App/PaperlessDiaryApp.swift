@@ -73,17 +73,11 @@ struct PaperlessDiaryApp: App {
                         vm.handleQuickAction(type: actionType)
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .diaryNotificationDeepLink)) { note in
-                    if let url = note.object as? URL {
-                        vm.handleDeepLink(url)
-                    }
-                }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
                         Task {
-                            await vm.updateSchoolDay()
-                            await vm.notifications.refreshAuthorizationStatus()
+                            await vm.resumeSchoolDay()
                         }
                         vm.syncPendingWidgetOverridesIfNeeded()
                         vm.consumePendingRouteIfNeeded()

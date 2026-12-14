@@ -260,7 +260,7 @@ def audit_platform_and_hig() -> list[str]:
     ci_path = os.path.join(ROOT, ".github", "workflows", "build-ipa.yml")
     with open(ci_path, "r", encoding="utf-8") as f:
         ci_txt = f.read()
-    for token in ("runs-on: macos-26", "swift test", "xcodegen generate", "DerivedData"):
+    for token in ("runs-on: ${{ inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}", "swift test", "xcodegen generate", "DerivedData"):
         if token not in ci_txt:
             errs.append(f".github/workflows/build-ipa.yml: missing '{token}'")
 

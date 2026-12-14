@@ -194,7 +194,7 @@ struct FoodTabView: View {
                 Text("Общий баланс")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.72))
-                Text("\(formatDecimalMoney(totalBalance)) ₽")
+                Text(vm.foodAccounts.allSatisfy { $0.numericBalance != nil } ? "\(formatDecimalMoney(totalBalance)) ₽" : "—")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -204,7 +204,7 @@ struct FoodTabView: View {
             if vm.foodAccounts.count > 1 {
                 FlowWrapStack(spacing: 6) {
                     ForEach(vm.foodAccounts) { acc in
-                        Text("\(acc.displayTitle) · \(formatMoney(acc.balanceText)) ₽")
+                        Text(acc.numericBalance == nil ? "\(acc.displayTitle) · —" : "\(acc.displayTitle) · \(formatMoney(acc.balanceText)) ₽")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.92))
                             .padding(.horizontal, 10)
@@ -639,8 +639,12 @@ private struct FoodTransferSheet: View {
                     toId = vm.foodAccounts[1].id
                 }
             }
+            .onChange(of: toId) { previous, new in
+                if new == fromId && !previous.isEmpty { fromId = previous }
+                localError = nil
+            }
             .onChange(of: fromId) { previous, new in
-                if new == toId { toId = previous }
+                if new == toId && !previous.isEmpty { toId = previous }
                 amountText = ""
                 sliderValue = 0
                 localError = nil

@@ -637,7 +637,8 @@ public struct FoodAccountDTO: Codable, Hashable, Identifiable, Sendable {
             .replacingOccurrences(of: "\u{00A0}", with: "")
             .replacingOccurrences(of: " ", with: "")
             .replacingOccurrences(of: ",", with: ".")
-        return Decimal(string: normalized)
+        guard normalized.range(of: #"^-?[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+        return Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX"))
     }
 
     public var displayTitle: String {
@@ -675,7 +676,7 @@ public struct FoodAccountDTO: Codable, Hashable, Identifiable, Sendable {
         self.customerName = (try? c.decodeIfPresent(String.self, forKey: .customerName)) ?? ""
         let rawSum = try? c.decodeIfPresent(FlexibleString.self, forKey: .sum)?.value
         let rawBal = try? c.decodeIfPresent(FlexibleString.self, forKey: .balance)?.value
-        self.balanceText = (rawSum?.isEmpty == false ? rawSum : rawBal) ?? "0"
+        self.balanceText = (rawSum?.isEmpty == false ? rawSum : rawBal) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {

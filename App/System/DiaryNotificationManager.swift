@@ -8,12 +8,9 @@ import UserNotifications
 import BackgroundTasks
 #endif
 
-extension Notification.Name {
-    static let diaryNotificationDeepLink = Notification.Name("DiaryNotificationDeepLink")
-}
-
 #if canImport(UserNotifications)
 private final class DiaryNotificationDelegateProxy: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    var onOpen: (@MainActor @Sendable (URL) -> Void)?
     static let openHomeworkAction = "OPEN_HOMEWORK"
     static let snoozeOneHourAction = "SNOOZE_1H"
     static let openGradesAction = "OPEN_GRADES"
@@ -48,9 +45,7 @@ private final class DiaryNotificationDelegateProxy: NSObject, UNUserNotification
         }
 
         if let link = userInfo["deepLink"] as? String, let url = URL(string: link) {
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .diaryNotificationDeepLink, object: url)
-            }
+            Task { @MainActor in self.onOpen?(url) }
         }
         completionHandler()
     }
@@ -89,7 +84,10 @@ public final class DiaryNotificationManager {
         self.defaults = defaults
     }
 
-    public func configure() {
+    public func configure(onOpen: (@MainActor @Sendable (URL) -> Void)? = nil) {
+#if canImport(UserNotifications)
+        if let onOpen { delegateProxy.onOpen = onOpen }
+#endif
         guard !configured else { return }
         configured = true
 #if canImport(UserNotifications)

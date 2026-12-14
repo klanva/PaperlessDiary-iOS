@@ -84,7 +84,7 @@ private struct HomeworkWidgetView: View {
                 smallHomeView
             }
         }
-        .widgetURL(URL(string: "paperlessdiary://planner"))
+        .widgetURL(URL(string: snap.map { "paperlessdiary://diary?date=\($0.tomorrowIsoDate)" } ?? "paperlessdiary://planner"))
     }
 
     @ViewBuilder
@@ -92,24 +92,24 @@ private struct HomeworkWidgetView: View {
         if let snap {
             Label("ДЗ на \(snap.tomorrowTitle): \(snap.tomorrowRemainingCount)", systemImage: "checklist")
         } else {
-            Label("План ДЗ", systemImage: "checklist")
+            Label("Откройте Дневник", systemImage: "checklist")
         }
     }
 
     @ViewBuilder
     private var circularLockView: some View {
-        let remaining = Double(snap?.tomorrowRemainingCount ?? 0)
-        let total = Double(max(1, snap?.tomorrowTotalCount ?? 1))
-        let completed = max(0, total - remaining)
-
-        Gauge(value: completed, in: 0...total) {
-            Text("ДЗ")
-        } currentValueLabel: {
-            Text("\(snap?.tomorrowRemainingCount ?? 0)")
-                .font(.headline.bold())
+        if let snap, snap.tomorrowTotalCount > 0 {
+            let total = Double(snap.tomorrowTotalCount)
+            Gauge(value: max(0, total - Double(snap.tomorrowRemainingCount)), in: 0...total) {
+                Text("ДЗ")
+            } currentValueLabel: {
+                Text("\(snap.tomorrowRemainingCount)").font(.headline.bold())
+            }
+            .gaugeStyle(.accessoryCircular)
+            .widgetAccentable()
+        } else {
+            Text(snap == nil ? "—" : "Нет ДЗ").font(.caption.bold())
         }
-        .gaugeStyle(.accessoryCircular)
-        .widgetAccentable()
     }
 
     @ViewBuilder
@@ -123,7 +123,7 @@ private struct HomeworkWidgetView: View {
                         .widgetAccentable()
                     Spacer()
                     if let avg = snap.overallAverageText {
-                        Text("★ \(avg)")
+                        Text("Ср. \(avg)")
                             .font(.caption2.monospacedDigit().weight(.semibold))
                     }
                 }
@@ -173,13 +173,13 @@ private struct HomeworkWidgetView: View {
             Spacer(minLength: 2)
 
             if let snap {
-                Text(snap.tomorrowRemainingCount == 0 && snap.tomorrowTotalCount > 0 ? "Готово" : "\(snap.tomorrowRemainingCount)")
+                Text(snap.tomorrowTotalCount == 0 ? "Нет ДЗ" : (snap.tomorrowRemainingCount == 0 ? "Готово" : "\(snap.tomorrowRemainingCount) из \(snap.tomorrowTotalCount)"))
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                     .foregroundStyle(snap.tomorrowRemainingCount == 0 ? .green : .primary)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
 
-                Text("на \(snap.tomorrowTitle) из \(snap.tomorrowTotalCount)")
+                Text("На \(snap.tomorrowTitle)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -196,20 +196,15 @@ private struct HomeworkWidgetView: View {
     private var mediumHomeView: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label("План ДЗ · \(snap?.tomorrowTitle ?? "")", systemImage: "checklist")
+                Label(snap.map { "ДЗ на \($0.tomorrowTitle)" } ?? "Домашние задания", systemImage: "checklist")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .widgetAccentable()
                 Spacer()
                 if let snap {
-                    Text("\(snap.tomorrowRemainingCount) ост.")
+                    Text("Осталось \(snap.tomorrowRemainingCount)")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(snap.tomorrowRemainingCount == 0 ? .green : .secondary)
-                }
-                if let avg = snap?.overallAverageText {
-                    Text("· ★ \(avg)")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -237,7 +232,7 @@ private struct HomeworkWidgetView: View {
                 }
             } else {
                 Spacer()
-                Text("Активных заданий на \(snap?.tomorrowTitle ?? "завтра") нет")
+                Text(snap == nil ? "Откройте Дневник для обновления" : "Заданий нет")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

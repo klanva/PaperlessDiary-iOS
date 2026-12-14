@@ -12,11 +12,12 @@ on:
         options:
           - macos-26
           - macos-15
+          - macos-26-intel
 
 jobs:
   build:
     name: Build PaperlessDiary (.ipa)
-    runs-on: ${{ inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
+    runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
 
     steps:
       - name: Select Xcode 26 on Sequoia
@@ -101,7 +102,7 @@ jobs:
           path: PaperlessDiary-signed.ipa
   simulator:
     name: Native UI and screenshots
-    runs-on: ${{ inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
+    runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
     if: github.event_name == 'workflow_dispatch'
     timeout-minutes: 20
     steps:

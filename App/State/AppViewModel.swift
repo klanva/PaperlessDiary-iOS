@@ -72,11 +72,11 @@ public final class AppViewModel {
     }
 
     public var hasBackgroundAlertsEnabled: Bool {
-        preferences.notifyNewGrades || preferences.notifyGateway || preferences.notifyLowBalance
+        preferences.notifyNewGrades || preferences.notifyGateway || preferences.notifyLowBalance || preferences.notifyHomeworkReminder
     }
 
     public var hasAnyAlertsEnabled: Bool {
-        hasBackgroundAlertsEnabled || preferences.notifyHomeworkReminder
+        hasBackgroundAlertsEnabled
     }
 
     // Student Scope
@@ -161,6 +161,8 @@ public final class AppViewModel {
     public var canTransfer: Bool { hasCurrentBalance && !isTransferring && !isLoadingFood && foodError == nil }
     public private(set) var salesUnavailable = false
     public var gatewayEvents: [GatewayItemDTO] = []
+    public var showGatewayHistory = false
+    public private(set) var gatewayUnavailable = false
     public var isLoadingFood = false
     public var foodError: String?
     public var isTransferring = false
@@ -212,6 +214,7 @@ public final class AppViewModel {
     }
 
     public func bootstrap() async {
+        notifications.configure()
 #if targetEnvironment(simulator)
         if let screen = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] {
             await loadPreview(screen)
@@ -228,7 +231,6 @@ public final class AppViewModel {
         isLoadingSession = false
 
         if hasTok {
-            notifications.configure()
             syncPendingWidgetOverridesIfNeeded()
             await loadCachedStudentsFirst()
             consumePendingRouteIfNeeded()
@@ -306,6 +308,7 @@ public final class AppViewModel {
     }
 
     public func logout() async {
+        let studentIds = Array(Set(students.map(\.educationId) + (selectedStudent.map { [$0.educationId] } ?? [])))
         haptics.trigger(.confirm)
         isLoadingSession = true
         isAuthenticated = false
@@ -322,7 +325,6 @@ public final class AppViewModel {
         diaryViewMode = .day
         preferences.selectedEducationId = 0
         biometricLock.lockIfEnabled(enabled: false)
-        let studentIds = Array(Set(students.map(\.educationId) + (selectedStudent.map { [$0.educationId] } ?? [])))
         notifications.clearAll(educationIds: studentIds)
         SharedDiarySnapshotStore.clear()
         SpotlightIndexer.clearIndex()
@@ -372,6 +374,8 @@ public final class AppViewModel {
         salesUnavailable = false
         foodSales = []
         gatewayEvents = []
+        showGatewayHistory = false
+        gatewayUnavailable = false
         foodError = nil
         diaryError = nil
         marksError = nil
@@ -449,6 +453,7 @@ public final class AppViewModel {
         if changed {
             resetStudentData()
             if selectedStudent != nil {
+                notifications.resetDeliveryScope()
                 SharedDiarySnapshotStore.clear()
                 SpotlightIndexer.clearIndex()
                 Task { await liveActivity.endAll() }
@@ -465,7 +470,7 @@ public final class AppViewModel {
             schoolPeriods = saved.periods
             foodAccounts = saved.accounts
             foodSales = saved.sales.filter { !$0.isRemoved }
-            gatewayEvents = saved.events
+            gatewayEvents = DiaryNotificationEngine.gatewayTimeline(saved.events)
             if let period = Self.pickCurrentPeriod(from: periods) {
                 let mode = GradesSelectionMode.period(period)
                 selectedGradeMode = mode
@@ -664,19 +669,40 @@ public final class AppViewModel {
 
     /// Lightweight BGAppRefreshTask entry point: checks new grades, turnstile events, and low balance.
     public func performBackgroundRefresh() async {
+        // A system wake may launch the app without presenting a window.
+        if isLoadingSession {
+            guard await tokenManager.hasSession() else { return }
+            notifications.configure()
+            isAuthenticated = true
+            if selectedStudent == nil { await loadCachedStudentsFirst() }
+        }
         notifications.scheduleNextBackgroundRefresh(enabled: isAuthenticated && hasBackgroundAlertsEnabled)
         guard isAuthenticated, hasBackgroundAlertsEnabled else { return }
+        syncPendingWidgetOverridesIfNeeded()
+        if CalendarDay.today != today {
+            await updateSchoolDay()
+            await syncEveningHomeworkReminder()
+            return
+        }
         guard let profile = selectedStudent else { return }
         let ticket = scopeGuard.epoch
         await withTaskGroup(of: Void.self) { group in
             if preferences.notifyNewGrades {
-                group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket) }
+                group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket, currentOnly: true) }
+            }
+            if preferences.notifyHomeworkReminder && !isLoadingDiary {
+                group.addTask { await self.refreshUpcomingLessons(for: profile, ticket: ticket) }
             }
             if preferences.notifyGateway || preferences.notifyLowBalance {
                 group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
             }
         }
         await syncEveningHomeworkReminder()
+    }
+
+    private func refreshUpcomingLessons(for profile: StudentProfile, ticket: UInt64) async {
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket), !isLoadingDiary else { return }
+        await loadLessons(in: diaryRangeStart...diaryRangeEnd)
     }
 
     // MARK: - Deep Links & Quick Actions
@@ -699,8 +725,16 @@ public final class AppViewModel {
             }
         case .planner:
             openHomeworkFocus(on: preparationDay)
-        case .grades: openTab(.grades)
+        case .grades:
+            openTab(.grades)
+            if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+                Task { await selectGradeMode(.period(period)) }
+            }
         case .schedule: openTab(.schedule)
+        case .gateway:
+            showSettingsSheet = false
+            presentedTab = nil
+            showGatewayHistory = true
         case .food: openTab(.food)
         case .more:
             showSettingsSheet = true
@@ -723,6 +757,7 @@ public final class AppViewModel {
             selectedDiaryDate = date
         }
         showSettingsSheet = false
+        showGatewayHistory = false
         let hidden = !preferences.isTabVisible(tab)
         presentedTab = hidden ? tab : nil
         if !hidden { activeTab = tab }
@@ -776,7 +811,7 @@ public final class AppViewModel {
         defer { if request == diaryID { isLoadingDiary = false } }
         let first = extending && range.lowerBound == diaryRangeStart ? diaryRangeEnd : range.lowerBound
         let last = extending && range.upperBound == diaryRangeEnd ? diaryRangeStart : range.upperBound
-        let query = first.addingDays(-21)...last.addingDays(7)
+        let query = first.addingDays(-HomeworkTransferEngine.maxFallbackDays)...last.addingDays(7)
         do {
             let fetched = try await api.fetchLessons(educationId: profile.educationId, fromDay: query.lowerBound, toDay: query.upperBound)
             guard request == diaryID, !Task.isCancelled else { return }
@@ -882,7 +917,7 @@ public final class AppViewModel {
         }
     }
 
-    private func loadPeriodsAndMarks(for profile: StudentProfile, ticket: UInt64) async {
+    private func loadPeriodsAndMarks(for profile: StudentProfile, ticket: UInt64, currentOnly: Bool = false) async {
         do {
             let loadedPeriods = try await api.fetchPeriods(groupId: profile.groupId)
             guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
@@ -902,6 +937,16 @@ public final class AppViewModel {
                 chosen = .period(cur)
             } else {
                 chosen = .finalGrades
+            }
+            let current = Self.pickCurrentPeriod(from: periods)
+            if let current, chosen.id != GradesSelectionMode.period(current).id, preferences.notifyNewGrades {
+                // Checking the current term must never change a historical selection.
+                if let fresh = try? await api.fetchPeriodMarks(educationId: profile.educationId,
+                                                               fromDateRu: current.dateFrom, toDateRu: current.dateTo) {
+                    await checkCurrentMarks(fresh, period: current, profile: profile, ticket: ticket)
+                }
+                if currentOnly { return }
+                guard chosen.id == selectedGradeMode?.id else { return }
             }
             await fetchMarksForMode(chosen, profile: profile, ticket: ticket)
         } catch DiaryAPIError.unauthenticated {
@@ -973,19 +1018,8 @@ public final class AppViewModel {
             subjectGrades = grouped
             publishSystemSnapshot(reindexSpotlight: true)
             await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
-            if !isFinal && preferences.notifyNewGrades {
-                let prev = notifications.loadState(for: profile.educationId)
-                let eval = DiaryNotificationEngine.evaluateNewMarks(
-                    previousState: prev,
-                    periodKey: cacheKey,
-                    marks: fetched,
-                    useWeights: preferences.isUsedWeight,
-                    thresholds: preferences.gradeThresholds
-                )
-                notifications.saveState(eval.state, for: profile.educationId)
-                if !eval.notifications.isEmpty {
-                    await notifications.deliver(eval.notifications)
-                }
+            if case .period(let period) = mode {
+                await checkCurrentMarks(fetched, period: period, profile: profile, ticket: ticket)
             }
         } catch DiaryAPIError.unauthenticated {
             guard request == marksID else { return }
@@ -994,6 +1028,19 @@ public final class AppViewModel {
             guard request == marksID, !Task.isCancelled else { return }
             marksError = "Не удалось обновить оценки за выбранный период."
         }
+    }
+
+    private func checkCurrentMarks(_ marks: [MarkItemDTO], period: PeriodItemDTO,
+                                   profile: StudentProfile, ticket: UInt64) async {
+        guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket),
+              !Task.isCancelled, Self.pickCurrentPeriod(from: periods)?.id == period.id else { return }
+        let result = DiaryNotificationEngine.evaluateNewMarks(
+            previousState: notifications.loadState(for: profile.educationId),
+            periodKey: "p_\(period.id)", marks: marks, useWeights: preferences.isUsedWeight,
+            thresholds: preferences.gradeThresholds
+        )
+        notifications.saveState(result.state, for: profile.educationId)
+        if preferences.notifyNewGrades { await notifications.deliver(result.notifications) }
     }
 
     public func loadFoodAndGateway(for profile: StudentProfile, ticket: UInt64) async {
@@ -1029,7 +1076,8 @@ public final class AppViewModel {
         }
         salesUnavailable = sales == nil
         if let sales { foodSales = sales.filter { !$0.isRemoved } }
-        if let gw { gatewayEvents = gw }
+        gatewayUnavailable = gw == nil
+        if let gw { gatewayEvents = DiaryNotificationEngine.gatewayTimeline(gw) }
         if case .success(let accs) = accResult { await cache.saveFoodAccounts(accs, educationId: profile.educationId) }
         if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
         if let gw, request == foodID { await cache.saveGateway(gw, educationId: profile.educationId) }
@@ -1038,18 +1086,18 @@ public final class AppViewModel {
             var state = notifications.loadState(for: profile.educationId)
             var outgoing: [DiaryNotificationPayload] = []
 
-            if let gw, preferences.notifyGateway {
+            if let gw {
                 let eval = DiaryNotificationEngine.evaluateNewGatewayEvents(
                     previousState: state,
                     events: gw,
                     today: today,
                     schoolName: profile.institutionName,
                     todayLessons: latestSnapshot?.forDay(today)?.todayLessons ?? [],
-                    tomorrowRemainingCount: tomorrowRemainingCount,
+                    tomorrowRemainingCount: latestSnapshot?.forDay(today)?.tomorrowRemainingCount,
                     tomorrowTitle: latestSnapshot?.tomorrowTitle ?? preparationDay.ruShortDateTitle
                 )
                 state = eval.state
-                outgoing.append(contentsOf: eval.notifications)
+                if preferences.notifyGateway { outgoing.append(contentsOf: eval.notifications) }
             }
 
             if case .success(let accs) = accResult, preferences.notifyLowBalance {

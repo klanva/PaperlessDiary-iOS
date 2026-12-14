@@ -186,7 +186,7 @@ public enum HomeworkTextFormatter {
 /// deduplicates timetable grids, transfers homework to next real or scheduled lesson, and fills empty days cleanly.
 public enum HomeworkTransferEngine {
     public static let noDataText = "Нет данных"
-    private static let maxFallbackDays = 42 // Includes the winter break and the first school week.
+    public static let maxFallbackDays = 42 // Includes the winter break and the first school week.
 
     private struct ScheduleCandidate {
         let representative: TimetableItem

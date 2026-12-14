@@ -8,6 +8,7 @@ struct NotificationsSettingsView: View {
     let vm: AppViewModel
     @State private var sendingTest = false
     @State private var testSent = false
+    @State private var testFailed = false
 
     private var reminderDateBinding: Binding<Date> {
         Binding(
@@ -38,7 +39,7 @@ struct NotificationsSettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Уведомления отключены в iOS")
                                     .font(.subheadline.weight(.semibold))
-                                Text("Разрешите их в Настройках iPhone, чтобы получать оценки и СКУД.")
+                                Text("Разрешите их в Настройках iPhone, чтобы получать новости из школы.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -82,46 +83,49 @@ struct NotificationsSettingsView: View {
 
                 Toggle(isOn: $prefs.notifyGateway) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Проходная (СКУД)")
-                        Text("Вход и выход из школы с подсказкой урока и ДЗ")
+                        Text("Проходная")
+                        Text("Вход в школу и выход из неё")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                Toggle(isOn: $prefs.notifyLowBalance) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Низкий баланс карты")
-                        Text("Предупреждать, когда осталось меньше \(prefs.lowBalanceThresholdRub) ₽")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                Toggle("Низкий баланс карты", isOn: $prefs.notifyLowBalance)
+                if prefs.notifyLowBalance {
+                    Stepper(value: $prefs.lowBalanceThresholdRub, in: 50...1000, step: 50) {
+                        Text("Меньше \(prefs.lowBalanceThresholdRub) ₽")
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
                     }
+                    .accessibilityIdentifier("notifications.balance")
                 }
             } header: {
                 Text("События школы")
             } footer: {
-                Text("Оценки, проходная и баланс проверяются через фоновое обновление iOS (обычно каждые 15–45 минут в учебные часы) без передачи ключей на сторонние серверы.")
+                Text("Данные обновляются при открытии дневника и в фоне. Время фоновой проверки выбирает iOS, поэтому уведомления могут приходить с задержкой.")
             }
 
             Section {
                 Toggle(isOn: $prefs.notifyHomeworkReminder) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Вечерний дайджест ДЗ")
-                        Text("Приходит только если на следующий учебный день остались задания")
+                        Text("Напомнить о ДЗ")
+                        Text("Только если остались невыполненные задания")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 if prefs.notifyHomeworkReminder {
-                    DatePicker("Время напоминания", selection: reminderDateBinding, displayedComponents: .hourAndMinute)
+                    DatePicker("Время (МСК)", selection: reminderDateBinding,
+                               in: vm.today.toDate(hour: 12)...vm.today.toDate(hour: 23, minute: 30),
+                               displayedComponents: .hourAndMinute)
                         .environment(\.calendar, DiaryDates.moscowCalendar)
                         .environment(\.timeZone, DiaryDates.moscowTimeZone)
                 }
             } header: {
                 Text("Домашние задания")
             } footer: {
-                Text("Срабатывает локально точно в выбранное время и автоматически отменяется, когда все задания выполнены.")
+                Text("Напоминание накануне учебного дня. Например, о заданиях на понедельник напомним в воскресенье.")
             }
 
             Section {
@@ -129,10 +133,12 @@ struct NotificationsSettingsView: View {
                     vm.haptics.trigger(.tap)
                     sendingTest = true
                     testSent = false
+                    testFailed = false
                     Task {
                         let ok = await vm.notifications.sendTestNotification()
                         sendingTest = false
                         testSent = ok
+                        testFailed = !ok
                         if ok {
                             vm.haptics.trigger(.success)
                         } else {
@@ -153,6 +159,7 @@ struct NotificationsSettingsView: View {
                     }
                 }
                 .disabled(sendingTest)
+                if testFailed { Text("Не удалось отправить. Проверьте разрешение в настройках iPhone.").font(.footnote) }
             }
         }
         .listStyle(.insetGrouped)
@@ -173,7 +180,6 @@ struct NotificationsSettingsView: View {
         }
         .onChange(of: prefs.notifyHomeworkReminder) { _, enabled in
             handleToggleChange(enabled: enabled)
-            Task { await vm.syncEveningHomeworkReminder() }
         }
     }
 
@@ -183,6 +189,7 @@ struct NotificationsSettingsView: View {
             if enabled {
                 _ = await vm.notifications.requestAuthorizationIfNeeded()
             }
+            await vm.syncEveningHomeworkReminder()
             vm.notifications.scheduleNextBackgroundRefresh(enabled: vm.hasBackgroundAlertsEnabled)
         }
     }

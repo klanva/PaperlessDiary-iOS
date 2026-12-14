@@ -1,35 +1,29 @@
 import SwiftUI
 import DiaryCore
 
-private struct PlannerSubjectChip: Identifiable {
-    let subject: String
-    let totalCount: Int
-    let completedCount: Int
-    var id: String { subject }
-    var isDone: Bool { totalCount > 0 && completedCount == totalCount }
-}
-
-/// Compact weekly homework overview rendered inside DiaryTabView when `Неделя` mode is active.
-/// Displays a 5-segment weekly bar plus all school days of the week on a single screen.
+/// A week is a list of school dates, including days without homework.
 struct DiaryWeekOverviewView: View {
     let vm: AppViewModel
     let referenceDay: CalendarDay
     let onSelectDay: (CalendarDay) -> Void
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.24) }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let summaries = referenceDay.week.compactMap { vm.plan(on: $0) }
+        let dates = referenceDay.week.filter {
+            vm.selectableDates.contains($0) && vm.calendar?.days[$0]?.items.isEmpty == false
+        }
+        let summaries = dates.compactMap { vm.plan(on: $0) }
+        let total = summaries.reduce(0) { $0 + $1.totalCount }
+        let completed = summaries.reduce(0) { $0 + $1.completedCount }
+
         List {
-            if summaries.isEmpty {
+            if dates.isEmpty {
                 if vm.calendar?.days[referenceDay] != nil {
                     ContentUnavailableView {
-                        Label("Заданий нет", systemImage: "checkmark.circle")
-                    } description: {
-                        Text("На этой неделе заданий нет.")
+                        Label("На неделе нет уроков", systemImage: "calendar")
                     } actions: {
-                        if let next = vm.nextSchoolDay(after: referenceDay) {
+                        if let next = vm.nextSchoolDay(after: referenceDay.weekStart.addingDays(6)) {
                             Button("К \(next.ruShortDateTitle)") { onSelectDay(next) }
                                 .adaptiveGlassButton()
                         }
@@ -37,230 +31,91 @@ struct DiaryWeekOverviewView: View {
                     .listRowBackground(Color.clear)
                 }
             } else {
-                Section {
-                    weekOverviewCard(summaries)
+                if total > 0 {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text(completed == total ? "Все задания выполнены" : "Выполнено \(completed) из \(total)")
+                            .font(.headline)
+                            .contentTransition(.numericText())
+                        ProgressView(value: Double(completed), total: Double(total))
+                            .tint(completed == total ? .green : .accentColor)
+                            .accessibilityHidden(true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("week.progress")
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 14, trailing: 4))
+                    .listRowSeparator(.hidden)
                 }
 
-                Section("По дням") {
-                    ForEach(summaries) { summary in
-                        weekDayOverviewRow(summary)
+                Section {
+                    ForEach(dates, id: \.self) { date in
+                        dayRow(date, summary: summaries.first { $0.date == date })
                     }
                 }
             }
         }
-        .id("week-\(referenceDay.weekStart.isoString)")
+        .id(referenceDay.weekStart)
         .listStyle(.insetGrouped)
-        .contentMargins(.top, 6, for: .scrollContent)
+        .listSectionSpacing(4)
+        .contentMargins(.top, 4, for: .scrollContent)
         .adaptiveSoftScrollEdge()
         .refreshable { await vm.refreshAll() }
     }
 
-    private func weekOverviewCard(_ summaries: [PlannerDaySummary]) -> some View {
-        let total = summaries.reduce(0) { $0 + $1.totalCount }
-        let completed = summaries.reduce(0) { $0 + $1.completedCount }
-        let remaining = max(0, total - completed)
-        let allDone = total > 0 && remaining == 0
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("На эту неделю")
-                        .font(.headline)
-                    Text(allDone ? "Все задания недели выполнены" : "Выполнено \(completed) из \(total)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                }
-                Spacer(minLength: 8)
-                if allDone {
-                    Label("Готово", systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.green.opacity(0.12), in: Capsule())
-                }
-            }
-
-            HStack(spacing: 5) {
-                ForEach(summaries) { summary in
-                    let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
-                    let done = summary.remainingCount == 0
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.08))
-                            if frac > 0 {
-                                Capsule()
-                                    .fill(done ? Color.green.gradient : Color.accentColor.gradient)
-                                    .frame(width: max(6, geo.size.width * frac))
-                            }
-                        }
-                    }
-                    .frame(height: 6)
-                }
-            }
-            .animation(animation, value: completed)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func weekDayOverviewRow(_ summary: PlannerDaySummary) -> some View {
-        let chips = subjectChips(for: summary.tasks)
-        let isToday = summary.date == vm.today
-        let allDone = summary.remainingCount == 0
-        let frac = CGFloat(summary.completedCount) / CGFloat(max(1, summary.totalCount))
-
+    private func dayRow(_ day: CalendarDay, summary: PlannerDaySummary?) -> some View {
+        let remaining = summary?.remainingCount ?? 0
+        let date = "\(day == vm.today ? "Сегодня" : day.ruWeekdayName), \(day.day)"
+        let status = summary == nil ? "Без ДЗ" : (remaining == 0 ? "Готово" : "Осталось \(remaining)")
+        var seen = Set<String>()
+        let subjects = (summary?.tasks ?? []).filter { !$0.isCompleted && seen.insert($0.subject).inserted }.map(\.subject)
+        let preview = subjects.prefix(2).joined(separator: ", ") + (subjects.count > 2 ? " и ещё \(subjects.count - 2)" : "")
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
         return Button {
-            vm.haptics.trigger(.navigation)
-            onSelectDay(summary.date)
+            onSelectDay(day)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(summary.date.ruWeekdayName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-
-                    Text(shortCompactDate(summary.date))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    if isToday {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: 5.5, height: 5.5)
-                            .accessibilityLabel("Сегодня")
-                    }
-
-                    Spacer(minLength: 6)
-
-                    if allDone {
-                        Label("Готово", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
-                    } else {
-                        Text("\(summary.completedCount) из \(summary.totalCount)")
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(summary.completedCount > 0 ? Color.accentColor : .secondary)
-                            .contentTransition(.numericText())
-                    }
-
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.primary.opacity(0.07))
-                        if frac > 0 {
-                            Capsule()
-                                .fill(allDone ? Color.green.gradient : Color.accentColor.gradient)
-                                .frame(width: max(6, geo.size.width * frac))
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    layout {
+                        Text(date)
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if summary != nil && remaining == 0 {
+                            Label(status, systemImage: "checkmark").font(.subheadline.weight(.medium))
+                        } else {
+                            Text(status).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
-                }
-                .frame(height: 3)
-
-                HStack(spacing: 5) {
-                    let previewChips = Array(chips.prefix(3))
-                    let overflowCount = max(0, chips.count - previewChips.count)
-                    ForEach(previewChips) { chip in
-                        let visual = SubjectVisuals.visual(for: chip.subject)
-                        HStack(spacing: 4) {
-                            if chip.isDone {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 8, weight: .bold))
-                                    .foregroundStyle(.green)
-                            } else {
-                                Circle()
-                                    .fill(visual.color)
-                                    .frame(width: 5.5, height: 5.5)
-                            }
-                            Text(shortSubjectChipTitle(chip.subject))
-                                .font(.caption2.weight(.medium))
-                                .strikethrough(chip.isDone)
-                                .foregroundStyle(chip.isDone ? .secondary : .primary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            (chip.isDone ? Color.green.opacity(0.10) : Color(.tertiarySystemFill)),
-                            in: Capsule()
-                        )
-                    }
-                    if overflowCount > 0 {
-                        Text("+\(overflowCount)")
-                            .font(.caption2.monospacedDigit().weight(.semibold))
+                    if !preview.isEmpty {
+                        Text(preview)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     }
-                    Spacer(minLength: 0)
                 }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 2)
+            .multilineTextAlignment(.leading)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 14))
-        .swipeActions(edge: .trailing) {
-            if allDone {
-                Button("Снять всё", systemImage: "arrow.uturn.backward") {
-                    mark(summary, completed: false)
-                }.tint(.orange)
-            } else {
-                Button("Всё готово", systemImage: "checkmark.circle") {
-                    mark(summary, completed: true)
-                }.tint(.green)
+        .accessibilityLabel("\(day.ruWeekdayName), \(day.ruShortDateTitle)")
+        .accessibilityValue(([status] + subjects).joined(separator: ", "))
+        .accessibilityHint("Открыть день")
+        .accessibilityIdentifier("week.day.\(day.isoWeekday)")
+        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 14))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if let summary {
+                Button(remaining == 0 ? "Вернуть" : "Всё готово",
+                       systemImage: remaining == 0 ? "arrow.uturn.backward" : "checkmark") {
+                    guard let id = vm.selectedStudent?.educationId else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                        vm.setAllTasksCompleted(for: summary, completed: remaining > 0, educationId: id)
+                    }
+                }.tint(remaining == 0 ? .orange : .green)
             }
         }
-    }
-
-    private func mark(_ summary: PlannerDaySummary, completed: Bool) {
-        guard let id = vm.selectedStudent?.educationId else { return }
-        withAnimation(animation) {
-            vm.setAllTasksCompleted(for: summary, completed: completed, educationId: id)
-        }
-    }
-
-    private func subjectChips(for tasks: [PlannerTaskItem]) -> [PlannerSubjectChip] {
-        var order: [String] = []
-        var counts: [String: (total: Int, done: Int)] = [:]
-        for task in tasks {
-            if counts[task.subject] == nil { order.append(task.subject) }
-            let cur = counts[task.subject] ?? (0, 0)
-            counts[task.subject] = (cur.total + 1, cur.done + (task.isCompleted ? 1 : 0))
-        }
-        let built = order.map { name in
-            let stat = counts[name] ?? (0, 0)
-            return PlannerSubjectChip(subject: name, totalCount: stat.total, completedCount: stat.done)
-        }
-        return built.filter { !$0.isDone } + built.filter(\.isDone)
-    }
-
-    private func shortSubjectChipTitle(_ name: String) -> String {
-        let lower = name.lowercased()
-        if lower.hasPrefix("русский язык") { return "Русский" }
-        if lower.hasPrefix("английский язык") { return "Английский" }
-        if lower.hasPrefix("немецкий язык") { return "Немецкий" }
-        if lower.hasPrefix("французский язык") { return "Французский" }
-        if lower.hasPrefix("физическая культура") { return "Физкультура" }
-        if lower.hasPrefix("обществознание") { return "Общество" }
-        if lower.hasPrefix("информатика") { return "Информатика" }
-        if lower.hasPrefix("окружающий мир") { return "Окр. мир" }
-        if let firstWord = name.split(separator: " ").first, name.count > 13 {
-            return String(firstWord)
-        }
-        return name
-    }
-
-    private func shortCompactDate(_ date: CalendarDay) -> String {
-        let shortMonth = DiaryDates.moscowCalendar.shortMonthSymbols[date.month - 1]
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        return "\(date.day)\u{00A0}\(shortMonth)"
     }
 }

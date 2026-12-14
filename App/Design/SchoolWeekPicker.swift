@@ -5,7 +5,6 @@ import DiaryCore
 struct SchoolWeekPicker: View {
     let vm: AppViewModel
     let selection: CalendarDay
-    var showsProgress = false
     var highlightsWholeWeek = false
     var onCalendar: (() -> Void)? = nil
     let select: (CalendarDay) -> Void
@@ -36,10 +35,8 @@ struct SchoolWeekPicker: View {
         let days = selection.week.map { day in
             let plan = vm.calendar?.plan[day]
             let count = plan?.tasks.lazy.filter { !completed.contains($0.id) }.count
-            let hasLessons = !(vm.calendar?.schedule.slots(on: day).isEmpty ?? true)
-                || !(vm.calendar?.days[day]?.items.isEmpty ?? true)
             return WeekDay(date: day, today: day == vm.today, enabled: range.contains(day),
-                           remaining: count, total: plan?.totalCount ?? 0, hasLessons: hasLessons,
+                           remaining: count, total: plan?.totalCount ?? 0,
                            label: day.ruWeekdayShort, spokenDate: "\(day.ruWeekdayName), \(day.ruShortDateTitle)")
         }
         let showTodayButton = highlightsWholeWeek
@@ -50,13 +47,8 @@ struct SchoolWeekPicker: View {
                 if let onCalendar {
                     Button(action: onCalendar) {
                         HStack(spacing: 5) {
-                            Text(monthTitle)
+                            Text(highlightsWholeWeek ? weekSpanLabel : monthTitle)
                                 .foregroundStyle(.primary)
-                            if highlightsWholeWeek {
-                                Text("· \(weekSpanLabel)")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                            }
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
@@ -77,7 +69,7 @@ struct SchoolWeekPicker: View {
 
                 if showTodayButton {
                     Button { choose(vm.today) } label: {
-                        Text("Сегодня")
+                        Text(highlightsWholeWeek ? "Эта неделя" : "Сегодня")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 10)
@@ -100,11 +92,12 @@ struct SchoolWeekPicker: View {
             .padding(.leading, 18)
             .padding(.trailing, 10)
 
-            WeekLens(days: days, selection: selection, showsProgress: showsProgress,
-                     highlightsWholeWeek: highlightsWholeWeek,
-                     theme: vm.preferences.accentTheme, select: select, haptics: vm.haptics)
-                .frame(height: 58)
-                .padding(.horizontal, 10)
+            if !highlightsWholeWeek {
+                WeekLens(days: days, selection: selection, theme: vm.preferences.accentTheme,
+                         select: select, haptics: vm.haptics)
+                    .frame(height: 58)
+                    .padding(.horizontal, 10)
+            }
         }
         .padding(.bottom, 6)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -117,7 +110,7 @@ struct SchoolWeekPicker: View {
             Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(enabled ? Color.secondary : Color(.quaternaryLabel))
-                .frame(width: 34, height: 38)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -138,7 +131,6 @@ private struct WeekDay: Equatable {
     let enabled: Bool
     let remaining: Int?
     let total: Int
-    let hasLessons: Bool
     let label: String
     let spokenDate: String
 }
@@ -147,8 +139,6 @@ private struct WeekDay: Equatable {
 private struct WeekLens: View {
     let days: [WeekDay]
     let selection: CalendarDay
-    let showsProgress: Bool
-    let highlightsWholeWeek: Bool
     let theme: DiaryAccentTheme
     let select: (CalendarDay) -> Void
     let haptics: HapticsManager
@@ -165,7 +155,6 @@ private struct WeekLens: View {
             let active = Int(offset.rounded())
             let stretch = abs(offset - CGFloat(active)) * 0.30
             let lifted = !reduceMotion && position != nil
-            let showSinglePill = !highlightsWholeWeek || position != nil
             let frame = LensFrame(width: width, offset: offset, stretch: stretch, lifted: lifted,
                                   dragging: position != nil, reduceMotion: reduceMotion)
             ZStack(alignment: .leading) {
@@ -175,7 +164,7 @@ private struct WeekLens: View {
                             .frame(width: width)
                     }
                 }
-                if showSinglePill {
+                Group {
                     Color.clear
                         .frame(width: frame.diameter, height: 54)
                         .floatingGlassCapsule(tint: theme.color, interactive: true)
@@ -186,8 +175,7 @@ private struct WeekLens: View {
                     // Clip the selected ink to the moving glass, including halfway between days.
                     HStack(spacing: 0) {
                         ForEach(days.indices, id: \.self) { index in
-                            DayLabel(day: days[index], showsProgress: showsProgress,
-                                     weekMode: false, theme: theme, highlighted: true)
+                            DayLabel(day: days[index], theme: theme, highlighted: true)
                                 .equatable().frame(width: width)
                         }
                     }
@@ -205,7 +193,7 @@ private struct WeekLens: View {
             }.onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
                 let day = days[max(first, min(last, Int(value.location.x / width)))]
-                if day.enabled && (day.date != selection || highlightsWholeWeek) { select(day.date) }
+                if day.enabled && day.date != selection { select(day.date) }
             })
             .onChange(of: active) { _, _ in
                 if position != nil && days[active].enabled { haptics.trigger(.sliderDetent) }
@@ -216,13 +204,11 @@ private struct WeekLens: View {
     private func dayButton(_ day: WeekDay, index: Int) -> some View {
         let detail = day.remaining.map { "Выполнено \(day.total - $0) из \(day.total)" } ?? "Без заданий"
         return Button {
-            guard (day.date != selection || highlightsWholeWeek), position == nil else { return }
+            guard day.date != selection, position == nil else { return }
             haptics.trigger(.navigation)
             select(day.date)
         } label: {
-            DayLabel(day: day, showsProgress: showsProgress,
-                     weekMode: highlightsWholeWeek && position == nil,
-                     theme: theme, highlighted: false)
+            DayLabel(day: day, theme: theme, highlighted: false)
                 .equatable().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -255,8 +241,6 @@ private struct LensFrame: ViewModifier {
 
 private struct DayLabel: View, Equatable {
     let day: WeekDay
-    let showsProgress: Bool
-    let weekMode: Bool
     let theme: DiaryAccentTheme
     let highlighted: Bool
 
@@ -272,45 +256,7 @@ private struct DayLabel: View, Equatable {
                 .monospacedDigit()
                 .foregroundStyle(highlighted ? ink : (day.today ? theme.color : .primary))
                 .frame(width: 28, height: 24)
-                .background {
-                    if weekMode && day.today {
-                        Circle()
-                            .fill(theme.color.opacity(0.14))
-                    }
-                }
-
-            statusSlot(ink: ink)
-                .frame(height: 8)
         }
         .frame(maxWidth: .infinity, minHeight: 54)
-    }
-
-    @ViewBuilder
-    private func statusSlot(ink: Color) -> some View {
-        if showsProgress {
-            if let remaining = day.remaining, day.total > 0 {
-                if remaining == 0 {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 7.5, weight: .bold))
-                        .foregroundStyle(highlighted ? ink : .green)
-                } else {
-                    let ratio = CGFloat(day.total - remaining) / CGFloat(max(1, day.total))
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(highlighted ? ink.opacity(0.28) : Color.primary.opacity(0.11))
-                            .frame(width: 18, height: 3)
-                        if ratio > 0 {
-                            Capsule()
-                                .fill(highlighted ? ink : theme.color)
-                                .frame(width: max(4, 18 * ratio), height: 3)
-                        }
-                    }
-                }
-            }
-        } else if day.hasLessons {
-            Circle()
-                .fill(highlighted ? ink.opacity(0.88) : Color.secondary.opacity(0.40))
-                .frame(width: 4.5, height: 4.5)
-        }
     }
 }

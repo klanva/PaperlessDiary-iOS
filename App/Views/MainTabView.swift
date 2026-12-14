@@ -112,6 +112,10 @@ struct MainTabView: View {
             }
             .adaptiveSheetChrome()
         }
+        .sheet(isPresented: $vm.showGatewayHistory) {
+            GatewayHistoryView(vm: vm)
+                .adaptiveSheetChrome(detents: [.medium, .large])
+        }
         .sheet(isPresented: $vm.showSettingsSheet) {
             MoreAndSettingsView(vm: vm)
                 .adaptiveSheetChrome(detents: [.large])

@@ -160,6 +160,7 @@ public final class DiaryPreferences {
     public var homeworkReminderMinutes: Int {
         didSet {
             let clamped = min(23 * 60 + 30, max(12 * 60, homeworkReminderMinutes))
+            homeworkReminderMinutes = clamped
             defaults.set(clamped, forKey: "homeworkReminderMinutes")
         }
     }
@@ -169,6 +170,7 @@ public final class DiaryPreferences {
     public var lowBalanceThresholdRub: Int {
         didSet {
             let clamped = min(1000, max(50, lowBalanceThresholdRub))
+            lowBalanceThresholdRub = clamped
             defaults.set(clamped, forKey: "lowBalanceThresholdRub")
         }
     }

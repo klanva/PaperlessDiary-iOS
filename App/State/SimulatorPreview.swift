@@ -52,6 +52,11 @@ extension AppViewModel {
         subjectGrades = GradeCalculator.groupBySubject(marks)
         foodAccounts = [FoodAccountDTO(id: "1", accountTypeId: "1", accountTypeName: "Обеды", customerName: "Саша", balanceText: "830,50"),
                         FoodAccountDTO(id: "2", accountTypeId: "2", accountTypeName: "Буфет", customerName: "Саша", balanceText: "225")]
+        gatewayEvents = [
+            GatewayItemDTO(datetime: today.ruShortString + " 14:25:00", direction: "out"),
+            GatewayItemDTO(datetime: today.ruShortString + " 08:47:00", direction: "in"),
+            GatewayItemDTO(datetime: today.addingDays(-1).ruShortString + " 14:30:00", direction: "out")
+        ]
         hasCurrentBalance = true
         foodSales = [0, 1, 2, 4, 5, 6, 8, 10].map { n in
             FoodSaleDTO(id: String(n), accountName: "Обеды", accountType: "1",

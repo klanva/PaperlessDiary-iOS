@@ -101,11 +101,14 @@ struct MoreAndSettingsView: View {
                         HStack {
                             Label("Уведомления", systemImage: "bell.badge")
                             Spacer()
-                            Text(vm.hasAnyAlertsEnabled ? "Вкл" : "Выкл")
+                            Text(!vm.hasAnyAlertsEnabled || vm.notifications.isDenied ? "Выкл" :
+                                 (vm.notifications.isAuthorized ? "Вкл" : "Настроить"))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
+
+                    .accessibilityIdentifier("settings.notifications")
 
                     NavigationLink {
                         SubjectHistoryView(vm: vm)

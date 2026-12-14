@@ -132,6 +132,9 @@ final class DiaryNotificationTests: XCTestCase {
             now: morning
         )
         XCTAssertNotNil(reminder)
+        XCTAssertEqual(reminder?.payload.deepLink, "paperlessdiary://diary?date=2026-12-15")
+        XCTAssertNil(DiaryNotificationEngine.buildHomeworkReminder(summary: pendingSummary, preparationDay: today,
+            today: today, reminderMinutes: 1170, now: morning))
         XCTAssertEqual(reminder?.payload.title, "ДЗ на завтра · осталось 1")
         XCTAssertEqual(reminder?.payload.body, "Алгебра")
 
@@ -151,6 +154,29 @@ final class DiaryNotificationTests: XCTestCase {
             now: morning
         )
         XCTAssertNil(cancelled)
+    }
+
+    func testGatewayUsesMoscowMidnightDeduplicatesAndSkipsUnknownDirections() {
+        let today = CalendarDay(year: 2026, month: 12, day: 14)
+        let entry = GatewayItemDTO(datetime: "2026-12-13T21:15:00Z", direction: "ВХОД")
+        let exit = GatewayItemDTO(datetime: "14.12.2026 15:30:00", direction: "out")
+        let events = [exit, entry, entry, GatewayItemDTO(datetime: "14.12.2026 08:40:00", direction: "unknown")]
+        let result = DiaryNotificationEngine.evaluateNewGatewayEvents(previousState: DiaryNotificationState(hasGatewayBaseline: true),
+            events: events, today: today, schoolName: "", todayLessons: [], tomorrowRemainingCount: nil, tomorrowTitle: "")
+        XCTAssertEqual(result.notifications.map(\.title), ["Вошёл в школу · 00:15", "Вышел из школы · 15:30"])
+        XCTAssertFalse(result.notifications.last?.body.contains("заданий нет") == true)
+        XCTAssertEqual(DiaryDeepLink.parse(URL(string: "paperlessdiary://gateway")!), .gateway)
+        let repeated = DiaryNotificationEngine.evaluateNewGatewayEvents(previousState: result.state,
+            events: events, today: today, schoolName: "", todayLessons: [], tomorrowRemainingCount: nil, tomorrowTitle: "")
+        XCTAssertTrue(repeated.notifications.isEmpty)
+    }
+
+    func testDuplicateAndSummaryMarksDoNotTriggerExtraBanners() {
+        let mark = MarkItemDTO(id: 12, subjectName: "История", date: "14.12.2026", estimateValueCode: "5")
+        let final = MarkItemDTO(id: 13, subjectName: "История", date: "14.12.2026", estimateValueCode: "4", estimateTypeName: "Итоговая")
+        let alerts = DiaryNotificationEngine.evaluateNewMarks(previousState: DiaryNotificationState(markBaselines: ["p": []]),
+            periodKey: "p", marks: [mark, mark, final], useWeights: true, thresholds: GradeThresholds(cutoff: 0.6))
+        XCTAssertEqual(alerts.notifications.count, 1)
     }
 
     func testLowBalanceDeduplicatesPerDayAndAdaptiveRefreshCadence() {

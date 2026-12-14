@@ -80,7 +80,11 @@ public enum DiaryNotificationEngine {
         thresholds: GradeThresholds
     ) -> (state: DiaryNotificationState, notifications: [DiaryNotificationPayload]) {
         var nextState = previousState
-        let currentIDs = Set(marks.map(\.id))
+        var ids = Set<Int>()
+        let marks = marks.filter {
+            $0.id > 0 && $0.numericValue != nil && !$0.isPeriodSummaryGrade && ids.insert($0.id).inserted
+        }
+        let currentIDs = ids
 
         // First load for this period establishes a silent baseline (zero historical spam).
         guard let seenIDs = previousState.markBaselines[periodKey] else {
@@ -207,10 +211,11 @@ public enum DiaryNotificationEngine {
         today: CalendarDay,
         schoolName: String,
         todayLessons: [SharedLessonSlot],
-        tomorrowRemainingCount: Int,
+        tomorrowRemainingCount: Int?,
         tomorrowTitle: String
     ) -> (state: DiaryNotificationState, notifications: [DiaryNotificationPayload]) {
         var nextState = previousState
+        let events = gatewayTimeline(events).filter { parseGatewayDay($0.datetime) == today }
         let currentIDs = Set(events.map(\.id))
 
         if !previousState.hasGatewayBaseline {
@@ -219,18 +224,18 @@ public enum DiaryNotificationEngine {
             return (nextState, [])
         }
 
-        let freshEvents = events.filter { event in
-            guard !previousState.seenGatewayIDs.contains(event.id) else { return false }
-            guard let eventDay = parseGatewayDay(event.datetime) else { return false }
-            return eventDay == today
+        let freshEvents = events.filter { !previousState.seenGatewayIDs.contains($0.id) && exitStatus($0.direction) != nil }
+        // Keep only today's IDs even when the server temporarily returns a partial page.
+        let priorToday = previousState.seenGatewayIDs.filter {
+            guard let stamp = $0.split(separator: "|").first else { return false }
+            return parseGatewayDay(String(stamp)) == today
         }
-
-        nextState.seenGatewayIDs = previousState.seenGatewayIDs.union(currentIDs)
+        nextState.seenGatewayIDs = priorToday.union(currentIDs)
         guard !freshEvents.isEmpty else { return (nextState, []) }
 
         var alerts: [DiaryNotificationPayload] = []
-        for event in freshEvents.prefix(3) {
-            let isExit = isExitDirection(event.direction)
+        for event in freshEvents.prefix(3).reversed() {
+            guard let isExit = exitStatus(event.direction) else { continue }
             let timeLabel = extractClockTime(event.datetime)
             let title = isExit
                 ? (timeLabel.map { "Вышел из школы · \($0)" } ?? "Вышел из школы")
@@ -238,6 +243,7 @@ public enum DiaryNotificationEngine {
 
             let hint: String? = {
                 if isExit {
+                    guard let tomorrowRemainingCount else { return nil }
                     if tomorrowRemainingCount > 0 {
                         return "На \(tomorrowTitle) осталось \(russianTaskCount(tomorrowRemainingCount))"
                     }
@@ -271,8 +277,7 @@ public enum DiaryNotificationEngine {
                 title: title,
                 subtitle: nil,
                 body: body,
-                deepLink: "paperlessdiary://food",
-                isTimeSensitive: true
+                deepLink: "paperlessdiary://gateway"
             ))
         }
         return (nextState, alerts)
@@ -287,7 +292,7 @@ public enum DiaryNotificationEngine {
         reminderMinutes: Int,
         now: Date
     ) -> DiaryScheduledReminder? {
-        guard let summary, summary.remainingCount > 0 else { return nil }
+        guard preparationDay > today, let summary, summary.date == preparationDay, summary.remainingCount > 0 else { return nil }
         let clampedMinutes = min(23 * 60 + 30, max(12 * 60, reminderMinutes))
         let hour = clampedMinutes / 60
         let minute = clampedMinutes % 60
@@ -296,7 +301,7 @@ public enum DiaryNotificationEngine {
         let targetDay = preparationDay.addingDays(-1)
         let scheduleDay = targetDay < today ? today : targetDay
         let fireDate = scheduleDay.toDate(hour: hour, minute: minute)
-        guard fireDate > now.addingTimeInterval(60) else { return nil }
+        guard fireDate > now else { return nil }
 
         var uniqueSubjects: [String] = []
         for task in summary.tasks where !task.isCompleted {
@@ -319,7 +324,7 @@ public enum DiaryNotificationEngine {
             title: "ДЗ на \(dayName) · осталось \(summary.remainingCount)",
             subtitle: nil,
             body: subjectList.isEmpty ? "Проверьте домашние задания на \(dayName)." : (subjectList + extra),
-            deepLink: "paperlessdiary://planner",
+            deepLink: "paperlessdiary://diary?date=\(preparationDay.isoString)",
             isTimeSensitive: false
         )
         return DiaryScheduledReminder(payload: payload, fireDate: fireDate)
@@ -333,7 +338,7 @@ public enum DiaryNotificationEngine {
         thresholdRub: Int,
         today: CalendarDay
     ) -> (state: DiaryNotificationState, notification: DiaryNotificationPayload?) {
-        guard !accounts.isEmpty, thresholdRub > 0 else { return (previousState, nil) }
+        guard !accounts.isEmpty, thresholdRub > 0, accounts.allSatisfy({ $0.numericBalance != nil }) else { return (previousState, nil) }
         let total = accounts.reduce(Decimal.zero) { $0 + ($1.numericBalance ?? .zero) }
         guard total < Decimal(thresholdRub) else { return (previousState, nil) }
         guard previousState.lastLowBalanceAlertDay != today.isoString else { return (previousState, nil) }
@@ -391,25 +396,29 @@ public enum DiaryNotificationEngine {
 
     // MARK: - Helpers
 
-    public static func isExitDirection(_ raw: String) -> Bool {
-        let lower = raw.lowercased()
-        return lower.contains("out") || lower.contains("выход")
+    /// Unknown direction codes must never be reported as a school entry.
+    public static func exitStatus(_ raw: String) -> Bool? {
+        switch raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "out", "exit", "выход", "выход из школы": return true
+        case "in", "entry", "enter", "вход", "вход в школу": return false
+        default: return nil
+        }
+    }
+
+    public static func gatewayTimeline(_ events: [GatewayItemDTO]) -> [GatewayItemDTO] {
+        var seen = Set<String>()
+        return events.filter { seen.insert($0.id).inserted }
+            .map { ($0, DiaryDates.parseServerDateTime($0.datetime) ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+            .map { $0.0 }
     }
 
     public static func parseGatewayDay(_ raw: String) -> CalendarDay? {
-        CalendarDay.parse(raw)
+        DiaryDates.parseServerDateTime(raw).map { CalendarDay(date: $0) }
     }
 
     public static func extractClockTime(_ raw: String) -> String? {
-        let tokens = raw.split(whereSeparator: { $0 == " " || $0 == "T" })
-        for token in tokens {
-            let parts = token.split(separator: ":")
-            if parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]),
-               (0...23).contains(h), (0...59).contains(m) {
-                return String(format: "%02d:%02d", h, m)
-            }
-        }
-        return nil
+        raw.contains(":") ? DiaryDates.timeString(raw) : nil
     }
 
     private static func parseClockMinutes(_ hhmm: String?) -> Int? {

@@ -28,15 +28,13 @@ struct DiaryTabView: View {
             SchoolWeekPicker(
                 vm: vm,
                 selection: date,
-                showsProgress: true,
                 highlightsWholeWeek: isWeek,
                 onCalendar: {
                     pickerDate = date.toDate()
                     showCalendar = true
                 },
                 select: { picked in
-                    let sameWeek = picked.weekStart == date.weekStart
-                    select(picked, switchToDay: isWeek && sameWeek)
+                    select(picked, switchToDay: false)
                 }
             )
             DiaryLoadStatus(vm: vm, day: date)
@@ -65,13 +63,15 @@ struct DiaryTabView: View {
 
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("К \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") {
+                    Button("ДЗ на \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") {
                         select(vm.preparationDay, switchToDay: true)
                     }
-                    Button("Звонки на этот день", systemImage: "clock") {
-                        vm.openTab(.schedule, date: date)
+                    if !isWeek {
+                        Button("Звонки на этот день", systemImage: "clock") {
+                            vm.openTab(.schedule, date: date)
+                        }
                     }
-                    if let summary = vm.plan(on: date), !summary.tasks.isEmpty {
+                    if !isWeek, let summary = vm.plan(on: date), !summary.tasks.isEmpty {
                         Divider()
                         if summary.remainingCount > 0 {
                             Button("Отметить всё готовым", systemImage: "checkmark.circle") {
@@ -88,13 +88,9 @@ struct DiaryTabView: View {
                         }
                     }
                     Divider()
-                    Toggle("Только уроки с ДЗ", isOn: $prefs.hideEmptySubjectsInDiary)
-                    Picker("Выполненные задания", selection: $prefs.completedTaskBehavior) {
-                        ForEach(CompletedTaskBehavior.allCases) { behavior in
-                            Text(behavior.title).tag(behavior)
-                        }
+                    if !isWeek {
+                        Toggle("Только уроки с ДЗ", isOn: $prefs.hideEmptySubjectsInDiary)
                     }
-                    Toggle("ДЗ к следующему уроку", isOn: $prefs.isTransferHwEnabled)
                     Button("Обновить", systemImage: "arrow.clockwise") { Task { await vm.refreshAll() } }
                         .disabled(vm.isRefreshingAll)
                 } label: { Label("Параметры дневника", systemImage: "ellipsis") }
@@ -145,13 +141,15 @@ struct DiaryTabView: View {
         let slots = vm.slots(on: date)
         let onlyHomework = vm.preferences.hideEmptySubjectsInDiary
         let behavior = vm.preferences.completedTaskBehavior
-        let cards = section?.items.filter { card in
+        let filtered = section?.items.filter { card in
             if !onlyHomework { return true }
             let cardTasks = summary?.tasks(for: card) ?? []
             if cardTasks.isEmpty { return false }
             if behavior == .hide { return cardTasks.contains { !$0.isCompleted } }
             return true
         } ?? []
+
+        let cards = summary?.orderedCards(filtered, behavior: behavior) ?? filtered
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
@@ -167,7 +165,7 @@ struct DiaryTabView: View {
                 if section != nil && cards.isEmpty {
                     let hidden = section?.items.isEmpty == false
                     ContentUnavailableView {
-                        Label(hidden ? "Все задания закрыты" : "Уроков нет", systemImage: hidden ? "checkmark.circle" : "sun.max")
+                        Label(hidden ? (summary == nil ? "ДЗ нет" : "Всё выполнено") : "Уроков нет", systemImage: hidden ? "checkmark.circle" : "sun.max")
                     } description: {
                         Text("\(date.ruWeekdayName), \(date.ruShortDateTitle)")
                     } actions: {
@@ -186,12 +184,13 @@ struct DiaryTabView: View {
                     .padding(.top, 30)
                 }
 
+                let visibleSummary = summary?.displaying(behavior)
                 let reduced = reduceMotion
                 ForEach(cards) { card in
                     let slot = slots.first { $0.number == card.order && $0.normName == card.normalizedSubject }
                     let target = LessonDetailSheetContext(card: card, sectionDate: date, startTime: slot?.startTimeLabel, endTime: slot?.endTimeLabel)
                     let rawTasks = summary?.tasks(for: card) ?? []
-                    let displayedTasks = orderedTasks(rawTasks, behavior: behavior)
+                    let displayedTasks = visibleSummary?.tasks(for: card) ?? []
                     DiaryLessonRow(
                         vm: vm,
                         target: target,
@@ -229,7 +228,6 @@ struct DiaryTabView: View {
         let progress = allDone ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
 
         return Button {
-            vm.haptics.trigger(.navigation)
             withAnimation(animation) { vm.diaryViewMode = .week }
         } label: {
             HStack(alignment: .center, spacing: 10) {
@@ -255,6 +253,7 @@ struct DiaryTabView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, 4)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
@@ -264,17 +263,6 @@ struct DiaryTabView: View {
         .accessibilityValue(progress)
         .accessibilityHint("Открыть обзор недели")
         .accessibilityIdentifier("diary.progress")
-    }
-
-    private func orderedTasks(_ tasks: [PlannerTaskItem], behavior: CompletedTaskBehavior) -> [PlannerTaskItem] {
-        switch behavior {
-        case .strike:
-            return tasks
-        case .bottom:
-            return tasks.filter { !$0.isCompleted } + tasks.filter(\.isCompleted)
-        case .hide:
-            return tasks.filter { !$0.isCompleted }
-        }
     }
 
     private func markAll(_ summary: PlannerDaySummary, completed: Bool) {
@@ -309,6 +297,7 @@ private struct DiaryLessonRow: View {
     let open: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var card: HomeworkDayCard { target.card }
     private var copy: String { HomeworkTextFormatter.copyableText(for: card) }
 
@@ -336,7 +325,9 @@ private struct DiaryLessonRow: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: open) {
                 HStack(spacing: 10) {
-                    SubjectIconBadge(subjectName: card.subject, size: 36).accessibilityHidden(true)
+                    if !typeSize.isAccessibilitySize {
+                        SubjectIconBadge(subjectName: card.subject, size: 36).accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(card.subject)
                             .font(.headline)
@@ -352,7 +343,7 @@ private struct DiaryLessonRow: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
-                .frame(minHeight: 42)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -373,7 +364,7 @@ private struct DiaryLessonRow: View {
                                     .font(.title3)
                                     .foregroundStyle(task.isCompleted ? Color.green : visual.color)
                                     .contentTransition(.symbolEffect(.replace))
-                                    .frame(width: 38, height: 38)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -387,7 +378,7 @@ private struct DiaryLessonRow: View {
                                         .strikethrough(task.isCompleted)
                                         .foregroundStyle(task.isCompleted ? .secondary : .primary)
                                         .multilineTextAlignment(.leading)
-                                        .lineLimit(5)
+                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 5)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(.top, 8)
                                         .contentShape(Rectangle())

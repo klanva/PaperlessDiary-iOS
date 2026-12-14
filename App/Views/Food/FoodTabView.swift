@@ -72,6 +72,32 @@ struct FoodTabView: View {
                 }
             }
 
+            Section {
+                Button {
+                    vm.haptics.trigger(.tap)
+                    vm.showGatewayHistory = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "door.left.hand.open").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Проходная").font(.body.weight(.medium))
+                            if vm.gatewayUnavailable {
+                                Text("Не удалось обновить").font(.subheadline).foregroundStyle(.secondary)
+                            } else if let event = vm.gatewayEvents.first {
+                                Text(gatewayLabel(event) + " · " + gatewayTime(event, today: vm.today))
+                                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("food.gateway")
+            }
+
             if !vm.foodSpending.days.isEmpty {
                 Section("Активность трат") {
                     appleCardSpendingWidget
@@ -127,31 +153,6 @@ struct FoodTabView: View {
                 }
             }
 
-            Section("Проходная (СКУД)") {
-                if vm.gatewayEvents.isEmpty {
-                    Text("Событий проходной пока нет")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(vm.gatewayEvents) { event in
-                        let isExit = event.direction.lowercased().contains("out") || event.direction.lowercased().contains("выход")
-                        HStack(spacing: 12) {
-                            Image(systemName: isExit ? "arrow.up.right.circle.fill" : "arrow.down.left.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(isExit ? .orange : .green)
-
-                            Text(isExit ? "Вышел из школы" : "Вошёл в школу")
-                                .font(.subheadline.weight(.medium))
-
-                            Spacer(minLength: 8)
-
-                            Text(event.datetime)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 1)
-                    }
-                }
-            }
         }
         .listStyle(.insetGrouped)
         .adaptiveSoftScrollEdge(.vertical)
@@ -687,5 +688,57 @@ private struct FoodTransferSheet: View {
         parsedAmount = amount
         vm.haptics.trigger(.confirm)
         showConfirm = true
+    }
+}
+
+private func gatewayLabel(_ event: GatewayItemDTO) -> String {
+    guard let exit = DiaryNotificationEngine.exitStatus(event.direction) else { return "Событие проходной" }
+    return exit ? "Выход из школы" : "Вход в школу"
+}
+
+private func gatewayTime(_ event: GatewayItemDTO, today: CalendarDay) -> String {
+    guard let day = DiaryNotificationEngine.parseGatewayDay(event.datetime),
+          let time = DiaryNotificationEngine.extractClockTime(event.datetime) else { return event.datetime }
+    return day == today ? "сегодня в \(time)" : "\(day.ruShortDateTitle), \(time)"
+}
+
+struct GatewayHistoryView: View {
+    let vm: AppViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if vm.gatewayUnavailable {
+                    Label("Проходная не обновилась. Потяните вниз, чтобы повторить.", systemImage: "wifi.exclamationmark")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if vm.gatewayEvents.isEmpty && !vm.gatewayUnavailable {
+                    if vm.isLoadingFood { ProgressView("Обновляем события…") }
+                    else { ContentUnavailableView("Событий пока нет", systemImage: "door.left.hand.open") }
+                }
+                ForEach(vm.gatewayEvents) { event in
+                    let exit = DiaryNotificationEngine.exitStatus(event.direction)
+                    HStack(spacing: 14) {
+                        Image(systemName: exit == nil ? "clock" : (exit == true ? "arrow.up.right.circle" : "arrow.down.left.circle"))
+                            .font(.title2)
+                            .foregroundStyle(exit == nil ? Color.secondary : (exit == true ? Color.orange : Color.green))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(gatewayLabel(event)).font(.body.weight(.medium))
+                            Text(gatewayTime(event, today: vm.today))
+                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 3)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .navigationTitle("Проходная")
+            .navigationBarTitleDisplayMode(.inline)
+            .refreshable { await vm.refreshFoodNow() }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } }
+            }
+        }
     }
 }

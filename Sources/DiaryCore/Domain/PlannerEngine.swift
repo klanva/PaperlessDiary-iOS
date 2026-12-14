@@ -64,6 +64,19 @@ public struct PlannerDaySummary: Identifiable, Hashable, Sendable {
         return tasks.filter { $0.lessonOrder == card.order && $0.subject == card.subject }
     }
 
+    /// Keep a double lesson together with its own tasks, and preserve timetable order inside each group.
+    public func orderedCards(_ cards: [HomeworkDayCard], behavior: CompletedTaskBehavior) -> [HomeworkDayCard] {
+        guard behavior == .bottom else { return cards }
+        var active: [HomeworkDayCard] = []
+        var done: [HomeworkDayCard] = []
+        for card in cards {
+            let items = tasks(for: card)
+            if !items.isEmpty && items.allSatisfy(\.isCompleted) { done.append(card) }
+            else { active.append(card) }
+        }
+        return active + done
+    }
+
     public func displaying(_ behavior: CompletedTaskBehavior) -> Self {
         let visible: [PlannerTaskItem]
         switch behavior {

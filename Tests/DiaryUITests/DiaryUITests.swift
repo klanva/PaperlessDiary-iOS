@@ -52,7 +52,14 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(second.isSelected)
         app.segmentedControls.buttons["Неделя"].firstMatch.tap()
         XCTAssertTrue(app.segmentedControls.buttons["Неделя"].firstMatch.isSelected)
+        let tuesday = app.buttons["week.day.2"].firstMatch
+        XCTAssertTrue(tuesday.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["schoolDay.1"].exists)
         capture("05-week")
+        tuesday.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertTrue(second.isSelected)
+        XCTAssertEqual(progress.value as? String, "Выполнено 1 из 6")
     }
 
     func testDragAcrossNativeControls() {
@@ -145,6 +152,36 @@ final class DiaryUITests: XCTestCase {
         accessory.tap()
         XCTAssertTrue(app.buttons["Вывести на экран блокировки"].firstMatch.waitForExistence(timeout: 6))
         capture("17-live-schedule")
+    }
+
+    func testGatewayAndAlertSettings() {
+        launch("diary")
+        let food = app.tabBars.buttons["Питание"].firstMatch
+        XCTAssertTrue(food.waitForExistence(timeout: 12))
+        food.tap()
+        let gateway = app.buttons["food.gateway"].firstMatch
+        XCTAssertTrue(gateway.waitForExistence(timeout: 6))
+        gateway.tap()
+        XCTAssertTrue(app.navigationBars["Проходная"].waitForExistence(timeout: 6))
+        capture("25-gateway")
+        app.buttons["Готово"].firstMatch.tap()
+        let profile = app.buttons["Профиль и настройки"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 6))
+        profile.tap()
+        let alerts = app.descendants(matching: .any)["settings.notifications"].firstMatch
+        XCTAssertTrue(alerts.waitForExistence(timeout: 6))
+        alerts.tap()
+        XCTAssertTrue(app.navigationBars["Уведомления"].waitForExistence(timeout: 6))
+        capture("26-notifications")
+    }
+
+    func testWeekWithLargeText() {
+        launch("diary", large: true)
+        let week = app.segmentedControls.buttons["Неделя"].firstMatch
+        XCTAssertTrue(week.waitForExistence(timeout: 12))
+        week.tap()
+        XCTAssertTrue(app.buttons["week.day.1"].firstMatch.waitForExistence(timeout: 5))
+        capture("27-week-large")
     }
 
     func testFoodWallet() {

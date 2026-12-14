@@ -58,6 +58,18 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertNil(snapshot.forDay(monday.addingDays(10)))
     }
 
+    func testFinishedLessonsMoveToBottomOnlyWhenComplete() throws {
+        let lessons = [lesson(0, order: 1, tasks: ["А", "Б"]), lesson(0, "История", order: 2), lesson(0, "Физика", order: 3, tasks: ["В"])]
+        let diary = DiaryCalendar(lessons: lessons, timetable: [], periods: [], range: monday...monday, educationId: 1, transfer: false)
+        let day = try XCTUnwrap(diary.plan[monday])
+        let cards = try XCTUnwrap(diary.days[monday]?.items)
+        let partial = day.marking([day.tasks[0].id])
+        XCTAssertEqual(partial.orderedCards(cards, behavior: .bottom).map(\.order), [1, 2, 3])
+        let complete = day.marking(Set(day.tasks.prefix(2).map(\.id)))
+        XCTAssertEqual(complete.orderedCards(cards, behavior: .bottom).map(\.order), [2, 3, 1])
+        XCTAssertEqual(complete.orderedCards(cards, behavior: .strike).map(\.order), [1, 2, 3])
+    }
+
     func testTaskTotalsAndHiddenTasks() throws {
         let lessons = [lesson(0, order: 3, tasks: (1...8).map { "№ \($0)" }), lesson(0, "Физика")]
         let projection = DiaryCalendar(lessons: lessons, timetable: [], periods: [], range: monday...monday, educationId: 1, transfer: false)

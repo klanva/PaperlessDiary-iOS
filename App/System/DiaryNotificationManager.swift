@@ -37,7 +37,7 @@ private final class DiaryNotificationDelegateProxy: NSObject, UNUserNotification
             let content = response.notification.request.content.mutableCopy() as? UNMutableNotificationContent ?? UNMutableNotificationContent()
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)
             let snoozeRequest = UNNotificationRequest(
-                identifier: "homework-snooze-\(UUID().uuidString)",
+                identifier: "homework-snooze-" + (userInfo["deepLink"] as? String ?? "legacy"),
                 content: content,
                 trigger: trigger
             )
@@ -72,6 +72,18 @@ public final class DiaryNotificationManager {
     @ObservationIgnored private let delegateProxy = DiaryNotificationDelegateProxy()
 #endif
     @ObservationIgnored private var configured = false
+    @ObservationIgnored private var reminderRevision = UUID()
+    @ObservationIgnored private var deliveryScope = UUID()
+
+    public func resetDeliveryScope() {
+        reminderRevision = UUID()
+        deliveryScope = UUID()
+#if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+#endif
+    }
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -197,11 +209,7 @@ public final class DiaryNotificationManager {
         for id in educationIds {
             defaults.removeObject(forKey: "diaryNotificationState_\(id)")
         }
-#if canImport(UserNotifications)
-        let center = UNUserNotificationCenter.current()
-        center.removeAllPendingNotificationRequests()
-        center.removeAllDeliveredNotifications()
-#endif
+        resetDeliveryScope()
 #if canImport(BackgroundTasks) && !targetEnvironment(simulator)
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundRefreshTaskID)
 #endif
@@ -213,12 +221,14 @@ public final class DiaryNotificationManager {
 #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
 #endif
+        let scope = deliveryScope
         guard !payloads.isEmpty else { return }
         await refreshAuthorizationStatus()
         guard isAuthorized else { return }
 #if canImport(UserNotifications)
         let center = UNUserNotificationCenter.current()
         for payload in payloads {
+            guard scope == deliveryScope, !Task.isCancelled else { return }
             let content = UNMutableNotificationContent()
             content.title = payload.title
             if let subtitle = payload.subtitle, !subtitle.isEmpty {
@@ -249,22 +259,26 @@ public final class DiaryNotificationManager {
 #endif
 #if canImport(UserNotifications)
         let center = UNUserNotificationCenter.current()
+        let revision = UUID()
+        reminderRevision = revision
         let pending = await center.pendingNotificationRequests()
-        let oldIDs = pending.map(\.identifier).filter { $0.hasPrefix("homework-digest-") }
-        if !oldIDs.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: oldIDs)
+        guard revision == reminderRevision else { return }
+        let scheduled = enabled ? DiaryNotificationEngine.buildHomeworkReminder(
+            summary: summary, preparationDay: preparationDay, today: today,
+            reminderMinutes: reminderMinutes, now: Date()
+        ) : nil
+        let validLink = enabled && (summary?.remainingCount ?? 0) > 0
+            ? "paperlessdiary://diary?date=\(preparationDay.isoString)" : nil
+        let obsolete = pending.filter { request in
+            if request.identifier.hasPrefix("homework-snooze-") {
+                return validLink == nil || request.content.userInfo["deepLink"] as? String != validLink
+            }
+            return request.identifier.hasPrefix("homework-digest-") && request.identifier != scheduled?.payload.id
         }
-        guard enabled else { return }
+        center.removePendingNotificationRequests(withIdentifiers: obsolete.map(\.identifier))
+        guard let scheduled else { return }
         await refreshAuthorizationStatus()
-        guard isAuthorized else { return }
-
-        guard let scheduled = DiaryNotificationEngine.buildHomeworkReminder(
-            summary: summary,
-            preparationDay: preparationDay,
-            today: today,
-            reminderMinutes: reminderMinutes,
-            now: Date()
-        ) else { return }
+        guard revision == reminderRevision, isAuthorized else { return }
 
         let content = UNMutableNotificationContent()
         content.title = scheduled.payload.title
@@ -275,7 +289,7 @@ public final class DiaryNotificationManager {
         content.userInfo = ["deepLink": scheduled.payload.deepLink]
         content.interruptionLevel = .active
 
-        let comps = DiaryDates.moscowCalendar.dateComponents([.year, .month, .day, .hour, .minute], from: scheduled.fireDate)
+        let comps = DiaryDates.moscowCalendar.dateComponents([.timeZone, .year, .month, .day, .hour, .minute], from: scheduled.fireDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
         let request = UNNotificationRequest(identifier: scheduled.payload.id, content: content, trigger: trigger)
         try? await center.add(request)
@@ -288,9 +302,9 @@ public final class DiaryNotificationManager {
         guard granted else { return false }
 #if canImport(UserNotifications)
         let content = UNMutableNotificationContent()
-        content.title = "Алгебра · 5 (×1,5)"
-        content.subtitle = "Контрольная работа"
-        content.body = "Вышел на «5»! Средний: 4,55 → 4,67"
+        content.title = "Проверка уведомлений"
+        content.subtitle = "Пример · Алгебра"
+        content.body = "Оценка 5 за контрольную работу"
         content.sound = .default
         content.threadIdentifier = "diary.grades"
         content.categoryIdentifier = DiaryNotificationCategory.grade.rawValue
@@ -299,8 +313,10 @@ public final class DiaryNotificationManager {
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
         let request = UNNotificationRequest(identifier: "diary-test-\(UUID().uuidString)", content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(request)
-        return true
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch { return false }
 #else
         return false
 #endif

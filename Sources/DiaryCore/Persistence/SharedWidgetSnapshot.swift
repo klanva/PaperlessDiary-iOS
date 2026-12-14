@@ -406,6 +406,7 @@ public enum DiaryDeepLink {
         case grades
         case schedule
         case food
+        case gateway
         case more
         case toggleLiveActivity
     }
@@ -432,6 +433,8 @@ public enum DiaryDeepLink {
             return .grades
         case "schedule":
             return .schedule
+        case "gateway":
+            return .gateway
         case "food":
             return .food
         case "more":

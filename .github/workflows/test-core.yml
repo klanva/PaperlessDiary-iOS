@@ -1,0 +1,21 @@
+name: DiaryCore and Swift syntax
+on:
+  push:
+    branches: ['diary/**']
+    paths: ['**/*.swift', '.github/workflows/test-core.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - name: Parse app, widgets and simulator tests
+        run: |
+          swift --version
+          find App WidgetExtension Shared Tests/DiaryUITests -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
+      - name: Run offline diary tests
+        run: swift test

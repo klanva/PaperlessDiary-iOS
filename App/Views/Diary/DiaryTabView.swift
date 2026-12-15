@@ -345,6 +345,7 @@ private struct DiaryLessonRow: View {
                             } label: {
                                 Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
+                                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                     .foregroundStyle(task.isCompleted ? Color.green : visual.color)
                                     .contentTransition(.symbolEffect(.replace))
                                     .frame(width: 44, height: 44)

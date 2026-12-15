@@ -12,11 +12,8 @@ public extension EnvironmentValues {
     }
 }
 
-/// Centralized iOS 26+ Liquid Glass primitives strictly following Apple HIG 2026:
-/// - Pure two-layer discipline (glass only on floating controls & navigation, never content cards).
-/// - 100% synced with iOS system Liquid Glass appearance (Clear/Tinted), Reduce Transparency,
-///   Increase Contrast, and Reduce Motion — zero duplicate in-app glass transparency settings.
-/// - Interactive touch deformation (`.interactive()`) on all tappable glass controls.
+/// System glass for floating controls and navigation. Lesson content uses ordinary
+/// grouped backgrounds so reading does not depend on the material behind the text.
 public struct GlassControlGroup<Content: View>: View {
     private let spacing: CGFloat
     private let content: () -> Content
@@ -93,7 +90,7 @@ private struct FloatingGlassClearCapsuleModifier: ViewModifier {
             let glass = interactive ? Glass.clear.interactive() : Glass.clear
             content.glassEffect(glass, in: .capsule)
         } else if reduceTransparency {
-            content.background(Color(.darkGray), in: Capsule())
+            content.background(Color(red: 0.06, green: 0.15, blue: 0.34), in: Capsule())
         } else {
             content.background(Color.white.opacity(0.22), in: Capsule())
         }
@@ -144,25 +141,6 @@ private struct FloatingGlassRoundedModifier: ViewModifier {
                     in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 )
         }
-    }
-}
-
-private struct AdaptiveGlassIDModifier<ID: Hashable & Sendable>: ViewModifier {
-    let id: ID
-    let namespace: Namespace.ID
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func body(content: Content) -> some View {
-#if compiler(>=6.2)
-        if #available(iOS 26.0, *), !reduceMotion, !reduceTransparency {
-            content.glassEffectID(id, in: namespace)
-        } else {
-            content
-        }
-#else
-        content
-#endif
     }
 }
 
@@ -250,10 +228,6 @@ public extension View {
 
     func floatingGlassRounded(cornerRadius: CGFloat = 14, tint: Color? = nil, interactive: Bool = true) -> some View {
         modifier(FloatingGlassRoundedModifier(cornerRadius: cornerRadius, tint: tint, interactive: interactive))
-    }
-
-    func adaptiveGlassID<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> some View {
-        modifier(AdaptiveGlassIDModifier(id: id, namespace: namespace))
     }
 
     func adaptiveGlassButton(prominent: Bool = false) -> some View {

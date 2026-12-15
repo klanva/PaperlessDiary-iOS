@@ -59,6 +59,35 @@ public struct SharedDayPreview: Codable, Hashable, Sendable {
 }
 
 extension DiaryCalendar {
+    /// One projection powers app shortcuts, current widgets and their midnight rollover.
+    /// Include day seven at the minimum horizon but never invent days outside the diary.
+    public func snapshot(for today: CalendarDay, student: StudentProfile, completed: Set<String>,
+                         grades: [SubjectGradesSummary], useWeights: Bool, thresholds: GradeThresholds,
+                         reminderMinutes: Int?, updatedAt: Date = Date()) -> SharedDiarySnapshot {
+        let current = preview(for: today, completed: completed)
+        let upcoming = (1...7).compactMap { offset -> SharedDayPreview? in
+            let day = today.addingDays(offset)
+            guard days[day] != nil else { return nil }
+            return preview(for: day, completed: completed)
+        }
+        let overall = GradeCalculator.overallAverage(grades, useWeights: useWeights)
+        var averages: [String: Double] = [:]
+        for subject in grades where averages.count < 12 {
+            averages[subject.subjectName] = subject.displayedAverage(useWeights: useWeights)
+        }
+        return SharedDiarySnapshot(
+            updatedAt: updatedAt, educationId: student.educationId,
+            studentName: student.shortName, groupName: student.groupName,
+            todayIsoDate: today.isoString, todayLessons: current.lessons,
+            tomorrowTitle: current.due.ruShortDateTitle, tomorrowIsoDate: current.due.isoString,
+            tomorrowRemainingCount: current.remaining, tomorrowTotalCount: current.tasks.count,
+            tomorrowTasks: current.tasks, overallAverageText: overall.map { thresholds.averageLabel($0) },
+            overallAverageValue: overall, topSubjectAverages: averages, gradeCutoff: thresholds.cutoff,
+            reminderMinutes: reminderMinutes, upcoming: upcoming,
+            homeworkAvailable: current.homeworkAvailable ?? true
+        )
+    }
+
     public func preview(for day: CalendarDay, completed: Set<String>) -> SharedDayPreview {
         let due = preparationDay(after: day)
         let tasks = (plan[due]?.tasks ?? []).map { task in

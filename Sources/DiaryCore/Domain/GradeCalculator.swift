@@ -275,6 +275,12 @@ public enum GradeCalculator {
         }
     }
 
+    /// Each subject contributes one average. Subjects without numerical marks do not count as zero.
+    public static func overallAverage(_ subjects: [SubjectGradesSummary], useWeights: Bool) -> Double? {
+        let values = subjects.compactMap { $0.displayedAverage(useWeights: useWeights) }
+        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+    }
+
     public static func computeAverage(_ items: [EvaluatedMark], useWeights: Bool) -> Double? {
         guard !items.isEmpty else { return nil }
         var totalWeighted: Double = 0

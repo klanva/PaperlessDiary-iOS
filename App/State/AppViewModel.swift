@@ -662,44 +662,10 @@ public final class AppViewModel {
 
     public func publishSystemSnapshot(reindexSpotlight: Bool = false) {
         guard let student = selectedStudent, let calendar else { return }
-        let completed = preferences.completedKeys(for: student.educationId)
-        let preview = calendar.preview(for: today, completed: completed)
-        let upcoming = (1...7).compactMap { offset -> SharedDayPreview? in
-            let day = today.addingDays(offset)
-            guard day < diaryRangeEnd else { return nil }
-            return calendar.preview(for: day, completed: completed)
-        }
-
-        let avgs = subjectGrades.compactMap { $0.displayedAverage(useWeights: preferences.isUsedWeight) }
-        let overallVal: Double? = avgs.isEmpty ? nil : (avgs.reduce(0, +) / Double(avgs.count))
-        var topMap: [String: Double] = [:]
-        for item in subjectGrades.prefix(12) {
-            if let v = item.displayedAverage(useWeights: preferences.isUsedWeight) {
-                topMap[item.subjectName] = v
-            }
-        }
-
-        let snapshot = SharedDiarySnapshot(
-            updatedAt: Date(),
-            educationId: student.educationId,
-            studentName: student.shortName,
-            groupName: student.groupName,
-            todayIsoDate: today.isoString,
-            todayLessons: preview.lessons,
-            tomorrowTitle: preview.due.ruShortDateTitle,
-            tomorrowIsoDate: preview.due.isoString,
-            tomorrowRemainingCount: preview.remaining,
-            tomorrowTotalCount: preview.tasks.count,
-            tomorrowTasks: preview.tasks,
-            overallAverageText: overallVal.map { preferences.gradeThresholds.averageLabel($0) },
-            overallAverageValue: overallVal,
-            topSubjectAverages: topMap,
-            gradeCutoff: preferences.gradeRoundingCutoff,
-            reminderMinutes: preferences.notifyHomeworkReminder ? preferences.homeworkReminderMinutes : nil,
-            upcoming: upcoming,
-            homeworkAvailable: preview.homeworkAvailable ?? true
-        )
-
+        let snapshot = calendar.snapshot(for: today, student: student,
+            completed: preferences.completedKeys(for: student.educationId), grades: subjectGrades,
+            useWeights: preferences.isUsedWeight, thresholds: preferences.gradeThresholds,
+            reminderMinutes: preferences.notifyHomeworkReminder ? preferences.homeworkReminderMinutes : nil)
         latestSnapshot = snapshot
 #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }

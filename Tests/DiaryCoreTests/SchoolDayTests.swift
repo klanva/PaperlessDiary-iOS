@@ -126,6 +126,35 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertNil(undone.homeworkReminder(now: monday.toDate(hour: 9)))
     }
 
+    func testSnapshotUsesTheSameGradesAndIncludesLastDayAtMinimumHorizon() throws {
+        let calendar = DiaryCalendar(lessons: [lesson(0), lesson(1, tasks: ["А"]), lesson(7, "История")],
+            timetable: [], periods: [], range: monday...monday.addingDays(7), educationId: 7, transfer: false)
+        let student = StudentProfile(educationId: 7, groupId: 1, groupName: "7 А", institutionName: "Школа",
+                                     firstName: "Ученик", surname: "Тест")
+        let grades = GradeCalculator.groupBySubject([
+            MarkItemDTO(id: 1, subjectName: "Химия", date: monday.ruShortString, estimateValueCode: "5"),
+            MarkItemDTO(id: 2, subjectName: "Химия", date: monday.ruShortString, estimateValueCode: "4"),
+            MarkItemDTO(id: 3, subjectName: "История", date: monday.ruShortString, estimateValueCode: "5"),
+            MarkItemDTO(id: 4, subjectName: "Физика", date: monday.ruShortString, estimateValueCode: "н")
+        ])
+        let done = try XCTUnwrap(calendar.plan[monday.addingDays(1)]?.tasks.first?.id)
+        let snapshot = calendar.snapshot(for: monday, student: student, completed: [done], grades: grades,
+            useWeights: true, thresholds: GradeThresholds(cutoff: 0.7), reminderMinutes: 1200)
+        XCTAssertEqual(snapshot.educationId, 7)
+        XCTAssertEqual(snapshot.overallAverageText, "4,75")
+        XCTAssertEqual(snapshot.gradeCutoff, 0.7)
+        XCTAssertEqual(snapshot.topSubjectAverages, ["История": 5, "Химия": 4.5])
+        XCTAssertEqual(snapshot.upcoming.count, 7)
+        XCTAssertEqual(snapshot.tomorrowRemainingCount, 0)
+        XCTAssertEqual(snapshot.tomorrowTotalCount, 1)
+        XCTAssertTrue(snapshot.homeworkAvailable)
+        let last = try XCTUnwrap(snapshot.forDay(monday.addingDays(7)))
+        XCTAssertEqual(last.todayLessons.first?.subjectName, "История")
+        XCTAssertFalse(last.homeworkAvailable)
+        XCTAssertNil(last.homeworkReminder(now: monday.addingDays(7).toDate()))
+        XCTAssertNil(snapshot.forDay(monday.addingDays(8)))
+    }
+
     func testWeekUndoPreservesEarlierCompletionAndOtherDays() throws {
         let calendar = DiaryCalendar(lessons: [lesson(0, tasks: ["А", "Б", "В"]), lesson(1, tasks: ["Г"])],
             timetable: [], periods: [], range: monday...monday.addingDays(2), educationId: 1, transfer: false)

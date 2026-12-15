@@ -68,9 +68,7 @@ struct GradesTabView: View {
     }
 
     private var overallAverage: Double? {
-        let avgs = vm.subjectGrades.compactMap { $0.displayedAverage(useWeights: vm.preferences.isUsedWeight) }
-        guard !avgs.isEmpty else { return nil }
-        return avgs.reduce(0, +) / Double(avgs.count)
+        GradeCalculator.overallAverage(vm.subjectGrades, useWeights: vm.preferences.isUsedWeight)
     }
 
     private var fivesSubjectCount: Int {

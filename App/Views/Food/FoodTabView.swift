@@ -366,7 +366,7 @@ private struct FoodTransferSheet: View {
     @State private var fromId: String = ""
     @State private var toId: String = ""
     @State private var amountText: String = ""
-    @State private var sliderValue: Double = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var localError: String?
     @State private var showConfirm = false
     @State private var review: FoodTransferReview?
@@ -389,20 +389,97 @@ private struct FoodTransferSheet: View {
         return raw.isFinite ? min(1_000_000, max(0, (raw * 100).rounded() / 100)) : 0
     }
 
+    /// Text is the only draft. Presets, keyboard and slider all edit the same amount.
     private var sliderBinding: Binding<Double> {
         Binding(
-            get: { min(maxBalanceDouble, max(0, sliderValue)) },
-            set: { newVal in
-                let clamped = min(maxBalanceDouble, max(0, newVal))
-                sliderValue = clamped
-                let roundedWhole = Int(clamped.rounded())
-                if clamped >= maxBalanceDouble - 0.5 {
-                    amountText = formatInputAmount(maxBalanceDouble)
+            get: {
+                let amount = FoodTransfer.parseAmount(amountText) ?? 0
+                return min(maxBalanceDouble, NSDecimalNumber(decimal: amount).doubleValue)
+            },
+            set: { value in
+                if value <= 0 {
+                    amountText = ""
+                } else if value >= maxBalanceDouble, let balance = fromAccount?.numericBalance {
+                    amountText = FoodTransfer.inputText(min(balance, 1_000_000))
                 } else {
-                    amountText = "\(roundedWhole)"
+                    amountText = "\(Int(value.rounded()))"
                 }
             }
         )
+    }
+
+    private func swapAccounts() {
+        vm.haptics.trigger(.tap)
+        editingAmount = false
+        let oldFrom = fromId
+        fromId = toId
+        toId = oldFrom
+        amountText = ""
+    }
+
+    private var quickAmounts: some View {
+        let balance = fromAccount?.numericBalance
+        let amounts = FoodTransfer.quickAmounts(available: balance)
+        return FlowWrapStack(spacing: 8) {
+            ForEach(amounts, id: \.self) { amount in
+                let full = amount == balance
+                let value = FoodTransfer.inputText(amount)
+                Button {
+                    vm.haptics.trigger(full ? .confirm : .tap)
+                    editingAmount = false
+                    amountText = value
+                } label: {
+                    Text(full ? "Всё" : "\(value) ₽")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 26, minHeight: 36)
+                }
+                .adaptiveGlassButton()
+                .accessibilityHint(full ? "Вся доступная сумма, \(value) ₽" : "Ввести сумму")
+            }
+        }
+    }
+
+    @ViewBuilder private func accountPair(_ source: FoodAccountDTO, _ destination: FoodAccountDTO) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(source.displayTitle) → \(destination.displayTitle)").font(.headline)
+                    Text("\(formatRubles(source.balanceText)) ₽ → \(formatRubles(destination.balanceText)) ₽")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: 10) {
+                    accountLine("Откуда", source)
+                    accountLine("Куда", destination)
+                }.fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: swapAccounts) {
+                if typeSize.isAccessibilitySize {
+                    Label("Поменять счета", systemImage: "arrow.up.arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                } else {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                }
+            }
+            .adaptiveGlassButton()
+            .accessibilityLabel("Поменять счета местами")
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func accountLine(_ title: String, _ account: FoodAccountDTO) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(account.displayTitle).font(.headline)
+            Text("\(formatRubles(account.balanceText)) ₽")
+                .monospacedDigit().foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     var body: some View {
@@ -410,55 +487,14 @@ private struct FoodTransferSheet: View {
             Form {
                 Section("Счета") {
                     if vm.foodAccounts.count == 2, let fromAcc = fromAccount, let toAcc = toAccount {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(fromAcc.displayTitle)
-                                        .font(.headline)
-                                    Image(systemName: "arrow.right")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(.secondary)
-                                    Text(toAcc.displayTitle)
-                                        .font(.headline)
-                                }
-                                Text("\(formatRubles(fromAcc.balanceText)) ₽ → \(formatRubles(toAcc.balanceText)) ₽")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer(minLength: 8)
-
-                            Button {
-                                vm.haptics.trigger(.tap)
-                                let oldFrom = fromId
-                                fromId = toId
-                                toId = oldFrom
-                                sliderValue = 0
-                                amountText = ""
-                            } label: {
-                                Label("Поменять", systemImage: "arrow.left.arrow.right")
-                                    .labelStyle(.iconOnly)
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(width: 36, height: 36)
-                            }
-                            .adaptiveGlassButton(prominent: false)
-                            .accessibilityLabel("Поменять счета местами")
-                        }
-                        .padding(.vertical, 2)
+                        accountPair(fromAcc, toAcc)
                     } else {
                         Picker("Откуда", selection: $fromId) {
                             ForEach(vm.foodAccounts) { acc in
                                 Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
                             }
                         }
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            let oldFrom = fromId
-                            fromId = toId
-                            toId = oldFrom
-                            sliderValue = 0
-                            amountText = ""
-                        } label: {
+                        Button(action: swapAccounts) {
                             Label("Поменять счета местами", systemImage: "arrow.up.arrow.down")
                         }
                         Picker("Куда", selection: $toId) {
@@ -475,16 +511,9 @@ private struct FoodTransferSheet: View {
                         .focused($editingAmount)
                         .font(.title2.weight(.semibold).monospacedDigit())
                         .accessibilityLabel("Сумма в рублях")
-                        .onChange(of: amountText) { _, txt in
+                        .onChange(of: amountText) { _, _ in
                             localError = nil
                             needsAgreement = false
-                            let clean = txt.trimmingCharacters(in: .whitespacesAndNewlines)
-                                .replacingOccurrences(of: ",", with: ".")
-                            if let parsed = Double(clean), parsed >= 0 {
-                                sliderValue = min(maxBalanceDouble, parsed)
-                            } else if clean.isEmpty {
-                                sliderValue = 0
-                            }
                         }
 
                     if maxBalanceDouble >= 10 {
@@ -507,27 +536,9 @@ private struct FoodTransferSheet: View {
                                 vm.haptics.trigger(.sliderDetent)
                             }
                         )
-
-                        FlowWrapStack(spacing: 8) {
-                            ForEach([50.0, 100.0, 200.0].filter { $0 <= maxBalanceDouble }, id: \.self) { preset in
-                                Button("\(Int(preset)) ₽") {
-                                    vm.haptics.trigger(.tap)
-                                    sliderValue = preset
-                                    amountText = "\(Int(preset))"
-                                }
-                                .font(.caption.weight(.semibold))
-                                .adaptiveGlassButton(prominent: false)
-                            }
-                            Button("Всё") {
-                                vm.haptics.trigger(.confirm)
-                                sliderValue = maxBalanceDouble
-                                amountText = formatInputAmount(maxBalanceDouble)
-                            }
-                            .font(.caption.weight(.semibold))
-                            .adaptiveGlassButton(prominent: false)
-                        }
+                        .accessibilityValue(amountText.isEmpty ? "Не указана" : "\(amountText) ₽")
                     }
-
+                    if maxBalanceDouble > 0 { quickAmounts }
                 }
 
                 if let err = localError ?? amountError {
@@ -591,7 +602,6 @@ private struct FoodTransferSheet: View {
             .onChange(of: fromId) { previous, new in
                 if new == toId && !previous.isEmpty { toId = previous }
                 amountText = ""
-                sliderValue = 0
                 localError = nil
             }
             .alert("Подтвердить перевод?", isPresented: $showConfirm, presenting: review) { details in
@@ -611,17 +621,10 @@ private struct FoodTransferSheet: View {
             } message: { details in
                 let source = details.source.displayTitle
                 let destination = details.destination.displayTitle
-                let amount = formatInputAmount(NSDecimalNumber(decimal: details.amount).doubleValue)
+                let amount = FoodTransfer.inputText(details.amount)
                 Text("\(source) → \(destination) · \(amount) ₽\n\nПосле перевода\n\(source) — \(formatDecimalRubles(details.sourceAfter)) ₽\n\(destination) — \(formatDecimalRubles(details.destinationAfter)) ₽")
             }
         }
-    }
-
-    private func formatInputAmount(_ val: Double) -> String {
-        if abs(val.rounded() - val) < 0.005 {
-            return "\(Int(val.rounded()))"
-        }
-        return String(format: "%.2f", val).replacingOccurrences(of: ".", with: ",")
     }
 
     private func validateAndConfirm() {

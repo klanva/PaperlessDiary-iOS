@@ -10,6 +10,24 @@ final class SchoolDayTests: XCTestCase {
                                  subjectName: subject, tasks: tasks.map { HomeworkTaskDTO(taskName: $0) })
     }
 
+    func testAmountShortcutsHaveOneFullBalanceAndPreserveKopecks() throws {
+        XCTAssertTrue(FoodTransfer.quickAmounts(available: nil).isEmpty)
+        XCTAssertTrue(FoodTransfer.quickAmounts(available: -5).isEmpty)
+        XCTAssertTrue(FoodTransfer.quickAmounts(available: 0).isEmpty)
+        XCTAssertEqual(FoodTransfer.inputText(Decimal(83050) / 100), "830,50")
+        XCTAssertEqual(FoodTransfer.inputText(100), "100")
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: 100), [50, 100])
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: 200), [50, 100, 200])
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: 1_000_001).last, 1_000_000)
+        let balance = try XCTUnwrap(Decimal(string: "100.01"))
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: balance), [50, 100, balance])
+        for amount in [Decimal(1) / 100, Decimal(5), balance, Decimal(83050) / 100, Decimal(1_000_000)] {
+            let input = FoodTransfer.inputText(amount)
+            XCTAssertEqual(FoodTransfer.parseAmount(input), amount)
+            XCTAssertEqual(FoodTransfer.quickAmounts(available: amount).last, amount)
+        }
+    }
+
     func testDateAndWeekBoundaries() {
         XCTAssertNil(CalendarDay.parse("29.02.2026"))
         XCTAssertNil(CalendarDay.parse("2026-02-30T11:00:00"))

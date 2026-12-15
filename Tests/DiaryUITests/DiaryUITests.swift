@@ -393,7 +393,9 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         XCTAssertFalse(review.isEnabled)
         XCTAssertEqual(review.label, "Проверить перевод")
-        app.buttons["100 ₽"].firstMatch.tap()
+        let hundred = app.buttons["100 ₽"].firstMatch
+        XCTAssertGreaterThanOrEqual(hundred.frame.height, 44)
+        hundred.tap()
         XCTAssertTrue(review.isEnabled)
         capture("11-transfer")
         review.tap()

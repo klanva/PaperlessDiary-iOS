@@ -337,25 +337,23 @@ public struct AdaptiveTickSlider: View {
             get: { min(range.upperBound, max(range.lowerBound, value)) },
             set: { raw in
                 let clamped = min(range.upperBound, max(range.lowerBound, raw))
-                if step > 0 {
-                    let rawSnapped = clamped == range.upperBound ? clamped : range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
-                    let precision = step < 1.0 ? 100.0 : 1.0
-                    let clean = (rawSnapped * precision).rounded() / precision
-                    let tick = min(range.upperBound, max(range.lowerBound, clean))
-                    if abs(value - tick) > step * 1e-6 { value = tick }
+                // Keep the exact upper endpoint when the balance includes kopecks.
+                let next: Double
+                if step > 0 && clamped < range.upperBound {
+                    let snapped = range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
+                    let clean = (snapped * 100).rounded() / 100
+                    next = min(range.upperBound, max(range.lowerBound, clean))
                 } else {
-                    value = clamped
+                    next = clamped
                 }
+                guard abs(value - next) > max(step, 1) * 1e-8 else { return }
+                value = next
+                onTickChange?()
             }
         )
     }
 
-    public var body: some View {
-        sliderControl
-            .onChange(of: value) { _, _ in
-                onTickChange?()
-            }
-    }
+    public var body: some View { sliderControl }
 
     @ViewBuilder
     private var sliderControl: some View {
@@ -363,7 +361,7 @@ public struct AdaptiveTickSlider: View {
         if #available(iOS 26.0, *) {
             if let minIcon, let maxIcon, ticksMatchSteps {
                 // A uniform scale lets iOS handle detents and VoiceOver increments directly.
-                Slider(value: $value, in: range, step: step) {
+                Slider(value: steppedBinding, in: range, step: step) {
                     Text(title)
                 } minimumValueLabel: {
                     Image(systemName: minIcon).foregroundStyle(.secondary)
@@ -373,7 +371,7 @@ public struct AdaptiveTickSlider: View {
                     SliderTick(mark)
                 }
             } else if ticksMatchSteps {
-                Slider(value: $value, in: range, step: step) {
+                Slider(value: steppedBinding, in: range, step: step) {
                     Text(title)
                 } tick: { mark in
                     SliderTick(mark)
@@ -419,7 +417,7 @@ public struct AdaptiveTickSlider: View {
     @ViewBuilder
     private var legacySlider: some View {
         if let minIcon, let maxIcon {
-            Slider(value: $value, in: range, step: step) {
+            Slider(value: steppedBinding, in: range) {
                 Text(title)
             } minimumValueLabel: {
                 Image(systemName: minIcon)
@@ -428,8 +426,12 @@ public struct AdaptiveTickSlider: View {
                 Image(systemName: maxIcon)
                     .foregroundStyle(.secondary)
             }
+        } else if ticksMatchSteps {
+            Slider(value: steppedBinding, in: range, step: step) {
+                Text(title)
+            }
         } else {
-            Slider(value: $value, in: range, step: step) {
+            Slider(value: steppedBinding, in: range) {
                 Text(title)
             }
         }

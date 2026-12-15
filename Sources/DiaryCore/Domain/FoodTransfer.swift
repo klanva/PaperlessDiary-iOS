@@ -59,6 +59,21 @@ public enum FoodTransfer {
         throw DiaryAPIError.serverMessage(detail.isEmpty ? "Сервис питания временно недоступен." : detail)
     }
 
+    /// The full balance is one option, even when it coincides with a preset.
+    /// A balance over the service limit must never be shown as "Всё".
+    public static func quickAmounts(available: Decimal?) -> [Decimal] {
+        guard let available, !available.isNaN, available > 0 else { return [] }
+        let limit = min(available, 1_000_000)
+        let presets: [Decimal] = [50, 100, 200]
+        let amounts = presets.filter { $0 < limit }
+        return limit.exponent >= -2 ? amounts + [limit] : amounts
+    }
+
+    public static func inputText(_ amount: Decimal) -> String {
+        let text = NSDecimalNumber(decimal: amount).stringValue.replacingOccurrences(of: ".", with: ",")
+        return text.suffix(2).first == "," ? text + "0" : text
+    }
+
     public static func parseAmount(_ input: String) -> Decimal? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
         guard value.range(of: #"^[0-9]{1,7}(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,

@@ -35,7 +35,7 @@ jobs:
         run: swift test
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -62,6 +62,9 @@ jobs:
           rm -rf Payload/PaperlessDiary.app/_CodeSignature
           find Payload/PaperlessDiary.app/PlugIns -name "_CodeSignature" -exec rm -rf {} + 2>/dev/null || true
           zip -qry PaperlessDiary-unsigned.ipa Payload
+
+      - name: Validate the unsigned iPhone and WidgetKit binaries
+        run: python3 scripts/verify_ipa.py PaperlessDiary-unsigned.ipa
 
       - name: Optional — Sign IPA if certificate secrets are set
         env:
@@ -104,7 +107,7 @@ jobs:
     name: Native UI and screenshots
     runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
     if: github.event_name == 'workflow_dispatch'
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - name: Select Xcode 26 on Sequoia
         if: inputs.macos == 'macos-15'

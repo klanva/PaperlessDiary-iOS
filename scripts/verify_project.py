@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import re
@@ -6,7 +7,6 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HAR_PATH = r"C:\Users\Admin\Downloads\dnevnik2.petersburgedu.ru.har"
 
 
 def check_balanced_delimiters(text: str, path: str) -> list[str]:
@@ -276,11 +276,11 @@ def audit_platform_and_hig() -> list[str]:
     return errs
 
 
-def verify_against_har() -> tuple[list[str], list[str]]:
-    if not os.path.exists(HAR_PATH):
-        return [f"Missing HAR at {HAR_PATH}"], []
+def verify_against_har(har_path: str) -> tuple[list[str], list[str]]:
+    if not os.path.exists(har_path):
+        return [f"Missing HAR at {har_path}"], []
 
-    with open(HAR_PATH, "r", encoding="utf-8", errors="replace") as f:
+    with open(har_path, "r", encoding="utf-8", errors="replace") as f:
         har = json.load(f)
 
     entries = har.get("log", {}).get("entries", [])
@@ -356,9 +356,14 @@ def verify_against_har() -> tuple[list[str], list[str]]:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check project structure and optional local response shapes.")
+    parser.add_argument("--har", metavar="PATH", help="Local portal capture for response-shape checks. Never add it to Git.")
+    args = parser.parse_args()
     file_errs, swift_cnt = audit_files()
     hig_errs = audit_platform_and_hig()
-    har_errs, har_info = verify_against_har()
+    har_errs, har_info = verify_against_har(args.har) if args.har else ([], [])
+    if not args.har:
+        print("No private portal capture supplied. Running offline project checks only.")
     print(f"Audited Swift files: {swift_cnt}")
     for line in har_info:
         print("  HAR:", line)
@@ -367,4 +372,4 @@ if __name__ == "__main__":
         for e in all_errs:
             print("ERROR:", e)
         sys.exit(1)
-    print("ALL AUDIT, LIQUID GLASS HIG, AND HAR CHECKS PASSED")
+    print("Project structure and local response shapes passed." if args.har else "Offline project checks passed.")

@@ -79,6 +79,7 @@ struct DiaryWeekOverviewView: View {
                     if typeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(date).font(.body.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
                             dayStatus(status, complete: complete)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

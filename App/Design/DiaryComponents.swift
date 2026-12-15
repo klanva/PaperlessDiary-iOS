@@ -149,27 +149,56 @@ struct AttachmentButton: View {
     }
 }
 
+/// Use one recovery action. Keep usable cached rows visible while offline and
+/// avoid presenting a blank schedule as an actual day off.
 struct DiaryLoadStatus: View {
     let vm: AppViewModel
     let day: CalendarDay
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if let error = vm.diaryError {
-            HStack(spacing: 10) {
-                Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button("Повторить") {
-                    Task {
-                        if vm.calendar?.days[day] == nil, day < vm.diaryRangeStart || day > vm.diaryRangeEnd {
-                            await vm.ensureWeek(day)
-                        } else { await vm.refreshAll() }
-                    }
+        let missing = vm.calendar?.days[day] == nil
+        if let message = vm.diaryError, vm.globalBannerError == nil {
+            if missing {
+                ContentUnavailableView {
+                    Label("Нет данных на эту дату", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(message)
+                } actions: {
+                    retry.adaptiveGlassButton(prominent: true)
                 }
-                .buttonStyle(.bordered)
+            } else {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Label("Показаны сохранённые данные", systemImage: "wifi.exclamationmark")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    retry.buttonStyle(.bordered)
+                }
+                .font(.footnote).padding(.horizontal, 16).padding(.vertical, 4)
             }
-            .font(.footnote).padding(.horizontal, 16).padding(.vertical, 4)
-        } else if vm.calendar?.days[day] == nil && (vm.isLoadingDiary || vm.isRefreshingAll) {
-            ProgressView("Загружаем дневник…").padding()
+        } else if missing {
+            if vm.globalBannerError != nil {
+                ContentUnavailableView("Нет сохранённых данных", systemImage: "calendar")
+            } else {
+                ProgressView("Загружаем дневник…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+    }
+
+    private var retry: some View {
+        Button("Повторить") {
+            Task {
+                if day < vm.diaryRangeStart || day > vm.diaryRangeEnd {
+                    await vm.ensureWeek(day)
+                } else {
+                    await vm.refreshAll()
+                }
+            }
+        }
+        .accessibilityIdentifier("diary.retry")
+        .disabled(vm.isLoadingDiary || vm.isRefreshingAll)
     }
 }

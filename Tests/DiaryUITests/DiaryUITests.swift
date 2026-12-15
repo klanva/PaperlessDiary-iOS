@@ -22,6 +22,8 @@ final class DiaryUITests: XCTestCase {
 
     func testDayAndWeekAccessibility() throws {
         launch("diary")
+        // Collect both reports in a single run, keeping every reported issue as a failure.
+        continueAfterFailure = true
         XCTAssertTrue(app.staticTexts["diary.progress"].waitForExistence(timeout: 12))
         try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription])
         app.segmentedControls.buttons["Неделя"].firstMatch.tap()
@@ -80,6 +82,25 @@ final class DiaryUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["grades.subject.Алгебра"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.segmentedControls.buttons.element(boundBy: 1).isSelected)
+    }
+
+    func testOfflineMissingDataIsNotADayOff() {
+        launch("offline")
+        let retry = app.buttons["diary.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.buttons.matching(identifier: "diary.retry").count, 1)
+        XCTAssertFalse(app.staticTexts["Уроков нет"].exists)
+        XCTAssertFalse(app.buttons["diary.prepare"].exists)
+        capture("41-offline")
+        app.tabBars.buttons["Уроки"].firstMatch.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Уроков нет"].exists)
+        app.terminate()
+        launch("no-lessons")
+        XCTAssertTrue(app.staticTexts["Уроков нет"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["diary.nextSchoolDay"].exists)
+        XCTAssertFalse(retry.exists)
+        capture("42-empty")
     }
 
     func testNativeEntryAndCancellation() {

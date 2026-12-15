@@ -28,74 +28,8 @@ struct ScheduleTabView: View {
             SchoolWeekPicker(vm: vm, selection: date, onCalendar: { showCalendar = true }, select: select)
             DiaryLoadStatus(vm: vm, day: date)
 
-            let liveToday = date == vm.today ? vm.liveLesson : nil
-            let nowMinutes = moscowMinutes(from: vm.bellTime)
-            let currentSlots = self.currentSlots
-            let liveIndex = currentSlots.firstIndex {
-                $0.number == liveToday?.lesson?.number && $0.startMinutes == liveToday?.lesson?.startMinutes
-            }
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if currentSlots.isEmpty, vm.calendar?.days[date] != nil {
-                            ContentUnavailableView {
-                                Label("Уроков нет", systemImage: "calendar")
-                            } actions: {
-                                if let next = vm.nextSchoolDay(after: date) {
-                                    Button("К \(next.ruShortDateTitle)") { select(next) }.adaptiveGlassButton()
-                                }
-                            }
-                            .padding(.top, 44)
-                        } else {
-                            let isTodayTab = date == vm.today
-                            let reduced = reduceMotion
-
-                            ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
-                                let effectiveEnd = slot.effectiveEnd
-                                let isPast = isTodayTab && nowMinutes >= effectiveEnd
-                                let isLast = idx == currentSlots.count - 1
-                                let nextBreakMinutes: Int? = {
-                                    guard idx + 1 < currentSlots.count else { return nil }
-                                    let gap = currentSlots[idx + 1].startMinutes - effectiveEnd
-                                    return (5...60).contains(gap) ? gap : nil
-                                }()
-
-                                lessonRow(slot, live: idx == liveIndex ? liveToday : nil, isPast: isPast, isLast: isLast)
-                                    .id(idx)
-                                    .padding(.horizontal, 16)
-                                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                        content
-                                            .scaleEffect(reduced || phase.isIdentity ? 1.0 : 0.985)
-                                            .opacity(reduced || phase.isIdentity ? 1.0 : 0.94)
-                                    }
-
-                                if let breakMins = nextBreakMinutes, breakMins >= 15 {
-                                    BreakTimelinePill(minutes: breakMins)
-                                        .padding(.horizontal, 16)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.bottom, 32)
-                }
-                .id(date)
-                .adaptiveSoftScrollEdge(.vertical)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                        .onEnded { value in
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            guard value.startLocation.x > 24,
-                                  abs(dx) > 60,
-                                  abs(dx) > abs(dy) * 1.8 else { return }
-                            vm.haptics.trigger(.navigation)
-                            select(date.addingDays(dx < 0 ? 1 : -1))
-                        }
-                )
-                .refreshable { await vm.refreshAll(forceNetwork: true) }
-                .onAppear {
-                    if let liveIndex, liveIndex > 2 { reader.scrollTo(liveIndex, anchor: .center) }
-                }
+            if vm.calendar?.days[date] != nil {
+                dayTimeline
             }
         }
         .background(Color(.systemGroupedBackground))
@@ -112,6 +46,78 @@ struct ScheduleTabView: View {
         .toolbar {
             if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm, tab: .schedule)
+            }
+        }
+    }
+
+    private var dayTimeline: some View {
+        let liveToday = date == vm.today ? vm.liveLesson : nil
+        let nowMinutes = moscowMinutes(from: vm.bellTime)
+        let currentSlots = self.currentSlots
+        let liveIndex = currentSlots.firstIndex {
+            $0.number == liveToday?.lesson?.number && $0.startMinutes == liveToday?.lesson?.startMinutes
+        }
+        return ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if currentSlots.isEmpty {
+                        ContentUnavailableView {
+                            Label("Уроков нет", systemImage: "calendar")
+                        } actions: {
+                            if let next = vm.nextSchoolDay(after: date) {
+                                Button("К \(next.ruShortDateTitle)") { select(next) }.adaptiveGlassButton()
+                            }
+                        }
+                        .padding(.top, 44)
+                    } else {
+                        let isTodayTab = date == vm.today
+                        let reduced = reduceMotion
+
+                        ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
+                            let effectiveEnd = slot.effectiveEnd
+                            let isPast = isTodayTab && nowMinutes >= effectiveEnd
+                            let isLast = idx == currentSlots.count - 1
+                            let nextBreakMinutes: Int? = {
+                                guard idx + 1 < currentSlots.count else { return nil }
+                                let gap = currentSlots[idx + 1].startMinutes - effectiveEnd
+                                return (5...60).contains(gap) ? gap : nil
+                            }()
+
+                            lessonRow(slot, live: idx == liveIndex ? liveToday : nil, isPast: isPast, isLast: isLast)
+                                .id(idx)
+                                .padding(.horizontal, 16)
+                                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                    content
+                                        .scaleEffect(reduced || phase.isIdentity ? 1.0 : 0.985)
+                                        .opacity(reduced || phase.isIdentity ? 1.0 : 0.94)
+                                }
+
+                            if let breakMins = nextBreakMinutes, breakMins >= 15 {
+                                BreakTimelinePill(minutes: breakMins)
+                                    .padding(.horizontal, 16)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 32)
+            }
+            .id(date)
+            .adaptiveSoftScrollEdge(.vertical)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard value.startLocation.x > 24,
+                              abs(dx) > 60,
+                              abs(dx) > abs(dy) * 1.8 else { return }
+                        vm.haptics.trigger(.navigation)
+                        select(date.addingDays(dx < 0 ? 1 : -1))
+                    }
+            )
+            .refreshable { await vm.refreshAll(forceNetwork: true) }
+            .onAppear {
+                if let liveIndex, liveIndex > 2 { reader.scrollTo(liveIndex, anchor: .center) }
             }
         }
     }

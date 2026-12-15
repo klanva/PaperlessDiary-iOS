@@ -29,7 +29,7 @@ struct DiaryTabView: View {
                 vm: vm,
                 selection: date,
                 highlightsWholeWeek: isWeek,
-                homeworkShortcut: canPrepare ? vm.preparationDay : nil,
+                homeworkShortcut: canPrepare ? vm.nextSchoolDay(after: vm.today) : nil,
                 onCalendar: { showCalendar = true },
                 select: { picked in
                     select(picked, switchToDay: false)
@@ -37,12 +37,14 @@ struct DiaryTabView: View {
             )
             DiaryLoadStatus(vm: vm, day: date)
 
-            if isWeek {
-                DiaryWeekOverviewView(vm: vm, referenceDay: date) { picked in
-                    select(picked, switchToDay: true)
+            if vm.calendar?.days[date] != nil {
+                if isWeek {
+                    DiaryWeekOverviewView(vm: vm, referenceDay: date) { picked in
+                        select(picked, switchToDay: true)
+                    }
+                } else {
+                    timeline
                 }
-            } else {
-                timeline
             }
         }
         .background(Color(.systemGroupedBackground))
@@ -61,9 +63,9 @@ struct DiaryTabView: View {
 
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if isWeek || (date != vm.today && date != vm.preparationDay) {
-                        Button("ДЗ на \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") {
-                            select(vm.preparationDay, switchToDay: true)
+                    if let due = vm.nextSchoolDay(after: vm.today), isWeek || (date != vm.today && date != due) {
+                        Button("ДЗ на \(due.ruShortDateTitle)", systemImage: "calendar") {
+                            select(due, switchToDay: true)
                         }
                     }
                     if !isWeek {
@@ -239,6 +241,15 @@ private struct DiaryLessonRow: View {
     private var card: HomeworkDayCard { target.card }
     private var copy: String { HomeworkTextFormatter.copyableText(for: card) }
 
+    private var gradeBadges: some View {
+        HStack(spacing: 5) {
+            ForEach(Array(card.estimates.prefix(2).enumerated()), id: \.offset) { _, estimate in
+                GradeBadgePill(valueText: estimate.displayText, highlight: vm.preferences.highlightMarks)
+            }
+        }
+        .fixedSize()
+    }
+
     private var time: some View {
         let order = (1...98).contains(card.order) ? "Урок \(card.order)" : "Задание"
         return Group {
@@ -248,7 +259,8 @@ private struct DiaryLessonRow: View {
                     Text("\(order) · \(span)").fixedSize()
                     VStack(alignment: .leading, spacing: 1) {
                         Text(order)
-                        Text(span).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(start + (target.endTime.map { " – " + $0 } ?? ""))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else { Text(order) }
@@ -266,17 +278,20 @@ private struct DiaryLessonRow: View {
                     if !typeSize.isAccessibilitySize {
                         SubjectIconBadge(subjectName: card.subject, size: 36).accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(card.subject)
                             .font(.headline)
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         time
+                        if typeSize.isAccessibilitySize && !card.estimates.isEmpty {
+                            gradeBadges
+                        }
                     }
-                    Spacer(minLength: 4)
-                    ForEach(Array(card.estimates.prefix(2).enumerated()), id: \.offset) { _, estimate in
-                        GradeBadgePill(valueText: estimate.displayText, highlight: vm.preferences.highlightMarks)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !typeSize.isAccessibilitySize && !card.estimates.isEmpty { gradeBadges }
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -320,6 +335,7 @@ private struct DiaryLessonRow: View {
                                             .foregroundStyle(task.isCompleted ? .secondary : .primary)
                                             .multilineTextAlignment(.leading)
                                             .lineLimit(typeSize.isAccessibilitySize ? nil : 5)
+                                            .fixedSize(horizontal: false, vertical: true)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .padding(.vertical, 6)
                                             .frame(minHeight: 44, alignment: .leading)

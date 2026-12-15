@@ -107,7 +107,9 @@ public final class AppViewModel {
 
     /// Empty-day actions follow the date being viewed, even when it is weeks away from today.
     public func nextSchoolDay(after day: CalendarDay) -> CalendarDay? {
-        guard let next = calendar?.preparationDay(after: day), selectableDates.contains(next) else { return nil }
+        guard let calendar else { return nil }
+        let next = calendar.preparationDay(after: day)
+        guard selectableDates.contains(next), !calendar.schedule.slots(on: next).isEmpty else { return nil }
         return next
     }
 
@@ -942,10 +944,14 @@ public final class AppViewModel {
     public func resumeSchoolDay() async {
         let hadAccess = notifications.isAuthorized
         await notifications.refreshAuthorizationStatus()
-        guard isAuthenticated, !isLoadingSession, selectedStudent != nil else { return }
+        guard isAuthenticated, !isLoadingSession else { return }
+        if selectedStudent == nil {
+            if !needsSignIn && !isRefreshingAll { await refreshAll() }
+            return
+        }
         if today != CalendarDay.today {
             await updateSchoolDay()
-        } else if Date().timeIntervalSince(lastRefresh) >= 300 && !isTransferring && !isLoadingDiary {
+        } else if Date().timeIntervalSince(lastRefresh) >= 300 && !isTransferring && !isLoadingDiary && !needsSignIn {
             await refreshAll()
         }
         if hadAccess != notifications.isAuthorized {

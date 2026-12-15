@@ -30,8 +30,6 @@ struct MainTabView: View {
                 }
             }
         }
-        // A detail stack belongs to one pupil, even when its tab is in the background.
-        .id(vm.selectedStudent?.educationId)
         .adaptiveTabBarMinimize()
         .adaptiveLessonBottomAccessory(isEnabled: showsBellPanel && live?.showsAccessory == true) {
             if let live {

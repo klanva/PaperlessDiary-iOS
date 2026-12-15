@@ -133,8 +133,26 @@ private struct RootContainerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.systemGroupedBackground))
                 } else if vm.isAuthenticated && !vm.biometricLock.isLocked {
-                    MainTabView(vm: vm)
-                        .id(vm.selectedStudent?.educationId)
+                    if let student = vm.selectedStudent {
+                        // This resets every tab and open detail when the pupil changes.
+                        MainTabView(vm: vm)
+                            .id(student.educationId)
+                    } else if let problem = vm.globalBannerError {
+                        ContentUnavailableView {
+                            Label(vm.needsSignIn ? "Нужно войти снова" : "Профиль недоступен",
+                                  systemImage: vm.needsSignIn ? "person.crop.circle" : "wifi.exclamationmark")
+                        } description: {
+                            Text(problem)
+                        } actions: {
+                            Button(vm.needsSignIn ? "Войти" : "Повторить") {
+                                Task {
+                                    if vm.needsSignIn { await vm.logout() } else { await vm.refreshAll() }
+                                }
+                            }.adaptiveGlassButton(prominent: true)
+                        }
+                    } else {
+                        ProgressView("Загрузка профиля…")
+                    }
                 } else if !vm.isAuthenticated {
                     LoginView(vm: vm)
                 }

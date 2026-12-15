@@ -15,6 +15,16 @@ extension AppViewModel {
         let current = educationID == second.educationId ? second : demo
         selectedStudent = current
         preferences.selectedEducationId = current.educationId
+        if screen == "offline" {
+            diaryError = "Не удалось обновить задания. Проверьте подключение."
+            isAuthenticated = true
+            return
+        }
+        if screen == "no-lessons" {
+            await rebuildHomeworkAndSchedule()
+            isAuthenticated = true
+            return
+        }
         let live = screen == "live"
         let lastSchoolDay = today.addingDays(-max(0, today.isoWeekday - 5))
         let defaultDay = today.weekStart.addingDays(today.isoWeekday > 5 ? 7 : 0)

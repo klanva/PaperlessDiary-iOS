@@ -75,16 +75,23 @@ struct FlowWrapStack: Layout {
 }
 
 struct TaskResources: View {
-    let task: PlannerTaskItem
+    let urls: [URL]
+    let files: [AttachmentFileDTO]
     let vm: AppViewModel
 
     var body: some View {
-        if !task.urls.isEmpty || !task.files.isEmpty {
+        if !urls.isEmpty || !files.isEmpty {
             FlowWrapStack(spacing: 6) {
-                ForEach(task.urls, id: \.absoluteString) { url in
-                    Link(destination: url) { chip(url.host ?? "Ссылка", icon: "arrow.up.right") }
+                ForEach(Array(urls.enumerated()), id: \.element.absoluteString) { index, url in
+                    let host = url.host ?? "Ссылка"
+                    let multiple = urls.filter { $0.host == url.host }.count > 1
+                    Link(destination: url) {
+                        chip(multiple ? "\(host) · \(index + 1)" : host, icon: "arrow.up.right")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(url.absoluteString)
                 }
-                ForEach(Array(task.files.enumerated()), id: \.offset) { _, file in
+                ForEach(Array(files.enumerated()), id: \.offset) { _, file in
                     AttachmentButton(file: file, vm: vm)
                 }
             }
@@ -100,7 +107,7 @@ struct TaskResources: View {
             .padding(.horizontal, 11)
             .frame(minHeight: 32)
             .background(Color.accentColor.opacity(0.1), in: Capsule())
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
     }
 }

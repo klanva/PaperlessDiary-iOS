@@ -147,11 +147,9 @@ struct SubjectDetailView: View {
 
             Section("Уроки") {
                 NavigationLink {
-                    SubjectHistoryView(vm: vm, initialSubjectName: summary.subjectName)
-                        .navigationTitle(summary.subjectName)
-                        .navigationBarTitleDisplayMode(.inline)
+                    SubjectHistoryView(vm: vm, initialSubjectName: summary.subjectName, subjectID: summary.subjectId)
                 } label: {
-                    Label("История тем и ДЗ по предмету", systemImage: "books.vertical")
+                    Label("Темы и задания", systemImage: "books.vertical")
                 }
             }
         }

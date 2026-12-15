@@ -108,7 +108,6 @@ public final class AppViewModel {
 
     public var diaryError: String?
     public var marksError: String?
-    public var historyError: String?
     /// Single unified date shared across Diary and Schedule so tabs never drift out of sync.
     public var selectedDiaryDate: CalendarDay = .today
     public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
@@ -117,10 +116,8 @@ public final class AppViewModel {
     public var rawLessons: [HomeworkLessonDTO] = []
     public var rawTimetable: [TimetableItem] = []
 
-    // Studied Subjects & History
+    // Subject catalog
     public var studiedSubjects: [StudiedSubject] = []
-    public var subjectHistoryLessons: [HomeworkLessonDTO] = []
-    public var isLoadingSubjectHistory = false
 
     // Grades & Periods
     public var schoolPeriods: [PeriodItemDTO] = []
@@ -191,7 +188,6 @@ public final class AppViewModel {
     @ObservationIgnored private var projectionID = UUID()
     @ObservationIgnored private var refreshID = UUID()
     @ObservationIgnored private var marksID = UUID()
-    @ObservationIgnored private var historyID = UUID()
     @ObservationIgnored private var foodID = UUID()
     @ObservationIgnored private var diaryID = UUID()
     @ObservationIgnored private var attachmentID = UUID()
@@ -366,7 +362,6 @@ public final class AppViewModel {
         showSettingsSheet = false
         projectionID = UUID()
         marksID = UUID()
-        historyID = UUID()
         foodID = UUID()
         diaryID = UUID()
         attachmentID = UUID()
@@ -390,7 +385,6 @@ public final class AppViewModel {
         marks = []
         subjectGrades = []
         studiedSubjects = []
-        subjectHistoryLessons = []
         foodAccounts = []
         hasCurrentBalance = false
         salesUnavailable = false
@@ -401,11 +395,9 @@ public final class AppViewModel {
         foodError = nil
         diaryError = nil
         marksError = nil
-        historyError = nil
         isLoadingDiary = false
         isLoadingMarks = false
         isLoadingFood = false
-        isLoadingSubjectHistory = false
     }
 
     // MARK: - Data Loading
@@ -962,33 +954,6 @@ public final class AppViewModel {
         guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
         studiedSubjects = list.sorted { $0.name < $1.name }
         await cache.saveSubjects(studiedSubjects, educationId: profile.educationId)
-    }
-
-    public func loadSubjectHistory(subject: StudiedSubject) async {
-        guard let profile = selectedStudent else { return }
-        let request = UUID()
-        historyID = request
-        historyError = nil
-        subjectHistoryLessons = []
-        isLoadingSubjectHistory = true
-        defer { if historyID == request { isLoadingSubjectHistory = false } }
-
-        let bounds = DiaryDates.academicYearBounds()
-        let fromDay = CalendarDay.parse(bounds.from) ?? CalendarDay.today.addingDays(-180)
-        let toDay = CalendarDay.parse(bounds.to) ?? CalendarDay.today.addingDays(60)
-        if let list = try? await api.fetchLessonsBySubject(
-            educationId: profile.educationId,
-            groupId: profile.groupId,
-            subjectId: subject.id,
-            fromDay: fromDay,
-            toDay: toDay
-        ), historyID == request {
-            subjectHistoryLessons = list.sorted {
-                (CalendarDay.parse($0.datetimeFrom) ?? .today) > (CalendarDay.parse($1.datetimeFrom) ?? .today)
-            }
-        } else if historyID == request && !Task.isCancelled {
-            historyError = "Не удалось загрузить историю уроков"
-        }
     }
 
     private func loadPeriodsAndMarks(for profile: StudentProfile, ticket: UInt64, currentOnly: Bool = false) async {

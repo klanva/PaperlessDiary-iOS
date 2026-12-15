@@ -69,12 +69,11 @@ struct MoreAndSettingsView: View {
                     .accessibilityIdentifier("settings.notifications")
 
                     NavigationLink {
-                        SubjectHistoryView(vm: vm)
-                            .navigationTitle("По предметам")
-                            .navigationBarTitleDisplayMode(.inline)
+                        SubjectDirectoryView(vm: vm)
                     } label: {
-                        Label("История уроков по предметам", systemImage: "books.vertical")
+                        Label("История уроков", systemImage: "books.vertical")
                     }
+                    .accessibilityIdentifier("settings.history")
 
                     ForEach(hiddenTabs) { tab in
                         NavigationLink {

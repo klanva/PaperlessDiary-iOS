@@ -148,6 +148,27 @@ public enum HomeworkTextFormatter {
         }
     }
 
+    /// Links already have separate, tappable controls. Only remove links that can
+    /// actually be opened. Keep the unmodified text for copy, sharing and task IDs.
+    public static func bodyBesideResources(_ raw: String) -> String {
+        let fixed = fixGluedURLs(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard fixed != HomeworkTransferEngine.noDataText else { return "" }
+        guard let rx = urlRegex, fixed.localizedCaseInsensitiveContains("http") else { return fixed }
+        let matches = rx.matches(in: fixed, range: NSRange(fixed.startIndex..., in: fixed))
+        var result = fixed
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: result),
+                  !extractURLs(from: String(result[range])).isEmpty else { continue }
+            result.removeSubrange(range)
+        }
+        let lines = result.components(separatedBy: .newlines).map {
+            $0.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        let body = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        return body.allSatisfy { $0.isPunctuation || $0.isWhitespace } ? "" : body
+    }
+
     /// Produces readable UI string with `https://`/`http://` stripped visually while keeping full URLs via `extractURLs`.
     public static func displayText(from raw: String) -> String {
         let fixed = fixGluedURLs(raw.trimmingCharacters(in: .whitespacesAndNewlines))

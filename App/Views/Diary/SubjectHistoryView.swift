@@ -1,231 +1,182 @@
 import SwiftUI
 import DiaryCore
 
-struct SubjectHistoryView: View {
+/// The profile opens a searchable directory. Grades already know the subject and skip this step.
+struct SubjectDirectoryView: View {
     let vm: AppViewModel
-    var initialSubjectName: String? = nil
-    @State private var selectedSubject: StudiedSubject?
-    @State private var searchText = ""
-    @Namespace private var subjectChipsNamespace
+    @State private var query = ""
 
-    private var filteredSubjects: [StudiedSubject] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return vm.studiedSubjects }
-        return vm.studiedSubjects.filter { $0.name.localizedCaseInsensitiveContains(q) }
-    }
-
-    private var filteredLessons: [HomeworkLessonDTO] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return vm.subjectHistoryLessons }
-        let matchedBySubject = !filteredSubjects.isEmpty
-        if matchedBySubject && selectedSubject?.name.localizedCaseInsensitiveContains(q) == true {
-            return vm.subjectHistoryLessons
-        }
-        return vm.subjectHistoryLessons.filter { lesson in
-            let topic = lesson.contentName ?? ""
-            let desc = lesson.contentDescription ?? ""
-            let taskText = (lesson.tasks ?? []).compactMap(\.taskName).joined(separator: " ")
-            return topic.localizedCaseInsensitiveContains(q)
-                || desc.localizedCaseInsensitiveContains(q)
-                || taskText.localizedCaseInsensitiveContains(q)
-        }
+    private var subjects: [StudiedSubject] {
+        let catalog = vm.studiedSubjects.isEmpty ? vm.rawLessons.compactMap { lesson -> StudiedSubject? in
+            guard let id = lesson.subjectId, id > 0, let name = lesson.subjectName else { return nil }
+            return StudiedSubject(id: id, name: name)
+        } : vm.studiedSubjects
+        var seen = Set<Int>()
+        return catalog.filter { !$0.name.isEmpty && seen.insert($0.id).inserted }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if vm.studiedSubjects.isEmpty {
-                ContentUnavailableView(
-                    "Предметы загружаются",
-                    systemImage: "books.vertical",
-                    description: Text("Выберите ученика или обновите данные")
-                )
-            } else {
-                ScrollView(.horizontal) {
-                    GlassControlGroup(spacing: 8) {
-                        HStack(spacing: 8) {
-                            ForEach(filteredSubjects.isEmpty ? vm.studiedSubjects : filteredSubjects) { subj in
-                                let selected = selectedSubject?.id == subj.id
-                                Button {
-                                    vm.haptics.trigger(.navigation)
-                                    withAnimation(.spring(duration: 0.24)) {
-                                        selectedSubject = subj
-                                    }
-                                    Task { await vm.loadSubjectHistory(subject: subj) }
-                                } label: {
-                                    Text(subj.name)
-                                        .font(.subheadline.weight(selected ? .semibold : .regular))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .foregroundStyle(selected ? .white : .primary)
-                                        .background {
-                                            if !selected {
-                                                Capsule().fill(Color(.secondarySystemGroupedBackground))
-                                            }
-                                        }
-                                        .modifier(ConditionalGlassCapsuleSelection(
-                                            isSelected: selected,
-                                            id: "selectedHistorySubj",
-                                            namespace: subjectChipsNamespace
-                                        ))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
+        let catalog = subjects
+        let key = HomeworkTransferEngine.normalizeName(query)
+        let matches = key.isEmpty ? catalog : catalog.filter {
+            HomeworkTransferEngine.normalizeName($0.name).contains(key)
+        }
+        List(matches) { subject in
+            NavigationLink {
+                SubjectHistoryView(vm: vm, initialSubjectName: subject.name, subjectID: subject.id)
+            } label: {
+                HStack(spacing: 12) {
+                    SubjectIconBadge(subjectName: subject.name).accessibilityHidden(true)
+                    Text(subject.name)
+                }
+                .padding(.vertical, 3)
+            }
+            .accessibilityIdentifier("history.subject.\(subject.id)")
+        }
+        .overlay {
+            if catalog.isEmpty {
+                if vm.isRefreshingAll {
+                    ProgressView("Загрузка предметов…")
+                } else {
+                    ContentUnavailableView {
+                        Label("Нет предметов", systemImage: "books.vertical")
+                    } actions: {
+                        Button("Обновить") { Task { await vm.refreshAll() } }
                     }
                 }
-                .scrollIndicators(.hidden)
-
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if vm.isLoadingSubjectHistory {
-                            ProgressView("Загружаем историю уроков…")
-                                .padding(.top, 40)
-                        } else if let error = vm.historyError, let subject = selectedSubject {
-                            ContentUnavailableView {
-                                Label(error, systemImage: "wifi.exclamationmark")
-                            } actions: {
-                                Button("Повторить") { Task { await vm.loadSubjectHistory(subject: subject) } }
-                                    .adaptiveGlassButton()
-                            }
-                        } else if !searchText.isEmpty && filteredLessons.isEmpty {
-                            ContentUnavailableView.search
-                                .padding(.top, 40)
-                        } else if filteredLessons.isEmpty {
-                            ContentUnavailableView(
-                                "Нет записей",
-                                systemImage: "doc.text",
-                                description: Text("По выбранному предмету уроки не найдены")
-                            )
-                            .padding(.top, 40)
-                        } else {
-                            ForEach(Array(filteredLessons.enumerated()), id: \.offset) { _, lesson in
-                                SubjectHistoryLessonCard(lesson: lesson, vm: vm)
-                                    .padding(.horizontal, 16)
-                            }
-                        }
-                    }
-                    .padding(.top, 6)
-                    .padding(.bottom, 28)
-                }
-                .adaptiveSoftScrollEdge(.vertical)
+            } else if matches.isEmpty {
+                ContentUnavailableView.search(text: query)
             }
         }
-        .background(Color(.systemGroupedBackground))
-        .searchable(text: $searchText, prompt: "Поиск предмета, темы или ДЗ")
-        .onAppear {
-            selectInitialSubjectIfNeeded(from: vm.studiedSubjects)
-        }
-        .onChange(of: vm.studiedSubjects) { _, list in
-            selectInitialSubjectIfNeeded(from: list)
-        }
-    }
-
-    private func selectInitialSubjectIfNeeded(from list: [StudiedSubject]) {
-        guard selectedSubject == nil, !list.isEmpty else { return }
-        if let wanted = initialSubjectName {
-            let norm = HomeworkTransferEngine.normalizeName(wanted)
-            if let matched = list.first(where: { HomeworkTransferEngine.normalizeName($0.name) == norm }) {
-                selectedSubject = matched
-                Task { await vm.loadSubjectHistory(subject: matched) }
-                return
-            }
-        }
-        selectedSubject = list[0]
-        Task { await vm.loadSubjectHistory(subject: list[0]) }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск предмета")
+        .navigationTitle("История уроков")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-private struct SubjectHistoryLessonCard: View {
-    let lesson: HomeworkLessonDTO
+struct SubjectHistoryView: View {
     let vm: AppViewModel
+    let initialSubjectName: String
+    let subjectID: Int?
+    @State private var result: LessonHistoryResult?
+    @State private var query = ""
+    @State private var retry = 0
+
+    private var subject: StudiedSubject {
+        if let subjectID, subjectID > 0 {
+            return StudiedSubject(id: subjectID, name: initialSubjectName)
+        }
+        let name = HomeworkTransferEngine.normalizeName(initialSubjectName)
+        return vm.studiedSubjects.first { HomeworkTransferEngine.normalizeName($0.name) == name }
+            ?? StudiedSubject(id: 0, name: initialSubjectName)
+    }
+
+    private struct Request: Equatable {
+        let student: StudentProfile?
+        let subject: StudiedSubject
+        let today: CalendarDay
+        let retry: Int
+    }
 
     var body: some View {
-        let day = CalendarDay.parse(lesson.datetimeFrom)
-        let meaningful = HomeworkTransferEngine.extractMeaningfulTasks(lesson.tasks)
-        let topic = lesson.contentName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let copyable = buildCopyText(day: day, topic: topic, tasks: meaningful)
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center) {
-                Text(day.map { "\($0.ruShortDateTitle) · \($0.ruWeekdayShort)" } ?? (lesson.datetimeFrom ?? "Урок"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                if let est = lesson.estimates, !est.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(Array(est.enumerated()), id: \.offset) { _, item in
-                            let val = item.displayText
-                            if !val.isEmpty {
-                                GradeBadgePill(valueText: val, highlight: vm.preferences.highlightMarks)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !topic.isEmpty {
-                Text(topic)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-            }
-
-            if let desc = lesson.contentDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
-                Text(desc)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            if !meaningful.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(meaningful.enumerated()), id: \.offset) { _, task in
-                        let raw = HomeworkTextFormatter.fixGluedURLs(
-                            task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        )
-                        let hasText = !raw.isEmpty && raw != HomeworkTransferEngine.noDataText
-                        if hasText {
-                            Text(HomeworkTextFormatter.displayText(from: raw))
-                                .font(.subheadline)
-                                .textSelection(.enabled)
-                        }
-                        if let files = task.files, !files.isEmpty {
-                            FlowWrapStack(spacing: 6) {
-                                ForEach(Array(files.enumerated()), id: \.offset) { _, file in
-                                    AttachmentButton(file: file, vm: vm)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 2)
+        let request = Request(student: vm.selectedStudent, subject: subject, today: vm.today, retry: retry)
+        Group {
+            if let result {
+                content(result)
+            } else {
+                ProgressView("Загрузка уроков…")
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        .contextMenu {
-            if !copyable.isEmpty {
-                Button {
-                    vm.copyHomeworkText(copyable)
-                } label: {
-                    Label("Копировать", systemImage: "doc.on.doc")
-                }
-                ShareLink(item: copyable) {
-                    Label("Поделиться", systemImage: "square.and.arrow.up")
-                }
-            }
+        .navigationTitle(initialSubjectName)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Темы, задания и файлы")
+        .task(id: request) {
+            guard let student = request.student else { return }
+            result = nil
+            let loaded = try? await LessonHistoryResult.load(subject: request.subject,
+                student: student, api: vm.api, today: request.today, cached: vm.rawLessons)
+            guard !Task.isCancelled, vm.selectedStudent?.educationId == student.educationId else { return }
+            result = loaded
         }
     }
 
-    private func buildCopyText(day: CalendarDay?, topic: String, tasks: [HomeworkTaskDTO]) -> String {
-        let taskBody = tasks.compactMap { $0.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && $0 != HomeworkTransferEngine.noDataText }
-            .joined(separator: "; ")
-        let head = [lesson.subjectName, day?.ruShortDateTitle].compactMap { $0 }.joined(separator: " · ")
-        return [head, topic, taskBody].filter { !$0.isEmpty }.joined(separator: "\n")
+    @ViewBuilder private func content(_ result: LessonHistoryResult) -> some View {
+        let rows = LessonHistoryEntry.search(query, in: result.entries)
+        if result.entries.isEmpty {
+            if result.savedOnly {
+                ContentUnavailableView {
+                    Label("Не удалось загрузить уроки", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("Повторить") { retry += 1 }.adaptiveGlassButton()
+                }
+            } else {
+                ContentUnavailableView("Записей пока нет", systemImage: "book.closed",
+                    description: Text("Здесь появятся пройденные темы, задания и оценки."))
+            }
+        } else {
+            List {
+                if result.savedOnly {
+                    HStack {
+                        Text("Только сохранённые уроки").font(.subheadline)
+                        Spacer()
+                        Button("Обновить") { retry += 1 }.buttonStyle(.borderless)
+                    }
+                }
+                ForEach(rows) { row in
+                    SubjectHistoryRow(entry: row, vm: vm)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .overlay {
+                if rows.isEmpty { ContentUnavailableView.search(text: query) }
+            }
+            .adaptiveSoftScrollEdge(.vertical)
+        }
+    }
+}
+
+private struct SubjectHistoryRow: View {
+    let entry: LessonHistoryEntry
+    let vm: AppViewModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let date = entry.date.year == vm.today.year ? entry.date.ruShortDateTitle : entry.date.ruShortString
+        VStack(alignment: .leading, spacing: 7) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                Text(entry.number > 0 ? "\(date) · Урок \(entry.number)" : date)
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if !entry.marks.isEmpty {
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+                    HStack(spacing: 4) {
+                        ForEach(Array(entry.marks.enumerated()), id: \.offset) { _, value in
+                            GradeBadgePill(valueText: value, highlight: vm.preferences.highlightMarks)
+                        }
+                    }
+                }
+            }
+            if !entry.topic.isEmpty {
+                Text(entry.topic).font(.body.weight(.semibold)).accessibilityIdentifier("history.topic")
+            }
+            ForEach(entry.details, id: \.self) { detail in
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(Array(entry.assignments.enumerated()), id: \.offset) { _, task in
+                if !task.text.isEmpty {
+                    Text(task.text).font(.body)
+                }
+                TaskResources(urls: task.urls, files: task.files, vm: vm)
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            Button("Копировать", systemImage: "doc.on.doc") { vm.copyHomeworkText(entry.copyText) }
+            ShareLink(item: entry.copyText) { Label("Поделиться", systemImage: "square.and.arrow.up") }
+        }
     }
 }

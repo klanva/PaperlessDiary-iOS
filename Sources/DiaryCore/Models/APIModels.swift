@@ -384,7 +384,7 @@ public struct AttachmentFileDTO: Codable, Hashable, Identifiable, Sendable {
     public let fileType: String?
     public let uuid: String?
 
-    public var id: String { uuid ?? fileName ?? UUID().uuidString }
+    public var id: String { uuid ?? [displayName, fileType ?? ""].joined(separator: "|") }
 
     public var displayName: String {
         let trimmed = fileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

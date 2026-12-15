@@ -207,6 +207,30 @@ final class DiaryUITests: XCTestCase {
         capture("26-notifications")
     }
 
+    func testSearchHomeworkInsideOneSubject() {
+        launch("history")
+        let history = app.descendants(matching: .any)["settings.history"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 12))
+        history.tap()
+        let physics = app.descendants(matching: .any)["history.subject.3"].firstMatch
+        XCTAssertTrue(physics.waitForExistence(timeout: 6))
+        capture("33-subjects")
+        physics.tap()
+        let topic = app.staticTexts["history.topic"].firstMatch
+        XCTAssertTrue(topic.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["Физика"].exists)
+        capture("34-history")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("375")
+        XCTAssertTrue(app.staticTexts["§ 24, задача 375"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "history.topic").count, 1)
+        capture("35-history-search")
+        search.typeText("999")
+        XCTAssertTrue(topic.waitForNonExistence(timeout: 5))
+    }
+
     func testWeekWithLargeText() {
         launch("diary", large: true)
         let week = app.segmentedControls.buttons["Неделя"].firstMatch

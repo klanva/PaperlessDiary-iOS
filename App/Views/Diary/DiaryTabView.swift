@@ -310,19 +310,23 @@ private struct DiaryLessonRow: View {
                             .accessibilityValue(task.isCompleted ? "Выполнено" : "В работе")
 
                             VStack(alignment: .leading, spacing: 4) {
-                                Button(action: open) {
-                                    Text(task.displayText)
-                                        .font(.body)
-                                        .strikethrough(task.isCompleted)
-                                        .foregroundStyle(task.isCompleted ? .secondary : .primary)
-                                        .multilineTextAlignment(.leading)
-                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 5)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.top, 8)
-                                        .contentShape(Rectangle())
+                                let prose = task.textBesideResources
+                                if !prose.isEmpty {
+                                    Button(action: open) {
+                                        Text(prose)
+                                            .font(.body)
+                                            .strikethrough(task.isCompleted)
+                                            .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                            .multilineTextAlignment(.leading)
+                                            .lineLimit(typeSize.isAccessibilitySize ? nil : 5)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.vertical, 6)
+                                            .frame(minHeight: 44, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
-                                TaskResources(task: task, vm: vm)
+                                TaskResources(urls: task.urls, files: task.files, vm: vm)
                             }
                         }
                     }

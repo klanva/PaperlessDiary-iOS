@@ -22,6 +22,11 @@ public struct PlannerTaskItem: Identifiable, Hashable, Sendable {
     public let subject: String
     public let text: String
     public let displayText: String
+    /// Display only prose beside link and file controls. Widgets still need the complete short text.
+    public var textBesideResources: String {
+        if urls.isEmpty { return text == "См. вложения" && !files.isEmpty ? "" : displayText }
+        return HomeworkTextFormatter.bodyBesideResources(text)
+    }
     public let urls: [URL]
     public let files: [AttachmentFileDTO]
     public let lessonOrder: Int

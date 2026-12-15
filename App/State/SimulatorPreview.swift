@@ -12,7 +12,9 @@ extension AppViewModel {
         selectedStudent = demo
         students = [demo]
         let live = screen == "live"
-        let date = live ? today : today.weekStart.addingDays(today.isoWeekday > 5 ? 7 : 0)
+        let lastSchoolDay = today.addingDays(-max(0, today.isoWeekday - 5))
+        let defaultDay = today.weekStart.addingDays(today.isoWeekday > 5 ? 7 : 0)
+        let date = live ? today : (screen == "history" ? lastSchoolDay : defaultDay)
         let time = DiaryDates.moscowCalendar.dateComponents([.hour, .minute], from: Date())
         let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
         let currentStart = min(1394, max(1, minute - 15))
@@ -42,12 +44,22 @@ extension AppViewModel {
                 } else {
                     assignments = tasks
                 }
-                let work = assignments[idx].map { HomeworkTaskDTO(taskName: $0) }
+                var work = assignments[idx].map { HomeworkTaskDTO(taskName: $0) }
+                var topic = topics[idx]
+                if screen == "history", name == "Физика" {
+                    let topics = ["Сила трения", "Закон Гука", "Сложение сил", "Движение тела",
+                                  "Масса и плотность", "Инерция", "Скорость", "Механическое движение"]
+                    topic = topics[abs(offset) % topics.count]
+                    work = [HomeworkTaskDTO(taskName: "§ \(24 + offset), задача \(375 + offset)")]
+                    if offset == -3 {
+                        work.append(HomeworkTaskDTO(taskName: "Опыт дома https://example.org/school"))
+                    }
+                }
                 let stamp = day.ruShortString + " "
                 let mark = LessonEstimateDTO(estimateTypeName: "Работа на уроке", estimateValueCode: "5", estimateValueName: "5")
                 let lesson = HomeworkLessonDTO(number: idx + 1, datetimeFrom: stamp + DiaryDates.timeLabel(start),
                     datetimeTo: stamp + DiaryDates.timeLabel(start + 45), subjectId: idx + 1, subjectName: name,
-                    contentName: topics[idx], estimates: idx == 0 || idx == 3 ? [mark] : [], tasks: work)
+                    contentName: topic, estimates: idx == 0 || idx == 3 ? [mark] : [], tasks: work)
                 rawLessons.append(lesson)
             }
         }
@@ -87,7 +99,7 @@ extension AppViewModel {
         }
         activeTab = DiaryTabID(rawValue: screen) ?? .diary
         if live { preferences.showLiveLessonAccessory = true }
-        showSettingsSheet = screen == "settings"
+        showSettingsSheet = screen == "settings" || screen == "history"
         isAuthenticated = true
     }
 }

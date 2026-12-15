@@ -134,10 +134,13 @@ struct LessonDetailSheet: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(task.isCompleted ? "Снять отметку" : "Отметить выполненным")
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(task.displayText).strikethrough(task.isCompleted)
-                                        .foregroundStyle(task.isCompleted ? .secondary : .primary)
-                                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                    TaskResources(task: task, vm: vm)
+                                    let prose = task.textBesideResources
+                                    if !prose.isEmpty {
+                                        Text(prose).strikethrough(task.isCompleted)
+                                            .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    TaskResources(urls: task.urls, files: task.files, vm: vm)
                                 }.padding(.vertical, 10)
                             }
                             .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 16))

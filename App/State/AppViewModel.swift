@@ -465,6 +465,13 @@ public final class AppViewModel {
         isRefreshingAll = false
         haptics.trigger(.navigation)
         preferences.selectedEducationId = profile.educationId
+#if targetEnvironment(simulator)
+        if let screen = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] {
+            resetStudentData()
+            await loadPreview(screen, educationID: profile.educationId)
+            return
+        }
+#endif
         await activateStudent(profile, fetchRemote: true)
         if selectedStudent?.educationId == profile.educationId, diaryError == nil, !needsSignIn, !Task.isCancelled {
             lastRefresh = Date()
@@ -1166,14 +1173,15 @@ public final class AppViewModel {
             var outgoing: [DiaryNotificationPayload] = []
 
             if let gw {
+                let snapshot = latestSnapshot?.forDay(today)
                 let eval = DiaryNotificationEngine.evaluateNewGatewayEvents(
                     previousState: state,
                     events: gw,
                     today: today,
                     schoolName: profile.institutionName,
-                    todayLessons: latestSnapshot?.forDay(today)?.todayLessons ?? [],
-                    tomorrowRemainingCount: latestSnapshot?.forDay(today)?.tomorrowRemainingCount,
-                    tomorrowTitle: latestSnapshot?.tomorrowTitle ?? preparationDay.ruShortDateTitle
+                    todayLessons: snapshot?.todayLessons ?? [],
+                    tomorrowRemainingCount: snapshot?.homeworkAvailable == true ? snapshot?.tomorrowRemainingCount : nil,
+                    tomorrowTitle: snapshot?.tomorrowTitle ?? preparationDay.ruShortDateTitle
                 )
                 state = eval.state
                 if preferences.notifyGateway { outgoing.append(contentsOf: eval.notifications) }

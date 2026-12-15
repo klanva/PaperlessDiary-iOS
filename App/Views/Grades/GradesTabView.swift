@@ -18,7 +18,6 @@ struct GradesTabView: View {
     @State private var calculatorSubject: SubjectGradesSummary?
     @State private var searchText = ""
     @State private var sortOrder: GradesSortOrder = .alphabetical
-    @Namespace private var periodNamespace
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
@@ -142,7 +141,7 @@ struct GradesTabView: View {
         }
     }
 
-    // MARK: - Native Draggable Liquid Glass Segmented Lens (<=4 periods) / Morphing Ribbon Fallback
+    // MARK: - Period selection
 
     private var segmentedPeriodBinding: Binding<GradesSelectionMode> {
         Binding(
@@ -165,7 +164,7 @@ struct GradesTabView: View {
 
     @ViewBuilder
     private var periodRibbon: some View {
-        if !vm.periods.isEmpty && vm.periods.count <= 5 && vm.periods.allSatisfy({ shortPeriodLabel($0.name).count <= 4 }) {
+        if typeSize < .xxLarge && !vm.periods.isEmpty && vm.periods.count <= 5 && vm.periods.allSatisfy({ shortPeriodLabel($0.name).count <= 4 }) {
             Picker("Период", selection: segmentedPeriodBinding) {
                 ForEach(vm.periods) { period in
                     Text(shortPeriodLabel(period.name))
@@ -178,62 +177,29 @@ struct GradesTabView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-        } else {
-            ScrollView(.horizontal) {
-                GlassControlGroup(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach(vm.periods) { period in
-                            let mode = GradesSelectionMode.period(period)
-                            let selected = vm.selectedGradeMode == mode
-                            Button {
-                                Task { await vm.selectGradeMode(mode) }
-                            } label: {
-                                Text(period.name)
-                                    .font(.subheadline.weight(selected ? .semibold : .regular))
-                                    .padding(.horizontal, 13)
-                                    .padding(.vertical, 8)
-                                    .foregroundStyle(selected ? .white : .primary)
-                                    .background {
-                                        if !selected {
-                                            Capsule().fill(Color(.secondarySystemGroupedBackground))
-                                        }
-                                    }
-                                    .modifier(ConditionalGlassCapsuleSelection(
-                                        isSelected: selected,
-                                        id: "selectedGradePeriod",
-                                        namespace: periodNamespace
-                                    ))
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        let finalSelected = vm.selectedGradeMode == .finalGrades
-                        Button {
-                            Task { await vm.selectGradeMode(.finalGrades) }
-                        } label: {
-                            Text("Итоговые")
-                                .font(.subheadline.weight(finalSelected ? .semibold : .regular))
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 8)
-                                .foregroundStyle(finalSelected ? .white : .primary)
-                                .background {
-                                    if !finalSelected {
-                                        Capsule().fill(Color(.secondarySystemGroupedBackground))
-                                    }
-                                }
-                                .modifier(ConditionalGlassCapsuleSelection(
-                                    isSelected: finalSelected,
-                                    id: "selectedGradePeriod",
-                                    namespace: periodNamespace
-                                ))
-                        }
-                        .buttonStyle(.plain)
+        } else if !vm.periods.isEmpty {
+            Menu {
+                Picker("Период", selection: segmentedPeriodBinding) {
+                    ForEach(vm.periods) { period in
+                        Text(period.name).tag(GradesSelectionMode.period(period))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    Text("Итоговые оценки").tag(GradesSelectionMode.finalGrades)
                 }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(segmentedPeriodBinding.wrappedValue.title)
+                        .font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.bold())
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .scrollIndicators(.hidden)
+            .accessibilityLabel("Период")
+            .accessibilityValue(segmentedPeriodBinding.wrappedValue.title)
+            .accessibilityIdentifier("grades.periodMenu")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
         }
     }
 
@@ -292,14 +258,6 @@ struct GradesTabView: View {
                                     Label("Калькулятор", systemImage: "plus.forwardslash.minus")
                                 }
                                 .tint(.accentColor)
-                            }
-                            .contextMenu {
-                                Button {
-                                    vm.haptics.trigger(.tap)
-                                    calculatorSubject = summary
-                                } label: {
-                                    Label("Калькулятор оценок", systemImage: "plus.forwardslash.minus")
-                                }
                             }
                         }
                     }
@@ -385,7 +343,10 @@ private struct SubjectStocksRow: View {
         let baseline = max(1.0, minVal - 0.35)
         let ceiling = min(5.15, max(baseline + 0.55, maxVal + 0.12))
 
-        HStack(spacing: 10) {
+        let rowLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+        rowLayout {
             if !typeSize.isAccessibilitySize { SubjectIconBadge(subjectName: summary.subjectName, size: 32) }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -459,7 +420,10 @@ private struct SubjectStocksRow: View {
                 .accessibilityHidden(true)
             }
 
-            VStack(alignment: .trailing, spacing: 2) {
+            let scoreLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(HStackLayout(spacing: 10))
+                : AnyLayout(VStackLayout(alignment: .trailing, spacing: 2))
+            scoreLayout {
                 Text(GradeCalculator.formatAverage(avg))
                     .font(.system(.body, design: .rounded, weight: .bold))
                     .monospacedDigit()

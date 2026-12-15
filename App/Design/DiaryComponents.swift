@@ -14,18 +14,6 @@ struct GradeThresholdPicker: View {
     }
 }
 
-struct ConditionalGlassCapsuleSelection: ViewModifier {
-    let isSelected: Bool
-    let id: String
-    let namespace: Namespace.ID
-
-    func body(content: Content) -> some View {
-        if isSelected {
-            content.floatingGlassCapsule(tint: Color.accentColor).adaptiveGlassID(id, in: namespace)
-        } else { content }
-    }
-}
-
 struct GradeBadgePill: View {
     let valueText: String
     let highlight: Bool

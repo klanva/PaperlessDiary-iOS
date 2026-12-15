@@ -4,11 +4,12 @@ import XCTest
 final class DiaryUITests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch(_ screen: String, large: Bool = false) {
+    private func launch(_ screen: String, large: Bool = false, accessible: Bool = false) {
         continueAfterFailure = false
         app.launchEnvironment["DIARY_PREVIEW"] = screen
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+        if accessible { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launch()
     }
 
@@ -26,6 +27,46 @@ final class DiaryUITests: XCTestCase {
         app.segmentedControls.buttons["Неделя"].firstMatch.tap()
         XCTAssertTrue(app.buttons["week.day.1"].firstMatch.waitForExistence(timeout: 6))
         try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion])
+    }
+
+    func testAccessibleTextInGradesFoodAndDay() {
+        launch("grades", accessible: true)
+        let menu = app.buttons["grades.periodMenu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        XCTAssertEqual(menu.value as? String, "II четверть")
+        capture("36-accessible-grades")
+        app.tabBars.buttons["Питание"].firstMatch.tap()
+        let transfer = app.buttons["Перевести"].firstMatch
+        XCTAssertTrue(transfer.waitForExistence(timeout: 6))
+        XCTAssertGreaterThanOrEqual(transfer.frame.height, 44)
+        capture("37-accessible-food")
+        app.tabBars.buttons["Дневник"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["lesson.1"].firstMatch.waitForExistence(timeout: 6))
+        capture("38-accessible-day")
+    }
+
+    func testStudentSwitchResetsInactiveDetailStack() {
+        launch("family")
+        let grades = app.tabBars.buttons["Оценки"].firstMatch
+        XCTAssertTrue(grades.waitForExistence(timeout: 12))
+        grades.tap()
+        let algebra = app.buttons["grades.subject.Алгебра"].firstMatch
+        XCTAssertTrue(algebra.waitForExistence(timeout: 6))
+        algebra.tap()
+        let calculator = app.buttons["Калькулятор"].firstMatch
+        XCTAssertTrue(calculator.waitForExistence(timeout: 6))
+        app.tabBars.buttons["Дневник"].firstMatch.tap()
+        app.buttons["Профиль и настройки"].firstMatch.tap()
+        let change = app.buttons["settings.switch.43"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 6))
+        change.tap()
+        XCTAssertTrue(change.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(grades.waitForExistence(timeout: 6))
+        grades.tap()
+        XCTAssertTrue(app.buttons["grades.subject.Биология"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(calculator.exists)
+        XCTAssertFalse(algebra.exists)
+        capture("39-second-student")
     }
 
     func testNativeEntryAndCancellation() {

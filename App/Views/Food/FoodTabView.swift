@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 import DiaryCore
 
 /// Apple Wallet-inspired Food & School Turnstile view with rich cobalt pass card,
@@ -9,6 +8,8 @@ struct FoodTabView: View {
     var embedInNavigationStack: Bool = true
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var showTransferSheet = false
     @Namespace private var sheetMorphNamespace
 
@@ -99,7 +100,7 @@ struct FoodTabView: View {
             }
 
             if !vm.foodSpending.days.isEmpty {
-                Section("Активность трат") {
+                Section("Расходы") {
                     appleCardSpendingWidget
                 }
             }
@@ -117,38 +118,32 @@ struct FoodTabView: View {
                 if !vm.foodSales.isEmpty {
                     ForEach(vm.foodSales) { sale in
                         let cat = mealCategoryStyle(for: sale.productName)
-                        HStack(alignment: .center, spacing: 12) {
-                            Image(systemName: cat.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(cat.color)
-                                .frame(width: 34, height: 34)
-                                .background(cat.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(sale.productName)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(2)
-
-                                HStack(spacing: 5) {
-                                    Text(sale.dateCreation)
-                                    if !sale.accountName.isEmpty {
-                                        Text("· \(sale.accountName)")
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        let layout = typeSize >= .xxLarge
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                            : AnyLayout(HStackLayout(spacing: 12))
+                        layout {
+                            if typeSize < .xxLarge {
+                                Image(systemName: cat.symbol)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(cat.color)
+                                    .frame(width: 34, height: 34)
+                                    .background(cat.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .accessibilityHidden(true)
                             }
-
-                            Spacer(minLength: 8)
-
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(sale.productName).font(.subheadline.weight(.medium))
+                                Text(sale.accountName.isEmpty ? sale.dateCreation : "\(sale.dateCreation) · \(sale.accountName)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Text("−\(formatMoney(sale.sum)) ₽")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(.primary)
-                                .fixedSize()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .layoutPriority(1)
                         }
-                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
+                        .padding(.vertical, 3)
                     }
                 }
             }
@@ -182,7 +177,7 @@ struct FoodTabView: View {
                     Image(systemName: "creditcard.fill")
                         .font(.caption.weight(.bold))
                     Text("ШКОЛЬНАЯ КАРТА")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(.caption2, design: .rounded, weight: .bold))
                         .tracking(0.8)
                 }
                 .foregroundStyle(.white.opacity(0.82))
@@ -193,9 +188,10 @@ struct FoodTabView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Общий баланс")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(.white.opacity(0.90))
                 Text(vm.foodAccounts.allSatisfy { $0.numericBalance != nil } ? "\(formatDecimalMoney(totalBalance)) ₽" : "—")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.58)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .foregroundStyle(.white)
@@ -214,23 +210,26 @@ struct FoodTabView: View {
                 }
             }
 
-            HStack(alignment: .bottom, spacing: 10) {
+            let layout = typeSize >= .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .bottom, spacing: 10))
+            layout {
                 VStack(alignment: .leading, spacing: 2) {
                     if let student = vm.selectedStudent {
                         Text(student.shortName)
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.white)
-                            .lineLimit(1)
+                            .lineLimit(typeSize >= .xxLarge ? nil : 2)
                         if !student.institutionName.isEmpty {
                             Text(student.institutionName)
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.68))
-                                .lineLimit(1)
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(typeSize >= .xxLarge ? nil : 2)
                         }
                     }
                 }
 
-                Spacer(minLength: 8)
+                if typeSize < .xxLarge { Spacer(minLength: 8) }
 
                 if vm.foodAccounts.count >= 2 {
                     Button {
@@ -242,6 +241,8 @@ struct FoodTabView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
+                            .frame(minHeight: 44)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .floatingGlassClearCapsule(interactive: true)
@@ -255,7 +256,7 @@ struct FoodTabView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack(alignment: .topTrailing) {
-                if reduceTransparency {
+                if reduceTransparency || contrast == .increased {
                     LinearGradient(
                         colors: [
                             Color(red: 0.10, green: 0.19, blue: 0.46),
@@ -275,19 +276,13 @@ struct FoodTabView: View {
                             [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
                         ],
                         colors: [
-                            Color(red: 0.09, green: 0.18, blue: 0.45), Color(red: 0.14, green: 0.32, blue: 0.72), Color(red: 0.20, green: 0.46, blue: 0.86),
+                            Color(red: 0.09, green: 0.18, blue: 0.45), Color(red: 0.14, green: 0.32, blue: 0.72), Color(red: 0.14, green: 0.36, blue: 0.75),
                             Color(red: 0.12, green: 0.25, blue: 0.58), Color(red: 0.17, green: 0.38, blue: 0.78), Color(red: 0.13, green: 0.26, blue: 0.62),
                             Color(red: 0.07, green: 0.12, blue: 0.32), Color(red: 0.09, green: 0.17, blue: 0.44), Color(red: 0.12, green: 0.14, blue: 0.42)
                         ]
                     )
                 }
 
-                // Subtle Apple Card metallic sheen arc
-                Circle()
-                    .fill(Color.white.opacity(0.09))
-                    .frame(width: 210, height: 210)
-                    .offset(x: 75, y: -85)
-                    .allowsHitTesting(false)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -304,72 +299,8 @@ struct FoodTabView: View {
         }
     }
 
-    // MARK: - Apple Card-Style Spending Activity Chart
-
     private var appleCardSpendingWidget: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("За 30 дней")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("\(formatDecimalMoney(vm.foodSpending.total)) ₽")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                }
-
-                Divider()
-                    .frame(height: 28)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Средний чек")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text("\(formatDecimalMoney(vm.foodSpending.average)) ₽")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            Chart(vm.foodSpending.days) { item in
-                BarMark(
-                    x: .value("День", String(item.id.ruShortString.prefix(5))),
-                    y: .value("Сумма", NSDecimalNumber(decimal: item.amount).doubleValue)
-                )
-                .foregroundStyle(Color.accentColor.gradient)
-                .cornerRadius(6)
-            }
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(Color.secondary.opacity(0.2))
-                    AxisValueLabel {
-                        if let v = value.as(Double.self) {
-                            Text("\(Int(v.rounded())) ₽")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            .chartXAxis {
-                AxisMarks { value in
-                    AxisValueLabel {
-                        if let lbl = value.as(String.self) {
-                            Text(lbl)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            .frame(height: 112)
-        }
-        .padding(.vertical, 6)
+        SpendingChart(spending: vm.foodSpending, haptics: vm.haptics)
     }
 
     // MARK: - Formatting & Smart Category Icons
@@ -410,7 +341,7 @@ private let sharedRublesFormatter: NumberFormatter = {
     return nf
 }()
 
-private func formatDecimalRubles(_ dec: Decimal) -> String {
+func formatDecimalRubles(_ dec: Decimal) -> String {
     sharedRublesFormatter.string(from: NSDecimalNumber(decimal: dec)) ?? "0,00"
 }
 

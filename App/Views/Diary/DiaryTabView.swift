@@ -308,6 +308,7 @@ private struct DiaryLessonRow: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("\(actionTitle), \(card.subject)")
                             .accessibilityValue(task.isCompleted ? "Выполнено" : "В работе")
+                            .accessibilityHint(task.displayText)
 
                             VStack(alignment: .leading, spacing: 4) {
                                 let prose = task.textBesideResources
@@ -337,9 +338,10 @@ private struct DiaryLessonRow: View {
                     Text(topic)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .multilineTextAlignment(.leading)
-                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

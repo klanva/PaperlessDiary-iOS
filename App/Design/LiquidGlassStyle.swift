@@ -398,6 +398,12 @@ public struct AdaptiveTickSlider: View {
                 } tick: { mark in
                     SliderTick(mark)
                 }
+            } else if ticksMatchSteps {
+                Slider(value: $value, in: range, step: step) {
+                    Text(title)
+                } tick: { mark in
+                    SliderTick(mark)
+                }
             } else if let minIcon, let maxIcon {
                 Slider(value: steppedBinding, in: range) {
                     Text(title)

@@ -253,19 +253,25 @@ private struct DayLabel: View, Equatable {
     let day: WeekDay
     let theme: DiaryAccentTheme
     let highlighted: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.day == rhs.day && lhs.theme == rhs.theme && lhs.highlighted == rhs.highlighted
+    }
 
     var body: some View {
         let ink: Color = theme == .mint || theme == .orange ? .black : .white
         VStack(spacing: 2) {
             Text(day.label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(highlighted ? ink.opacity(0.84) : .secondary)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(highlighted ? ink : (day.today || contrast == .increased ? .primary : .secondary))
 
             Text("\(day.date.day)")
-                .font(.system(size: 17, weight: day.today || highlighted ? .bold : .semibold, design: .rounded))
+                .font(.system(.body, design: .rounded, weight: day.today || highlighted ? .bold : .semibold))
                 .monospacedDigit()
                 .foregroundStyle(highlighted ? ink : (day.today ? theme.color : .primary))
-                .frame(width: 28, height: 24)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(minWidth: 28, minHeight: 24)
         }
         .frame(maxWidth: .infinity, minHeight: 54)
     }

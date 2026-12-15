@@ -47,6 +47,7 @@ struct MoreAndSettingsView: View {
                                 } label: {
                                     Label("Переключиться на \(child.shortName)", systemImage: "person.2")
                                 }
+                                .accessibilityIdentifier("settings.switch.\(child.educationId)")
                             }
                         }
                     }
@@ -120,13 +121,11 @@ struct MoreAndSettingsView: View {
                         }
 
                         AdaptiveTickSlider(
-                            title: "Порог округления",
+                            title: "Порог оценки «5»",
                             value: $prefs.gradeRoundingCutoff,
                             in: 0.50...0.80,
                             step: 0.05,
                             ticks: GradeThresholds.choices,
-                            minIcon: "4.circle",
-                            maxIcon: "5.circle.fill",
                             onTickChange: {
                                 vm.haptics.trigger(.sliderDetent)
                             }

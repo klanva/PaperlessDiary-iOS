@@ -312,6 +312,21 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertEqual(spending.days.last?.amount, Decimal(string: "49.75"))
     }
 
+    func testChartCoversEveryPurchaseInTheSummaryAndKeepsCalendarGaps() throws {
+        let sales = (0..<14).map { index in
+            FoodSaleDTO(id: "\(index)", accountName: "Обеды", accountType: "1",
+                dateCreation: monday.addingDays(-2 * index).ruShortString,
+                productName: "Обед", quantity: "1", sum: "105,50")
+        }
+        let spending = FoodSpending(sales: sales, today: monday)
+        XCTAssertEqual(spending.days.count, 14)
+        XCTAssertEqual(spending.total, spending.days.reduce(0) { $0 + $1.amount })
+        XCTAssertEqual(spending.day(on: monday.addingDays(-1))?.purchases, 0)
+        XCTAssertEqual(spending.day(on: monday.addingDays(-2))?.average, Decimal(string: "105.50"))
+        XCTAssertNil(spending.day(on: monday.addingDays(-30)))
+        XCTAssertNil(spending.day(on: monday.addingDays(1)))
+    }
+
     func testPaginationRejectsPartialRefresh() async throws {
         func response(_ page: Int, count: Int) throws -> MainResponse<Int> {
             let items = count == 0 ? "[]" : "[\(page)]"

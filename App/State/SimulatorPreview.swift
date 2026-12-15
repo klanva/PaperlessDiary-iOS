@@ -4,13 +4,17 @@ import DiaryCore
 
 extension AppViewModel {
     /// Offline fixture for UI tests. Never linked into a device binary.
-    func loadPreview(_ screen: String) async {
+    func loadPreview(_ screen: String, educationID: Int = 42) async {
         defer { isLoadingSession = false }
         guard screen != "login", screen != "esia" else { return }
         let demo = StudentProfile(educationId: 42, groupId: 1, groupName: "9 Б", institutionName: "Школа № 1",
                                   firstName: "Саша", surname: "Орлова")
-        selectedStudent = demo
-        students = [demo]
+        let second = StudentProfile(educationId: 43, groupId: 2, groupName: "6 А", institutionName: "Школа № 1",
+                                    firstName: "Илья", surname: "Орлов")
+        students = screen == "family" ? [demo, second] : [demo]
+        let current = educationID == second.educationId ? second : demo
+        selectedStudent = current
+        preferences.selectedEducationId = current.educationId
         let live = screen == "live"
         let lastSchoolDay = today.addingDays(-max(0, today.isoWeekday - 5))
         let defaultDay = today.weekStart.addingDays(today.isoWeekday > 5 ? 7 : 0)
@@ -18,8 +22,8 @@ extension AppViewModel {
         let time = DiaryDates.moscowCalendar.dateComponents([.hour, .minute], from: Date())
         let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
         let currentStart = min(1394, max(1, minute - 15))
-        let names = ["Алгебра", "Русский язык", "Физика", "История", "Геометрия", "Литература"]
-        let topics = ["Квадратные уравнения", "Сложные предложения", "Сила трения", "Эпоха Просвещения", "Подобие треугольников", "Поэзия XIX века"]
+        let names = [educationID == 43 ? "Биология" : "Алгебра", "Русский язык", "Физика", "История", "Геометрия", "Литература"]
+        let topics = [educationID == 43 ? "Строение клетки" : "Квадратные уравнения", "Сложные предложения", "Сила трения", "Эпоха Просвещения", "Подобие треугольников", "Поэзия XIX века"]
         let tasks = [["Решить № 415, 418 и 420", "Повторить теорему Виета"], ["Упр. 164. Расставить знаки препинания, подчеркнуть грамматические основы."], ["§ 16, вопросы 1–3"], [], ["Задачи 56 и 58"], ["Выучить стихотворение наизусть"]]
         studiedSubjects = names.enumerated().map { StudiedSubject(id: $0.offset + 1, name: $0.element) }
         for offset in -10...9 {
@@ -94,7 +98,7 @@ extension AppViewModel {
         diaryViewMode = .day
         await rebuildHomeworkAndSchedule()
         if let task = plan(on: date)?.tasks.first {
-            preferences.plannerCompletedMap = [demo.educationId: [task.id]]
+            preferences.plannerCompletedMap[current.educationId] = [task.id]
             publishSystemSnapshot()
         }
         activeTab = DiaryTabID(rawValue: screen) ?? .diary

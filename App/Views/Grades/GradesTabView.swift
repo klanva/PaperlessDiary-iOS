@@ -295,7 +295,7 @@ struct GradesTabView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(GradeCalculator.formatAverage(overall))
+                Text(thresholds.averageLabel(overall))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -426,7 +426,7 @@ private struct SubjectStocksRow: View {
                 ? AnyLayout(HStackLayout(spacing: 10))
                 : AnyLayout(VStackLayout(alignment: .trailing, spacing: 2))
             scoreLayout {
-                Text(GradeCalculator.formatAverage(avg))
+                Text(thresholds.averageLabel(avg))
                     .font(.system(.body, design: .rounded, weight: .bold))
                     .monospacedDigit()
                     .contentTransition(.numericText())

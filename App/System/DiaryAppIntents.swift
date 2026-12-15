@@ -80,10 +80,11 @@ public struct AverageGradeIntent: AppIntent {
             return .result(dialog: "Оценки ещё не загружены. Откройте вкладку «Оценки» в Дневнике.")
         }
 
+        let thresholds = GradeThresholds(cutoff: snapshot.gradeCutoff)
         let topList = snapshot.topSubjectAverages
             .sorted { $0.key < $1.key }
             .prefix(4)
-            .map { "\($0.key) \(String(format: "%.2f", $0.value).replacingOccurrences(of: ".", with: ","))" }
+            .map { "\($0.key) \(thresholds.averageLabel($0.value))" }
             .joined(separator: ", ")
 
         if topList.isEmpty {

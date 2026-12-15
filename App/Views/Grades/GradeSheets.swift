@@ -287,8 +287,8 @@ private struct GradeForecastHeroRow: View {
                     Text("Прогноз за период · \(thresholds.roundedGrade(for: projectedAverage))")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                    let base = GradeCalculator.formatAverage(baseAverage)
-                    let value = GradeCalculator.formatAverage(projectedAverage)
+                    let base = thresholds.averageLabel(baseAverage)
+                    let value = thresholds.averageLabel(projectedAverage)
                     let valuesLayout = typeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))

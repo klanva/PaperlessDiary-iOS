@@ -343,6 +343,24 @@ final class SchoolDayTests: XCTestCase {
         }
     }
 
+    func testRoundedLabelsNeverClaimTheThresholdHasBeenReachedTooEarly() {
+        let rule = GradeThresholds(cutoff: 0.60)
+        XCTAssertEqual(rule.averageLabel(4.594), "4,59")
+        XCTAssertEqual(rule.averageLabel(4.596), "4,596")
+        XCTAssertEqual(rule.averageLabel(4.5999), "<4,60")
+        XCTAssertEqual(rule.averageLabel(4.59999999999), "4,60")
+        XCTAssertEqual(rule.averageLabel(4.60), "4,60")
+        XCTAssertEqual(rule.averageLabel(nil), "—")
+        XCTAssertEqual(rule.remainingLabel(from: 4.599, to: rule.minForFive), "<0,01")
+        for cutoff in GradeThresholds.choices {
+            let rule = GradeThresholds(cutoff: cutoff)
+            for threshold in [rule.minForThree, rule.minForFour, rule.minForFive] {
+                XCTAssertNotEqual(rule.averageLabel(threshold - 0.002), rule.averageLabel(threshold))
+                XCTAssertEqual(rule.averageLabel(threshold + 0.002), rule.averageLabel(threshold))
+            }
+        }
+    }
+
     func testThresholdsAndForecast() {
         XCTAssertEqual(GradeThresholds().minForFive, 4.60)
         let high = GradeThresholds(cutoff: 0.80)

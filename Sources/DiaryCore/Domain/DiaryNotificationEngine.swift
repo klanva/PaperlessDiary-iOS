@@ -198,11 +198,11 @@ public enum DiaryNotificationEngine {
         guard let newSummary, let newAvg = newSummary.displayedAverage(useWeights: useWeights) else {
             return "Новая оценка выставлена в журнале."
         }
-        let newText = GradeCalculator.formatAverage(newAvg)
+        let newText = thresholds.averageLabel(newAvg)
         let newRounded = thresholds.roundedGrade(for: newAvg)
 
         if let oldAvg = oldSummary?.displayedAverage(useWeights: useWeights) {
-            let oldText = GradeCalculator.formatAverage(oldAvg)
+            let oldText = thresholds.averageLabel(oldAvg)
             let oldRounded = thresholds.roundedGrade(for: oldAvg)
             if newSummary.evaluatedMarks.count == 1 { return "Оценка за работу изменена" }
             if oldText == newText {

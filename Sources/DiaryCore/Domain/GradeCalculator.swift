@@ -87,6 +87,27 @@ public struct GradeThresholds: Codable, Hashable, Sendable {
         return 2
     }
 
+    /// Keep the usual two digits unless rounding them would imply a higher grade.
+    /// The school threshold is checked against the actual average, before display rounding.
+    public func averageLabel(_ average: Double?) -> String {
+        guard let value = average, value.isFinite else { return "—" }
+        let formatted = GradeCalculator.formatAverage(value)
+        let actual = roundedGrade(for: value)
+        guard actual < 5 else { return formatted }
+        let boundary = Double(actual) + cutoff
+        guard formatted == GradeCalculator.formatAverage(boundary) else { return formatted }
+        if (value * 1_000).rounded() / 1_000 < boundary - 1e-6 {
+            return String(format: "%.3f", value).replacingOccurrences(of: ".", with: ",")
+        }
+        return "<\(formatted)"
+    }
+
+    public func remainingLabel(from average: Double, to target: Double) -> String {
+        let missing = max(0, target - average)
+        if missing > 1e-6 && missing < 0.005 { return "<0,01" }
+        return "+\(GradeCalculator.formatAverage(missing))"
+    }
+
     public func suggestedTarget(from current: Double?) -> Double {
         guard let current else { return minForFive }
         if current + 1e-6 < minForThree { return minForThree }

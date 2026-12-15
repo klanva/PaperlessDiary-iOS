@@ -691,7 +691,7 @@ public final class AppViewModel {
             tomorrowRemainingCount: preview.remaining,
             tomorrowTotalCount: preview.tasks.count,
             tomorrowTasks: preview.tasks,
-            overallAverageText: overallVal.map { GradeCalculator.formatAverage($0) },
+            overallAverageText: overallVal.map { preferences.gradeThresholds.averageLabel($0) },
             overallAverageValue: overallVal,
             topSubjectAverages: topMap,
             gradeCutoff: preferences.gradeRoundingCutoff,

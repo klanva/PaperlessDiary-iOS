@@ -216,7 +216,7 @@ struct LessonDetailSheet: View {
                                 Label("Оценки и график", systemImage: "chart.xyaxis.line")
                                 Spacer()
                                 let avg = gradeSummary.displayedAverage(useWeights: vm.preferences.isUsedWeight)
-                                Text(GradeCalculator.formatAverage(avg))
+                                Text(vm.preferences.gradeThresholds.averageLabel(avg))
                                     .font(.subheadline.monospacedDigit().bold())
                                     .foregroundStyle(GradeColorPalette.color(for: avg, thresholds: vm.preferences.gradeThresholds))
                             }

@@ -197,10 +197,13 @@ struct SubjectDetailView: View {
     private func heroHeader(displayedAvg: Double?, accent: Color, activePoint: GradeTrendPoint?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
-                SubjectIconBadge(subjectName: summary.subjectName, size: 42)
+                if typeSize < .xxLarge {
+                    SubjectIconBadge(subjectName: summary.subjectName, size: 42).accessibilityHidden(true)
+                }
 
-                Text(GradeCalculator.formatAverage(displayedAvg))
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                Text(thresholds.averageLabel(displayedAvg))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.65)
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .foregroundStyle(accent)
@@ -235,14 +238,14 @@ struct SubjectDetailView: View {
                          : point.workTypeName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize >= .xxLarge ? nil : 2)
                 }
                 .frame(minHeight: 18, alignment: .leading)
             } else {
                 Text(statusSubtitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize >= .xxLarge ? nil : 2)
                     .frame(minHeight: 18, alignment: .leading)
             }
         }
@@ -355,7 +358,7 @@ struct SubjectDetailView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(GradeColorPalette.color(forGrade: targetGrade))
                 Spacer()
-                Text("+\(GradeCalculator.formatAverage(max(0, target - currentAvg)))")
+                Text(thresholds.remainingLabel(from: currentAvg, to: target))
                     .font(.caption.monospacedDigit().bold())
                     .foregroundStyle(.secondary)
             }

@@ -127,7 +127,9 @@ struct DiaryTabView: View {
         let cards = summary?.orderedCards(filtered, behavior: behavior) ?? filtered
 
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            // Only one school day is on screen. Measure every lesson together so a
+            // Dynamic Type change cannot reuse a smaller off-screen row height.
+            VStack(alignment: .leading, spacing: 10) {
                 if let summary, !cards.isEmpty {
                     dayProgress(summary)
                 }
@@ -156,7 +158,6 @@ struct DiaryTabView: View {
                 }
 
                 let visibleSummary = summary?.displaying(behavior)
-                let reduced = reduceMotion
                 ForEach(cards) { card in
                     let slot = slots.first { $0.number == card.order && $0.normName == card.normalizedSubject }
                     let target = LessonDetailSheetContext(card: card, sectionDate: date, startTime: slot?.startTimeLabel, endTime: slot?.endTimeLabel)
@@ -173,11 +174,6 @@ struct DiaryTabView: View {
                         detail = target
                     }
                     .adaptiveZoomTransitionSource(target.id, in: morph)
-                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                        content
-                            .scaleEffect(reduced || phase.isIdentity ? 1.0 : 0.985)
-                            .opacity(reduced || phase.isIdentity ? 1.0 : 0.94)
-                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -196,6 +192,8 @@ struct DiaryTabView: View {
     private func dayProgress(_ summary: PlannerDaySummary) -> some View {
         let progress = summary.remainingCount == 0 ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
         return Text(progress)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.secondary)
             .contentTransition(.numericText())
@@ -251,6 +249,18 @@ private struct DiaryLessonRow: View {
         .fixedSize()
     }
 
+    private var lessonAnnouncement: String {
+        var parts = [card.subject]
+        if (1...98).contains(card.order) { parts.append("Урок \(card.order)") }
+        if let start = target.startTime { parts.append("с \(start)") }
+        if let end = target.endTime { parts.append("до \(end)") }
+        let grades = card.estimates.map(\.displayText).filter { !$0.isEmpty }
+        if !grades.isEmpty {
+            parts.append((grades.count == 1 ? "Оценка " : "Оценки ") + grades.joined(separator: ", "))
+        }
+        return parts.joined(separator: ", ")
+    }
+
     private var time: some View {
         let order = (1...98).contains(card.order) ? "Урок \(card.order)" : "Задание"
         return Group {
@@ -259,7 +269,15 @@ private struct DiaryLessonRow: View {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(order)
-                        Text(start + (target.endTime.map { " – " + $0 } ?? ""))
+                        if let end = target.endTime {
+                            ViewThatFits(in: .horizontal) {
+                                Text("\(start) – \(end)").fixedSize()
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("с \(start)")
+                                    Text("до \(end)")
+                                }
+                            }
+                        } else { Text(start) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -286,6 +304,7 @@ private struct DiaryLessonRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(card.subject)
                             .font(.headline)
+                            .lineLimit(nil)
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -297,14 +316,20 @@ private struct DiaryLessonRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if !typeSize.isAccessibilitySize && !card.estimates.isEmpty { gradeBadges }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                    if !typeSize.isAccessibilitySize {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
                 }
-                .frame(minHeight: 44)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(lessonAnnouncement)
+            .accessibilityHint("Открыть урок")
             .accessibilityIdentifier("lesson.\(card.order)")
 
             if !tasks.isEmpty {
@@ -339,7 +364,7 @@ private struct DiaryLessonRow: View {
                                             .strikethrough(task.isCompleted)
                                             .foregroundStyle(task.isCompleted ? .secondary : .primary)
                                             .multilineTextAlignment(.leading)
-                                            .lineLimit(typeSize.isAccessibilitySize ? nil : 5)
+                                            .lineLimit(nil)
                                             .fixedSize(horizontal: false, vertical: true)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .padding(.vertical, 6)
@@ -359,14 +384,17 @@ private struct DiaryLessonRow: View {
                     Text(topic)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        .lineLimit(nil)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 12)
         .padding(.horizontal, 14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))

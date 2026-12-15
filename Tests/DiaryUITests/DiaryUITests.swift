@@ -4,12 +4,13 @@ import XCTest
 final class DiaryUITests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch(_ screen: String, large: Bool = false, accessible: Bool = false) {
+    private func launch(_ screen: String, large: Bool = false, accessible: Bool = false, maximum: Bool = false) {
         continueAfterFailure = false
         app.launchEnvironment["DIARY_PREVIEW"] = screen
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
         if accessible { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        if maximum { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
     }
 
@@ -29,6 +30,35 @@ final class DiaryUITests: XCTestCase {
         app.segmentedControls.buttons["Неделя"].firstMatch.tap()
         XCTAssertTrue(app.buttons["week.day.1"].firstMatch.waitForExistence(timeout: 6))
         try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion])
+    }
+
+    func testLargestTypeKeepsTheEntireAssignmentAndNextLessonSeparate() {
+        launch("diary", maximum: true)
+        let first = app.buttons["lesson.1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        XCTAssertTrue(first.label.contains("Алгебра"))
+        XCTAssertTrue(first.label.contains("09:45"))
+        XCTAssertTrue(first.label.contains("Оценка 5"))
+        XCTAssertGreaterThan(first.frame.height, 120)
+        capture("46-largest-day")
+        let sentence = "Упр. 164. Расставить знаки препинания, подчеркнуть грамматические основы."
+        let paragraph = app.buttons[sentence].firstMatch
+        let russian = app.buttons["lesson.2"].firstMatch
+        let physics = app.buttons["lesson.3"].firstMatch
+        for _ in 0..<7 {
+            if paragraph.exists && paragraph.frame.minY < app.frame.height * 0.6 && paragraph.frame.minY > 160 { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.79))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.49))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 5))
+        XCTAssertTrue(russian.waitForExistence(timeout: 5))
+        XCTAssertTrue(physics.waitForExistence(timeout: 5))
+        XCTAssertEqual(paragraph.label, sentence)
+        XCTAssertGreaterThan(paragraph.frame.height, 200)
+        XCTAssertGreaterThanOrEqual(paragraph.frame.minY, russian.frame.maxY)
+        XCTAssertGreaterThanOrEqual(physics.frame.minY, paragraph.frame.maxY)
+        capture("47-largest-assignment")
     }
 
     func testAccessibleTextInGradesFoodAndDay() {

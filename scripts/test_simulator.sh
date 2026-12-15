@@ -21,11 +21,19 @@ else: sys.exit("No iOS 26 simulator available")')
 # Boot and compile in parallel. Keep the boot screen and compiler time out of the recording.
 xcrun simctl bootstatus "$device" -b &
 boot=$!
+tests=(-only-testing:DiaryUITests)
+if [[ "${DIARY_UI_TARGET:-}" == "accessibility" ]]; then
+  tests=(
+    -only-testing:DiaryUITests/DiaryUITests/testDayAndWeekAccessibility
+    -only-testing:DiaryUITests/DiaryUITests/testLargestTypeKeepsTheEntireAssignmentAndNextLessonSeparate
+    -only-testing:DiaryUITests/DiaryUITests/testAccessibleTextInGradesFoodAndDay
+  )
+fi
 build=(
   -project PaperlessDiary.xcodeproj -scheme PaperlessDiary
   -configuration Debug -destination "platform=iOS Simulator,id=$device"
   -derivedDataPath "$PWD/DerivedData" -parallel-testing-enabled NO
-  -only-testing:DiaryUITests
+  "${tests[@]}"
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=-
 )
 xcodebuild build-for-testing "${build[@]}"

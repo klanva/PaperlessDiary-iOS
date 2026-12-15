@@ -21,11 +21,12 @@ on:
           - both
           - ipa
           - simulator
+          - accessibility
 
 jobs:
   build:
     name: Build PaperlessDiary (.ipa)
-    if: github.event_name != 'workflow_dispatch' || inputs.target != 'simulator'
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'both' || inputs.target == 'ipa'
     runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
 
     steps:
@@ -122,6 +123,8 @@ jobs:
       - name: Generate app and test scheme
         run: bash scripts/generate_project.sh
       - name: Exercise SwiftUI on compact iPhone
+        env:
+          DIARY_UI_TARGET: ${{ inputs.target }}
         run: bash scripts/test_simulator.sh
       - name: Upload simulator screenshots
         if: always()

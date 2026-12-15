@@ -67,7 +67,9 @@ private struct HomeworkWidgetView: View {
     let entry: HomeworkWidgetEntry
     @Environment(\.widgetFamily) private var family
 
-    private var snap: SharedDiarySnapshot? { entry.snapshot }
+    private var snap: SharedDiarySnapshot? {
+        entry.snapshot.flatMap { $0.homeworkAvailable ? $0 : nil }
+    }
 
     var body: some View {
         Group {
@@ -84,7 +86,7 @@ private struct HomeworkWidgetView: View {
                 smallHomeView
             }
         }
-        .widgetURL(URL(string: snap.map { "paperlessdiary://diary?date=\($0.tomorrowIsoDate)" } ?? "paperlessdiary://planner"))
+        .widgetURL(URL(string: entry.snapshot.map { "paperlessdiary://diary?date=\($0.tomorrowIsoDate)" } ?? "paperlessdiary://planner"))
     }
 
     @ViewBuilder

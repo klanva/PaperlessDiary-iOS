@@ -53,6 +53,8 @@ public struct SharedDayPreview: Codable, Hashable, Sendable {
     public let lessons: [SharedLessonSlot]
     public let due: CalendarDay
     public var tasks: [SharedHomeworkPreview]
+    /// Nil for snapshots written before availability was tracked.
+    public var homeworkAvailable: Bool? = nil
     public var remaining: Int { tasks.lazy.filter { !$0.isCompleted }.count }
 }
 
@@ -68,7 +70,8 @@ extension DiaryCalendar {
                              startMinutes: slot.startMinutes, endMinutes: slot.endMinutes,
                              startTimeLabel: slot.startTimeLabel ?? "", endTimeLabel: slot.endTimeLabel ?? "")
         }
-        return SharedDayPreview(day: day, lessons: lessons, due: due, tasks: tasks)
+        let known = !tasks.isEmpty || (days[due] != nil && !schedule.slots(on: due).isEmpty)
+        return SharedDayPreview(day: day, lessons: lessons, due: due, tasks: tasks, homeworkAvailable: known)
     }
 }
 
@@ -84,6 +87,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public let tomorrowRemainingCount: Int
     public let tomorrowTotalCount: Int
     public let tomorrowTasks: [SharedHomeworkPreview]
+    public let homeworkAvailable: Bool
     public let overallAverageText: String?
     public let overallAverageValue: Double?
     public let topSubjectAverages: [String: Double]
@@ -109,7 +113,8 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         topSubjectAverages: [String: Double],
         gradeCutoff: Double = GradeThresholds.defaultCutoff,
         reminderMinutes: Int? = nil,
-        upcoming: [SharedDayPreview] = []
+        upcoming: [SharedDayPreview] = [],
+        homeworkAvailable: Bool = true
     ) {
         self.updatedAt = updatedAt
         self.educationId = educationId
@@ -122,6 +127,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.tomorrowRemainingCount = tomorrowRemainingCount
         self.tomorrowTotalCount = tomorrowTotalCount
         self.tomorrowTasks = tomorrowTasks
+        self.homeworkAvailable = homeworkAvailable
         self.overallAverageText = overallAverageText
         self.overallAverageValue = overallAverageValue
         self.topSubjectAverages = topSubjectAverages
@@ -132,7 +138,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case updatedAt, educationId, studentName, groupName, todayIsoDate, todayLessons
-        case tomorrowTitle, tomorrowIsoDate, tomorrowRemainingCount, tomorrowTotalCount, tomorrowTasks
+        case tomorrowTitle, tomorrowIsoDate, tomorrowRemainingCount, tomorrowTotalCount, tomorrowTasks, homeworkAvailable
         case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff, reminderMinutes, upcoming
     }
 
@@ -149,6 +155,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.tomorrowRemainingCount = try c.decode(Int.self, forKey: .tomorrowRemainingCount)
         self.tomorrowTotalCount = try c.decode(Int.self, forKey: .tomorrowTotalCount)
         self.tomorrowTasks = try c.decode([SharedHomeworkPreview].self, forKey: .tomorrowTasks)
+        self.homeworkAvailable = try c.decodeIfPresent(Bool.self, forKey: .homeworkAvailable) ?? true
         self.overallAverageText = try c.decodeIfPresent(String.self, forKey: .overallAverageText)
         self.overallAverageValue = try c.decodeIfPresent(Double.self, forKey: .overallAverageValue)
         self.topSubjectAverages = try c.decodeIfPresent([String: Double].self, forKey: .topSubjectAverages) ?? [:]
@@ -166,7 +173,8 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
                     tomorrowTotalCount: preview.tasks.count, tomorrowTasks: preview.tasks,
                     overallAverageText: overallAverageText, overallAverageValue: overallAverageValue,
                     topSubjectAverages: topSubjectAverages, gradeCutoff: gradeCutoff,
-                    reminderMinutes: reminderMinutes, upcoming: upcoming.filter { $0.day > day })
+                    reminderMinutes: reminderMinutes, upcoming: upcoming.filter { $0.day > day },
+                    homeworkAvailable: preview.homeworkAvailable ?? true)
     }
 
     /// The primary column already contains the current or next lesson, so the list starts after it.
@@ -185,7 +193,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     /// The app and interactive widget must calculate the same date, text, count and identifier.
     public func homeworkReminder(now: Date) -> DiaryScheduledReminder? {
         let today = CalendarDay(date: now)
-        guard todayIsoDate == today.isoString, let reminderMinutes,
+        guard homeworkAvailable, todayIsoDate == today.isoString, let reminderMinutes,
               let due = CalendarDay.parse(tomorrowIsoDate), tomorrowTotalCount == tomorrowTasks.count else { return nil }
         let tasks = tomorrowTasks.map { item in
             PlannerTaskItem(id: item.id, dueDate: due, subject: item.subject, text: item.text, displayText: item.text,
@@ -325,7 +333,8 @@ public enum SharedDiarySnapshotStore {
             topSubjectAverages: current.topSubjectAverages,
             gradeCutoff: current.gradeCutoff,
             reminderMinutes: current.reminderMinutes,
-            upcoming: upcoming
+            upcoming: upcoming,
+            homeworkAvailable: current.homeworkAvailable
         )
         save(updated, defaults: defaults)
 

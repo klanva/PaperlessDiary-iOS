@@ -145,8 +145,7 @@ public enum PlannerEngine {
         today: CalendarDay = .today,
         sections: [HomeworkDaySection]
     ) -> CalendarDay {
-        let tomorrow = today.addingDays(1)
-        let preferred = tomorrow.isoWeekday == 7 ? tomorrow.addingDays(1) : tomorrow
+        let preferred = LessonScheduleIndex().nextSchoolDay(after: today)
         // A day with lessons but no assignments is still a school day.
         return sections.lazy.filter { $0.date > today && !$0.items.isEmpty }.map(\.date).min() ?? preferred
     }

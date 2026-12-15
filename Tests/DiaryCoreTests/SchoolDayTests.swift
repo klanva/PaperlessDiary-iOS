@@ -248,6 +248,57 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertEqual(calendar.preview(for: monday, completed: []).due.isoString, "2027-01-04")
     }
 
+    func testAssignedWorkSurvivesAHolidayLongerThanTheLookupWindow() throws {
+        let start = monday.addingDays(1), end = monday.addingDays(55)
+        let vacation = PeriodItemDTO(identity: IdentityDTO(id: 1), name: "Каникулы",
+            dateFrom: start.ruShortString, dateTo: end.ruShortString)
+        let lessonSet = [lesson(0, order: 2, tasks: ["Повторить главу"])]
+        let diary = DiaryCalendar(lessons: lessonSet, timetable: [], periods: [vacation],
+            range: monday...monday.addingDays(7), educationId: 1, transfer: true)
+        let preview = diary.preview(for: monday, completed: [])
+        XCTAssertEqual(preview.due, monday.addingDays(56))
+        XCTAssertEqual(preview.tasks.map(\.text), ["Повторить главу"])
+        XCTAssertEqual(preview.homeworkAvailable, true)
+        XCTAssertNil(diary.days[preview.due], "Opening an out-of-range day still needs a fresh download")
+        let full = DiaryCalendar(lessons: lessonSet, timetable: [], periods: [vacation],
+            range: monday...preview.due, educationId: 1, transfer: true)
+        let task = try XCTUnwrap(full.plan[preview.due]?.tasks.first)
+        XCTAssertEqual(task.id, preview.tasks.first?.id)
+        XCTAssertEqual(task.lessonOrder, 2)
+        XCTAssertEqual(diary.preview(for: monday.addingDays(6), completed: [task.id]).remaining, 0)
+    }
+
+    func testExplicitSchoolDayWithinABreakTakesPriorityAndUnknownIsNotEmpty() {
+        let vacation = PeriodItemDTO(identity: IdentityDTO(id: 1), name: "Каникулы",
+            dateFrom: monday.addingDays(1).ruShortString, dateTo: monday.addingDays(55).ruShortString)
+        let short = monday...monday.addingDays(7)
+        let empty = DiaryCalendar(lessons: [lesson(0)], timetable: [], periods: [vacation],
+            range: short, educationId: 1, transfer: true)
+        XCTAssertEqual(empty.preview(for: monday, completed: []).homeworkAvailable, false)
+        let special = DiaryCalendar(lessons: [lesson(0, tasks: ["Задача"]), lesson(12, order: 3)],
+            timetable: [], periods: [vacation], range: short, educationId: 1, transfer: true)
+        let preview = special.preview(for: monday, completed: [])
+        XCTAssertEqual(preview.due, monday.addingDays(12))
+        XCTAssertEqual(preview.tasks.first?.text, "Задача")
+        XCTAssertEqual(PlannerEngine.preparationDay(today: monday.addingDays(4), sections: []), monday.addingDays(7))
+    }
+
+    func testLessonRequestsExtendOnlyTheMissingSideAndCrossBreaks() {
+        let vacation = PeriodItemDTO(identity: IdentityDTO(id: 2), name: "Каникулы",
+            dateFrom: monday.addingDays(1).ruShortString, dateTo: monday.addingDays(70).ruShortString)
+        let range = monday...monday.addingDays(90)
+        let same = DiaryCalendar.lessonQuery(for: range, extending: range, periods: [])
+        XCTAssertEqual(same, monday.addingDays(-42)...monday.addingDays(97))
+        let forward = DiaryCalendar.lessonQuery(for: monday...monday.addingDays(104), extending: range, periods: [])
+        XCTAssertEqual(forward, monday.addingDays(48)...monday.addingDays(111))
+        let backward = DiaryCalendar.lessonQuery(for: monday.addingDays(-7)...range.upperBound, extending: range, periods: [])
+        XCTAssertEqual(backward, monday.addingDays(-49)...monday.addingDays(7))
+        let before = DiaryCalendar.lessonQuery(for: monday...monday.addingDays(7), periods: [vacation])
+        XCTAssertGreaterThanOrEqual(before.upperBound, monday.addingDays(77))
+        let after = DiaryCalendar.lessonQuery(for: monday.addingDays(70)...monday.addingDays(80), periods: [vacation])
+        XCTAssertLessThanOrEqual(after.lowerBound, monday)
+    }
+
     func testSpendingUsesOneWindowAndIgnoresCancelledSales() {
         func sale(_ n: Int, _ amount: String, removed: String = "0") -> FoodSaleDTO {
             FoodSaleDTO(id: "\(n)", accountName: "", accountType: "", dateCreation: monday.addingDays(n).ruShortString,

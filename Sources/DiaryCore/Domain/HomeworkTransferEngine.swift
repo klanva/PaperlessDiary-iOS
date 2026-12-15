@@ -104,6 +104,32 @@ public struct LessonScheduleIndex: Sendable {
 
     public init() {}
 
+    /// One-off published lessons can override a break. Do not lose them when
+    /// jumping over a holiday that is longer than the ordinary lookup window.
+    func skippingVacation(from day: CalendarDay) -> CalendarDay {
+        var next = day
+        while let vacation = holidays.first(where: { $0.contains(next) }) {
+            if let special = realDatesWithLessons.filter({ next <= $0 && $0 <= vacation.upperBound }).min() {
+                return special
+            }
+            next = vacation.upperBound.addingDays(1)
+        }
+        return next
+    }
+
+    /// Use the same fallback in the app, widgets and homework transfer.
+    func nextSchoolDay(after day: CalendarDay) -> CalendarDay {
+        var candidate = day.addingDays(1)
+        var weekday: CalendarDay?
+        for _ in 0..<7 {
+            candidate = skippingVacation(from: candidate)
+            if !slots(on: candidate).isEmpty { return candidate }
+            if weekday == nil, candidate.isoWeekday <= 5 { weekday = candidate }
+            candidate = candidate.addingDays(1)
+        }
+        return weekday ?? candidate
+    }
+
     public func slots(on day: CalendarDay) -> [ScheduleSlot] {
         if let actual = realSlotsByDate[day] { return actual }
         if holidays.contains(where: { $0.contains(day) }) { return [] }
@@ -442,25 +468,24 @@ public enum HomeworkTransferEngine {
         // An explicit real-lesson day (replacement/cancellation) supersedes that day's timetable.
         let actual = (index.bySubjectId[subjectId] ?? [:]).merging(index.bySubjectName[norm] ?? [:]) { id, _ in id }
         let nextActual = actual.keys.filter { $0 > issuedDate }.min()
-        let maxProbe = nextActual ?? issuedDate.addingDays(maxFallbackDays)
         var probe = issuedDate.addingDays(1)
         var firstSchoolDay: CalendarDay?
-        var steps = 0
 
-        while probe <= maxProbe && steps < maxFallbackDays {
-            steps += 1
-            if let nextActual, probe == nextActual {
+        // The lookahead counts dates outside published vacations. A long break
+        // does not turn a Tuesday assignment into generic homework on Monday.
+        for _ in 0..<maxFallbackDays {
+            probe = index.skippingVacation(from: probe)
+            if let nextActual, probe >= nextActual {
                 return TargetLessonResolution(date: nextActual, lessonNumber: actual[nextActual] ?? 0)
             }
-            if !index.realDatesWithLessons.contains(probe) {
-                let slots = index.slots(on: probe)
-                if !slots.isEmpty {
-                    if firstSchoolDay == nil { firstSchoolDay = probe }
-                    if let slot = slots.first(where: {
-                        (subjectId > 0 && $0.subjectId > 0 && $0.subjectId == subjectId) || (!norm.isEmpty && $0.normName == norm)
-                    }) {
-                        return TargetLessonResolution(date: probe, lessonNumber: slot.number)
-                    }
+            let slots = index.slots(on: probe)
+            if !slots.isEmpty {
+                if firstSchoolDay == nil { firstSchoolDay = probe }
+                if !index.realDatesWithLessons.contains(probe),
+                   let slot = slots.first(where: {
+                       (subjectId > 0 && $0.subjectId == subjectId) || (!norm.isEmpty && $0.normName == norm)
+                   }) {
+                    return TargetLessonResolution(date: probe, lessonNumber: slot.number)
                 }
             }
             probe = probe.addingDays(1)
@@ -468,17 +493,7 @@ public enum HomeworkTransferEngine {
         if let nextActual {
             return TargetLessonResolution(date: nextActual, lessonNumber: actual[nextActual] ?? 0)
         }
-
-        if let firstSchoolDay {
-            return TargetLessonResolution(date: firstSchoolDay, lessonNumber: 99)
-        }
-
-        var fallback = issuedDate.addingDays(1)
-        while fallback.isoWeekday == 7 || index.holidays.contains(where: { $0.contains(fallback) }) {
-            if let holiday = index.holidays.first(where: { $0.contains(fallback) }) { fallback = holiday.upperBound }
-            fallback = fallback.addingDays(1)
-        }
-        return TargetLessonResolution(date: fallback, lessonNumber: 99)
+        return TargetLessonResolution(date: firstSchoolDay ?? index.nextSchoolDay(after: issuedDate), lessonNumber: 99)
     }
 
     /// Builds diary day sections either transferred to the next lesson (`transferToNextLesson = true`)
@@ -496,8 +511,10 @@ public enum HomeworkTransferEngine {
 
     public static func buildDiaryDays(
         lessons: [HomeworkLessonDTO], index: LessonScheduleIndex,
-        startDate: CalendarDay, endDate: CalendarDay, transferToNextLesson: Bool
+        startDate: CalendarDay, endDate: CalendarDay, transferToNextLesson: Bool,
+        previewDate: CalendarDay? = nil
     ) -> [HomeworkDaySection] {
+        let extra = previewDate.flatMap { $0 > endDate ? $0 : nil }
         var estimates: [CalendarDay: [LessonKey: [LessonEstimateDTO]]] = [:]
         var topics: [CalendarDay: [LessonKey: String]] = [:]
         var byTargetDate: [CalendarDay: [LessonKey: CardAccumulator]] = [:]
@@ -516,7 +533,7 @@ public enum HomeworkTransferEngine {
                 topics[issuedDate, default: [:]][source] = topic
             }
             let meaningful = extractMeaningfulTasks(lesson.tasks)
-            if meaningful.isEmpty || issuedDate > endDate { continue }
+            if meaningful.isEmpty || issuedDate > (extra ?? endDate) { continue }
 
             let target: TargetLessonResolution
             if transferToNextLesson {
@@ -525,7 +542,7 @@ public enum HomeworkTransferEngine {
                 target = TargetLessonResolution(date: issuedDate, lessonNumber: lesson.number ?? 99)
             }
 
-            guard target.date >= startDate && target.date <= endDate else { continue }
+            guard (target.date >= startDate && target.date <= endDate) || target.date == extra else { continue }
 
             let slot = index.slots(on: target.date).first {
                 $0.number == target.lessonNumber && ($0.normName == source.subject || (subjectId > 0 && $0.subjectId == subjectId))
@@ -540,7 +557,7 @@ public enum HomeworkTransferEngine {
 
         var sections: [HomeworkDaySection] = []
         var cur = startDate
-        while cur <= endDate {
+        while cur <= endDate || cur == extra {
             var dayAccs = byTargetDate[cur] ?? [:]
             for slot in index.slots(on: cur) {
                 let key = LessonKey(slot.subjectName, slot.subjectId, slot.number)
@@ -557,7 +574,7 @@ public enum HomeworkTransferEngine {
                     issuedDate: dates.max(), isPlaceholder: sources.isEmpty, sourceDates: dates)
             }
             sections.append(HomeworkDaySection(date: cur, items: cards))
-            cur = cur.addingDays(1)
+            cur = cur == endDate ? (extra ?? cur.addingDays(1)) : cur.addingDays(1)
         }
         return sections
     }

@@ -11,19 +11,23 @@ public struct DiaryCalendar: Sendable {
     public init(lessons: [HomeworkLessonDTO], timetable: [TimetableItem], periods: [PeriodItemDTO],
                 range: ClosedRange<CalendarDay>, educationId: Int, transfer: Bool) {
         let index = HomeworkTransferEngine.buildLessonIndex(lessons: lessons, timetable: timetable, periods: periods)
-        let sections = HomeworkTransferEngine.buildDiaryDays(lessons: lessons, index: index,
-            startDate: range.lowerBound, endDate: range.upperBound, transferToNextLesson: transfer)
-        let summaries = PlannerEngine.buildPlannerDays(sections: sections, educationId: educationId,
+        // Project one extra school day for the widget, even across a long holiday.
+        // Leave the displayed interval alone so navigating there still requests a fresh week.
+        let preview = index.nextSchoolDay(after: range.upperBound)
+        let projected = HomeworkTransferEngine.buildDiaryDays(lessons: lessons, index: index,
+            startDate: range.lowerBound, endDate: range.upperBound, transferToNextLesson: transfer, previewDate: preview)
+        let sections = projected.filter { $0.date <= range.upperBound }
+        let summaries = PlannerEngine.buildPlannerDays(sections: projected, educationId: educationId,
             completedKeys: [], behavior: .strike)
         self.schedule = index
         self.sections = sections
         self.days = Dictionary(uniqueKeysWithValues: sections.map { ($0.date, $0) })
         self.plan = Dictionary(uniqueKeysWithValues: summaries.map { ($0.date, $0) })
-        var next: CalendarDay?
+        var next: CalendarDay? = preview
         var following: [CalendarDay: CalendarDay] = [:]
         for section in sections.reversed() {
             following[section.date] = next
-            if !section.items.isEmpty { next = section.date }
+            if !index.slots(on: section.date).isEmpty { next = section.date }
         }
         self.nextSchoolDays = following
     }
@@ -33,22 +37,7 @@ public struct DiaryCalendar: Sendable {
         if days[day] == nil, let section = sections.first(where: { $0.date > day && !$0.items.isEmpty }) {
             return section.date
         }
-        // A holiday can extend past the downloaded range. Jump over the entire break,
-        // then use the known weekday pattern instead of pointing the widget into it.
-        var candidate = day.addingDays(1)
-        var fallback: CalendarDay?
-        var checked = 0
-        while checked < 7 {
-            if let holiday = schedule.holidays.first(where: { $0.contains(candidate) }) {
-                candidate = holiday.upperBound.addingDays(1)
-                continue
-            }
-            if !schedule.slots(on: candidate).isEmpty { return candidate }
-            if fallback == nil, candidate.isoWeekday <= 5 { fallback = candidate }
-            checked += 1
-            candidate = candidate.addingDays(1)
-        }
-        return fallback ?? candidate
+        return schedule.nextSchoolDay(after: day)
     }
 
     /// Consume each exact legacy key once, preserving completions outside the loaded date range.
@@ -67,6 +56,34 @@ public struct DiaryCalendar: Sendable {
 
     public func summary(on date: CalendarDay, completed: Set<String>) -> PlannerDaySummary? {
         plan[date]?.marking(completed)
+    }
+
+    /// Keep a full lookback for issued tasks and overlap the previous interval on expansion.
+    /// A vacation at either boundary must not hide the last or the first teaching week.
+    public static func lessonQuery(for range: ClosedRange<CalendarDay>,
+                                   extending previous: ClosedRange<CalendarDay>? = nil,
+                                   periods: [PeriodItemDTO]) -> ClosedRange<CalendarDay> {
+        var first = range.lowerBound, last = range.upperBound
+        if let previous {
+            if first == previous.lowerBound && last > previous.upperBound {
+                first = previous.upperBound
+            } else if last == previous.upperBound && first < previous.lowerBound {
+                last = previous.lowerBound
+            }
+        }
+        var start = first.addingDays(-HomeworkTransferEngine.maxFallbackDays)
+        var end = last.addingDays(7)
+        let breaks = periods.compactMap { period -> ClosedRange<CalendarDay>? in
+            guard period.isVacation, let a = period.startDay, let b = period.endDay, a <= b else { return nil }
+            return a...b
+        }
+        while let gap = breaks.first(where: { $0.contains(start) }) {
+            start = gap.lowerBound.addingDays(-7)
+        }
+        while let gap = breaks.first(where: { $0.contains(end) }) {
+            end = gap.upperBound.addingDays(7)
+        }
+        return start...end
     }
 
     /// A completed response replaces its interval, including removed and moved lessons.

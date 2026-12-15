@@ -190,6 +190,8 @@ public final class AppViewModel {
     @ObservationIgnored private var marksID = UUID()
     @ObservationIgnored private var foodID = UUID()
     @ObservationIgnored private var diaryID = UUID()
+    @ObservationIgnored private var pendingDiaryRange: ClosedRange<CalendarDay>?
+    @ObservationIgnored private var fetchedLessonRange: ClosedRange<CalendarDay>?
     @ObservationIgnored private var attachmentID = UUID()
     @ObservationIgnored private var gradePeriodChosenByUser = false
     @ObservationIgnored private var deferredRoute: URL?
@@ -364,6 +366,8 @@ public final class AppViewModel {
         marksID = UUID()
         foodID = UUID()
         diaryID = UUID()
+        pendingDiaryRange = nil
+        fetchedLessonRange = nil
         attachmentID = UUID()
         systemSyncTask?.cancel()
         pendingSpotlightReindex = false
@@ -519,6 +523,15 @@ public final class AppViewModel {
             group.addTask { await self.loadSubjects(for: profile, ticket: ticket) }
             group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
         }
+        // Periods and lessons load concurrently at sign-in. If the holiday calendar
+        // arrived last, fetch only when it moves a boundary beyond the first response.
+        guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled,
+              !isLoadingDiary, diaryError == nil, let fetched = fetchedLessonRange else { return }
+        let visible = diaryRangeStart...diaryRangeEnd
+        let needed = DiaryCalendar.lessonQuery(for: visible, periods: schoolPeriods)
+        if needed.lowerBound < fetched.lowerBound || needed.upperBound > fetched.upperBound {
+            await loadLessons(in: visible, epoch: ticket)
+        }
     }
 
     public func rebuildHomeworkAndSchedule() async {
@@ -667,7 +680,8 @@ public final class AppViewModel {
             topSubjectAverages: topMap,
             gradeCutoff: preferences.gradeRoundingCutoff,
             reminderMinutes: preferences.notifyHomeworkReminder ? preferences.homeworkReminderMinutes : nil,
-            upcoming: upcoming
+            upcoming: upcoming,
+            homeworkAvailable: preview.homeworkAvailable ?? true
         )
 
         latestSnapshot = snapshot
@@ -746,7 +760,7 @@ public final class AppViewModel {
         let start = max(today.addingDays(-7), diaryRangeStart)
         let end = min(today.addingDays(14), diaryRangeEnd)
         guard start <= end else { return }
-        await loadLessons(in: start...end, preserveRange: true)
+        await loadLessons(in: start...end, preserveRange: true, epoch: ticket)
     }
 
     // MARK: - Deep Links & Quick Actions
@@ -794,10 +808,10 @@ public final class AppViewModel {
 
     /// Jumps directly into the unified Diary prepared for homework completion (deep links, Siri, Control Center).
     public func openHomeworkFocus(on date: CalendarDay) {
-        selectedDiaryDate = date
+        let target = selectableDates.contains(date) ? date : today
         diaryViewMode = .day
-        openTab(.diary, date: date)
-        Task { await ensureWeek(date) }
+        openTab(.diary, date: target)
+        Task { await ensureWeek(target) }
     }
 
     public func openTab(_ tab: DiaryTabID, date: CalendarDay? = nil) {
@@ -858,10 +872,15 @@ public final class AppViewModel {
         diaryID = request
         isLoadingDiary = true
         diaryError = nil
-        defer { if request == diaryID { isLoadingDiary = false } }
-        let first = extending && range.lowerBound == diaryRangeStart ? diaryRangeEnd : range.lowerBound
-        let last = extending && range.upperBound == diaryRangeEnd ? diaryRangeStart : range.upperBound
-        let query = first.addingDays(-HomeworkTransferEngine.maxFallbackDays)...last.addingDays(7)
+        pendingDiaryRange = range
+        defer {
+            if request == diaryID {
+                isLoadingDiary = false
+                pendingDiaryRange = nil
+            }
+        }
+        let previous = extending ? (diaryRangeStart...diaryRangeEnd) : nil
+        let query = DiaryCalendar.lessonQuery(for: range, extending: previous, periods: schoolPeriods)
         do {
             let fetched = try await api.fetchLessons(educationId: profile.educationId, fromDay: query.lowerBound, toDay: query.upperBound)
             guard request == diaryID, !Task.isCancelled else { return }
@@ -869,9 +888,14 @@ public final class AppViewModel {
             let updated = await Task.detached(priority: .userInitiated) {
                 DiaryCalendar.replacing(query, in: old, with: fetched)
             }.value
-            guard request == diaryID else { return }
+            guard request == diaryID, !Task.isCancelled else { return }
             rawLessons = updated
             if !preserveRange {
+                if extending, let previous = fetchedLessonRange, previous.overlaps(query) {
+                    fetchedLessonRange = min(previous.lowerBound, query.lowerBound)...max(previous.upperBound, query.upperBound)
+                } else {
+                    fetchedLessonRange = query
+                }
                 diaryRangeStart = range.lowerBound
                 diaryRangeEnd = range.upperBound
             }
@@ -935,9 +959,13 @@ public final class AppViewModel {
         let start = day.weekStart
         let end = start.addingDays(6)
         if start < diaryRangeStart || end > diaryRangeEnd {
+            if let pendingDiaryRange, pendingDiaryRange.contains(start), pendingDiaryRange.contains(end) { return }
             let lo = min(start.addingDays(-7), diaryRangeStart)
             let hi = max(end.addingDays(7), diaryRangeEnd)
-            await loadLessons(in: lo...hi, extending: calendar != nil && !rawLessons.isEmpty)
+            // A navigation request can supersede an in-flight initial load. In that case
+            // it must fetch the original interval too, otherwise today would be left stale.
+            let canExtend = !isLoadingDiary && fetchedLessonRange != nil
+            await loadLessons(in: lo...hi, extending: canExtend)
         }
     }
 
@@ -963,6 +991,7 @@ public final class AppViewModel {
             let changed = schoolPeriods.filter(\.isVacation) != loadedPeriods.filter(\.isVacation)
             schoolPeriods = loadedPeriods
             await cache.savePeriods(loadedPeriods, educationId: profile.educationId)
+            guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
             if changed && calendar != nil { await rebuildHomeworkAndSchedule() }
             guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
 

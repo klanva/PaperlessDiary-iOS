@@ -13,6 +13,9 @@ public struct TomorrowHomeworkIntent: AppIntent {
             return .result(dialog: "Откройте приложение Дневник один раз, чтобы загрузить домашние задания.")
         }
 
+        guard snapshot.homeworkAvailable else {
+            return .result(dialog: "Откройте Дневник, чтобы обновить задания на \(snapshot.tomorrowTitle).")
+        }
         if snapshot.tomorrowTotalCount == 0 {
             return .result(dialog: "На \(snapshot.tomorrowTitle) заданий пока нет.")
         }

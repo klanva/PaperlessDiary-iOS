@@ -260,7 +260,7 @@ private struct DayLabel: View, Equatable {
     }
 
     var body: some View {
-        let ink: Color = theme == .mint || theme == .orange ? .black : .white
+        let ink = theme.inkOnAccent
         VStack(spacing: 2) {
             Text(day.label)
                 .font(.caption2.weight(.medium))

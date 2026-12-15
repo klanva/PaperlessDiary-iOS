@@ -5,6 +5,7 @@ import DiaryCore
 struct MoreAndSettingsView: View {
     let vm: AppViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLogoutAlert = false
 
     private var hiddenTabs: [DiaryTabID] {
@@ -27,7 +28,7 @@ struct MoreAndSettingsView: View {
                                     .frame(width: 54, height: 54)
                                 Text(vm.studentMonogram)
                                     .font(.system(size: 20, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(prefs.accentTheme.inkOnAccent)
                             }
 
                             VStack(alignment: .leading, spacing: 3) {
@@ -174,8 +175,9 @@ struct MoreAndSettingsView: View {
                             ForEach(DiaryAccentTheme.allCases) { theme in
                                 let selected = prefs.accentTheme == theme
                                 Button {
+                                    guard !selected else { return }
                                     vm.haptics.trigger(.navigation)
-                                    withAnimation(.spring(duration: 0.25)) {
+                                    withAnimation(reduceMotion ? nil : .spring(duration: 0.25)) {
                                         prefs.accentTheme = theme
                                     }
                                 } label: {
@@ -186,8 +188,7 @@ struct MoreAndSettingsView: View {
                                         if selected {
                                             Image(systemName: "checkmark")
                                                 .font(.caption.bold())
-                                                .foregroundStyle(.white)
-                                                .symbolEffect(.bounce, value: selected)
+                                                .foregroundStyle(theme.inkOnAccent)
                                         }
                                     }
                                     .frame(width: 38, height: 38)
@@ -229,8 +230,9 @@ struct MoreAndSettingsView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
+                            let intensity = "\(Int((prefs.hapticsIntensity * 100).rounded()))%"
                             LabeledContent("Интенсивность") {
-                                Text("\(Int((prefs.hapticsIntensity * 100).rounded()))%")
+                                Text(intensity)
                                     .font(.subheadline.monospacedDigit().weight(.semibold))
                                     .contentTransition(.numericText())
                                     .foregroundStyle(Color.accentColor)
@@ -248,6 +250,7 @@ struct MoreAndSettingsView: View {
                                     vm.haptics.trigger(.sliderDetent)
                                 }
                             )
+                            .accessibilityValue(intensity)
                         }
                         .padding(.vertical, 4)
                     }

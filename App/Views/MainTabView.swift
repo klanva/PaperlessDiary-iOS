@@ -86,7 +86,7 @@ struct MainTabView: View {
                         Text(toast)
                             .font(.footnote.weight(.semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(prefs.accentTheme.inkOnAccent)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
                     .floatingGlassCapsule(tint: .accentColor, interactive: false)

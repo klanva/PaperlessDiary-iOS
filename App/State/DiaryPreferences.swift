@@ -69,6 +69,14 @@ public enum DiaryAccentTheme: String, CaseIterable, Codable, Identifiable, Senda
         }
     }
 
+    /// Foreground shared by the selected date, monogram and filled status controls.
+    public var inkOnAccent: Color {
+        switch self {
+        case .mint, .orange: return .black
+        case .blue, .indigo, .rose, .graphite: return .white
+        }
+    }
+
     public var color: Color {
         switch self {
         case .blue: return .blue

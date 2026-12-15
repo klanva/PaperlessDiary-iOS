@@ -432,6 +432,28 @@ final class DiaryUITests: XCTestCase {
         capture("13-calendar")
     }
 
+    func testAccentSelectionPersistsWhenClosingProfile() {
+        launch("settings")
+        let done = app.buttons["Готово"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 12))
+        let mint = app.buttons["Изумруд"].firstMatch
+        for _ in 0..<4 {
+            if mint.exists && mint.isHittable { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.80))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.36))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(mint.isHittable)
+        mint.tap()
+        XCTAssertTrue(mint.isSelected)
+        XCTAssertFalse(app.buttons["Синий"].firstMatch.isSelected)
+        capture("44-appearance")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["schoolDay.1"].firstMatch.isSelected)
+        capture("45-mint-day")
+    }
+
     func testThresholdSliderAndRounding() {
         launch("grades")
         let threshold = app.staticTexts["grades.threshold"].firstMatch

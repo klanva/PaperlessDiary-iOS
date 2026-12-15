@@ -120,6 +120,7 @@ struct PaperlessDiaryApp: App {
 private struct RootContainerView: View {
     let vm: AppViewModel
     @State private var showAccountExit = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -175,7 +176,7 @@ private struct RootContainerView: View {
             }
         }
         .tint(vm.preferences.accentTheme.color)
-        .animation(.easeInOut(duration: 0.2), value: vm.biometricLock.isLocked)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: vm.biometricLock.isLocked)
     }
 }
 

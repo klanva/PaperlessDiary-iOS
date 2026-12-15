@@ -11,17 +11,6 @@ struct MoreAndSettingsView: View {
         DiaryTabID.allCases.filter { $0.canHide && !vm.preferences.isTabVisible($0) }
     }
 
-    private var fivesSummaryText: String {
-        let withMarks = vm.subjectGrades.filter { !$0.evaluatedMarks.isEmpty }
-        guard !withMarks.isEmpty else { return "—" }
-        let thresholds = vm.preferences.gradeThresholds
-        let fives = withMarks.filter {
-            guard let avg = $0.displayedAverage(useWeights: vm.preferences.isUsedWeight) else { return false }
-            return thresholds.roundedGrade(for: avg) == 5
-        }.count
-        return "\(fives) из \(withMarks.count)"
-    }
-
     var body: some View {
         @Bindable var prefs = vm.preferences
         let thresholds = prefs.gradeThresholds
@@ -51,43 +40,12 @@ struct MoreAndSettingsView: View {
                         }
                         .padding(.vertical, 4)
 
-                        // Clean Profile Snapshot Row
-                        HStack(spacing: 12) {
-                            profileStatTile(
-                                title: "Средний балл",
-                                value: vm.latestSnapshot?.overallAverageText ?? "—",
-                                color: GradeColorPalette.color(for: vm.latestSnapshot?.overallAverageValue, thresholds: thresholds)
-                            )
-                            Divider().frame(height: 28)
-                            profileStatTile(
-                                title: "На «5»",
-                                value: fivesSummaryText,
-                                color: Color(red: 0.12, green: 0.65, blue: 0.34)
-                            )
-                            Divider().frame(height: 28)
-                            profileStatTile(
-                                title: "Порог «5»",
-                                value: GradeCalculator.formatAverage(thresholds.minForFive),
-                                color: .primary
-                            )
-                        }
-                        .padding(.vertical, 2)
-
                         if vm.students.count > 1 {
-                            ForEach(vm.students) { child in
+                            ForEach(vm.students.filter { $0.educationId != student.educationId }) { child in
                                 Button {
                                     Task { await vm.selectStudent(child) }
                                 } label: {
-                                    HStack {
-                                        Text(child.shortName)
-                                            .foregroundStyle(.primary)
-                                        Spacer()
-                                        if child.educationId == student.educationId {
-                                            Image(systemName: "checkmark")
-                                                .fontWeight(.semibold)
-                                                .foregroundStyle(Color.accentColor)
-                                        }
-                                    }
+                                    Label("Переключиться на \(child.shortName)", systemImage: "person.2")
                                 }
                             }
                         }
@@ -177,7 +135,7 @@ struct MoreAndSettingsView: View {
                         .accessibilityIdentifier("settings.gradeThreshold")
                         .accessibilityValue(GradeCalculator.formatAverage(thresholds.minForFive))
 
-                        Text("«5» с \(GradeCalculator.formatAverage(thresholds.minForFive)) · «4» с \(GradeCalculator.formatAverage(thresholds.minForFour)) · «3» с \(GradeCalculator.formatAverage(thresholds.minForThree))")
+                        Text("«4» с \(GradeCalculator.formatAverage(thresholds.minForFour)) · «3» с \(GradeCalculator.formatAverage(thresholds.minForThree))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
@@ -197,20 +155,11 @@ struct MoreAndSettingsView: View {
                         Label("Живая панель урока внизу", systemImage: "dock.rectangle")
                     }
 
-                    Button {
-                        Task { await vm.toggleLiveLessonActivity() }
-                    } label: {
-                        HStack {
-                            Label(
-                                vm.liveActivity.isActive ? "Остановить живой урок" : "Живой урок на экране блокировки",
-                                systemImage: vm.liveActivity.isActive ? "stop.circle.fill" : "timer.circle.fill"
-                            )
-                            Spacer()
-                            if vm.liveActivity.isActive {
-                                Text("Активен")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.green)
-                            }
+                    if vm.liveActivity.isActive && vm.liveLesson == nil {
+                        Button {
+                            Task { await vm.toggleLiveLessonActivity() }
+                        } label: {
+                            Label("Убрать урок с экрана блокировки", systemImage: "stop.circle")
                         }
                     }
 
@@ -313,8 +262,6 @@ struct MoreAndSettingsView: View {
                     } label: {
                         Label("Выйти из аккаунта", systemImage: "rectangle.portrait.and.arrow.right")
                     }
-                } footer: {
-                    Text("Нативный клиент Петербургского Дневника · dnevnik2.petersburgedu.ru")
                 }
             }
             .adaptiveSoftScrollEdge(.vertical)
@@ -352,21 +299,6 @@ struct MoreAndSettingsView: View {
                 Text("Сохранённый ключ доступа и локальный кэш будут удалены с устройства.")
             }
         }
-    }
-
-    private func profileStatTile(title: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(value)
-                .font(.subheadline.monospacedDigit().bold())
-                .contentTransition(.numericText())
-                .foregroundStyle(color)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder

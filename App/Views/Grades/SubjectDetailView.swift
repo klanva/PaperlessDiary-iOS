@@ -127,13 +127,13 @@ struct SubjectDetailView: View {
 
             // Section 2: Quick Action Plan to Reach Target Grade
             if let avg = currentAverage, avg + 1e-6 < thresholds.minForFive, !summary.evaluatedMarks.isEmpty {
-                Section("План до следующей оценки") {
+                Section {
                     quickTargetPlanCard(currentAvg: avg)
                 }
             }
 
             // Section 3: Apple Health Proportional Grade Breakdown
-            if !summary.evaluatedMarks.isEmpty {
+            if summary.evaluatedMarks.count > 1 && gradeDistribution.filter({ $0.count > 0 }).count > 1 {
                 Section("Распределение оценок") {
                     distributionCard
                 }
@@ -291,20 +291,7 @@ struct SubjectDetailView: View {
             if margin < 0.005 { return "Достигнут порог пятёрки" }
             return "Выше порога пятёрки на \(GradeCalculator.formatAverage(margin))"
         }
-        let target = thresholds.suggestedTarget(from: avg)
-        let targetGrade = thresholds.roundedGrade(for: target)
-        let needed = GradeCalculator.countNeeded(
-            currentMarks: summary.evaluatedMarks,
-            addingGrade: 5,
-            workWeight: 1.0,
-            targetAverage: target,
-            useWeights: useWeights
-        )
-        let diff = max(0, target - avg)
-        if let needed, needed > 0 {
-            return "До «\(targetGrade)» (\(GradeCalculator.formatAverage(target))): +\(GradeCalculator.formatAverage(diff)) · нужно \(needed) пят."
-        }
-        return "Порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive)) · \(useWeights ? "с весом" : "без веса")"
+        return useWeights ? "Средний балл с учётом веса работ" : "Средний балл без учёта веса работ"
     }
 
     // MARK: - Interactive Apple Stocks Chart
@@ -373,12 +360,6 @@ struct SubjectDetailView: View {
             .frame(height: 152)
             .accessibilityLabel("График среднего балла по предмету \(summary.subjectName)")
 
-            HStack {
-                Spacer()
-                Text("Порог «5» · \(GradeCalculator.formatAverage(thresholds.minForFive))")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.green)
-            }
         }
     }
 
@@ -404,7 +385,7 @@ struct SubjectDetailView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Цель «\(targetGrade)» (\(GradeCalculator.formatAverage(target)))", systemImage: "target")
+                Text("До «\(targetGrade)» · порог \(GradeCalculator.formatAverage(target))")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(GradeColorPalette.color(forGrade: targetGrade))
                 Spacer()
@@ -413,9 +394,10 @@ struct SubjectDetailView: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 12) {
-                planMetricPill(title: "Обычных «5» (×1)", count: regularNeed)
-                if useWeights {
+            let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                planMetricPill(title: useWeights && controlNeed != regularNeed ? "Обычных «5» (×1)" : "Нужно пятёрок", count: regularNeed)
+                if useWeights && controlNeed != regularNeed {
                     planMetricPill(title: "Контрольных «5» (×1,5)", count: controlNeed)
                 }
             }
@@ -428,7 +410,7 @@ struct SubjectDetailView: View {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             Text(count.map { $0 == 0 ? "Готово" : "\($0) шт." } ?? "> 25")
                 .font(.subheadline.monospacedDigit().bold())
                 .foregroundStyle(.primary)

@@ -6,12 +6,15 @@ struct SchoolWeekPicker: View {
     let vm: AppViewModel
     let selection: CalendarDay
     var highlightsWholeWeek = false
+    var homeworkShortcut: CalendarDay? = nil
     var onCalendar: (() -> Void)? = nil
     let select: (CalendarDay) -> Void
 
-    private var monthTitle: String {
-        let month = DiaryDates.moscowCalendar.standaloneMonthSymbols[selection.month - 1].capitalized
-        return selection.year == vm.today.year ? month : "\(month) \(selection.year)"
+    private var dateTitle: String {
+        if selection.year == vm.today.year { return selection.ruShortDateTitle }
+        let month = DiaryDates.moscowCalendar.shortMonthSymbols[selection.month - 1]
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return "\(selection.day) \(month) \(selection.year)"
     }
 
     private var weekSpanLabel: String {
@@ -47,7 +50,7 @@ struct SchoolWeekPicker: View {
                 if let onCalendar {
                     Button(action: onCalendar) {
                         HStack(spacing: 5) {
-                            Text(highlightsWholeWeek ? weekSpanLabel : monthTitle)
+                            Text(highlightsWholeWeek ? weekSpanLabel : dateTitle)
                                 .foregroundStyle(.primary)
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
@@ -57,28 +60,23 @@ struct SchoolWeekPicker: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(monthTitle), \(weekSpanLabel)")
+                    .accessibilityLabel(highlightsWholeWeek ? weekSpanLabel : "\(selection.ruWeekdayName), \(dateTitle)")
                     .accessibilityHint("Выбрать дату в календаре")
                     .accessibilityIdentifier("diary.calendar")
                 } else {
-                    Text(monthTitle)
+                    Text(dateTitle)
                         .foregroundStyle(.primary)
                 }
 
                 Spacer(minLength: 4)
 
                 if showTodayButton {
-                    Button { choose(vm.today) } label: {
-                        Text(highlightsWholeWeek ? "Эта неделя" : "Сегодня")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.accentColor.opacity(0.11), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
+                    shortcut(highlightsWholeWeek ? "Эта неделя" : "Сегодня", to: vm.today)
+                } else if let due = homeworkShortcut, range.contains(due), !highlightsWholeWeek {
+                    let name = due == vm.today.addingDays(1) ? "На завтра" : "На \(due.ruWeekdayShort.lowercased()), \(due.day)"
+                    shortcut(name, to: due)
+                        .accessibilityLabel("Задания на \(due.ruShortDateTitle)")
+                        .accessibilityIdentifier("diary.prepare")
                 }
 
                 HStack(spacing: 2) {
@@ -99,13 +97,26 @@ struct SchoolWeekPicker: View {
                     .padding(.horizontal, 10)
             }
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, highlightsWholeWeek ? 0 : 6)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
+    private func shortcut(_ title: String, to day: CalendarDay) -> some View {
+        Button { choose(day) } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
+    }
+
     private func weekButton(_ delta: Int) -> some View {
-        let target = selection.addingDays(delta)
-        let enabled = vm.selectableDates.contains(target)
+        let requested = selection.addingDays(delta)
+        let range = vm.selectableDates
+        let target = min(range.upperBound, max(requested, range.lowerBound))
+        let enabled = target.weekStart == requested.weekStart
         return Button { choose(target) } label: {
             Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
                 .font(.caption.weight(.semibold))
@@ -258,5 +269,41 @@ private struct DayLabel: View, Equatable {
                 .frame(width: 28, height: 24)
         }
         .frame(maxWidth: .infinity, minHeight: 54)
+    }
+}
+
+struct SchoolDateSheet: View {
+    let bounds: ClosedRange<CalendarDay>
+    let select: (CalendarDay) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var date: Date
+
+    init(selection: CalendarDay, bounds: ClosedRange<CalendarDay>, select: @escaping (CalendarDay) -> Void) {
+        self.bounds = bounds
+        self.select = select
+        _date = State(initialValue: selection.toDate())
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DatePicker("Выберите дату", selection: $date,
+                           in: bounds.lowerBound.toDate(hour: 0)...bounds.upperBound.toDate(hour: 23, minute: 59),
+                           displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .environment(\.calendar, DiaryDates.moscowCalendar)
+                    .environment(\.timeZone, DiaryDates.moscowTimeZone)
+                    .padding(.horizontal)
+            }
+            .navigationTitle("Календарь")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { select(CalendarDay(date: date)); dismiss() }
+                }
+            }
+        }
+        .adaptiveSheetChrome(detents: [.height(456), .large])
     }
 }

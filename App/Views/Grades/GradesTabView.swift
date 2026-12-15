@@ -10,9 +10,7 @@ private enum GradesSortOrder: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Apple Health + Apple Stocks-inspired Grades overview with circular GPA ring,
-/// smart near-threshold insights, sorting, inline sparklines, swipe actions,
-/// and native push navigation into SubjectDetailView.
+/// One row per subject. A reachable grade target is shown in that row.
 struct GradesTabView: View {
     let vm: AppViewModel
     var embedInNavigationStack: Bool = true
@@ -22,6 +20,7 @@ struct GradesTabView: View {
     @State private var searchText = ""
     @State private var sortOrder: GradesSortOrder = .alphabetical
     @Namespace private var periodNamespace
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
 
@@ -57,28 +56,17 @@ struct GradesTabView: View {
         return sortedSubjects.filter { $0.subjectName.localizedCaseInsensitiveContains(q) }
     }
 
-    /// Subjects within 0.25 points below the next grade boundary (e.g. 4.35–4.59 for a 4.60 school).
-    private var nearThresholdInsights: [(summary: SubjectGradesSummary, targetGrade: Int, neededFives: Int)] {
-        let useW = vm.preferences.isUsedWeight
-        var out: [(SubjectGradesSummary, Int, Int)] = []
-        for s in vm.subjectGrades {
-            guard !s.evaluatedMarks.isEmpty,
-                  let avg = s.displayedAverage(useWeights: useW),
-                  avg + 1e-6 < thresholds.minForFive else { continue }
-            let target = thresholds.suggestedTarget(from: avg)
-            let gap = target - avg
-            guard gap > 0.001 && gap <= 0.28 else { continue }
-            if let needed = GradeCalculator.countNeeded(
-                currentMarks: s.evaluatedMarks,
-                addingGrade: 5,
-                workWeight: 1.0,
-                targetAverage: target,
-                useWeights: useW
-            ), needed > 0 && needed <= 3 {
-                out.append((s, thresholds.roundedGrade(for: target), needed))
-            }
-        }
-        return out.sorted { $0.2 < $1.2 }.prefix(2).map { $0 }
+    private func nearThresholdInsights(for subject: SubjectGradesSummary) -> String? {
+        let weighted = vm.preferences.isUsedWeight
+        guard vm.selectedGradeMode != .finalGrades,
+              let average = subject.displayedAverage(useWeights: weighted), average < thresholds.minForFive else { return nil }
+        let target = thresholds.suggestedTarget(from: average)
+        guard target - average <= 0.28,
+              let count = GradeCalculator.countNeeded(currentMarks: subject.evaluatedMarks,
+                  addingGrade: 5, workWeight: 1, targetAverage: target, useWeights: weighted),
+              (1...3).contains(count) else { return nil }
+        let work = count == 1 ? "1 пятёрка" : "\(count) пятёрки"
+        return "До «\(thresholds.roundedGrade(for: target))» — \(work)"
     }
 
     private var overallAverage: Double? {
@@ -105,9 +93,7 @@ struct GradesTabView: View {
     }
 
     private var gradesContent: some View {
-        @Bindable var prefs = vm.preferences
-
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             periodRibbon
             gradesList
         }
@@ -123,12 +109,6 @@ struct GradesTabView: View {
                             Text(order.rawValue).tag(order)
                         }
                     }
-
-                    Divider()
-
-                    Toggle("Учитывать вес оценок", isOn: $prefs.isUsedWeight)
-
-                    GradeThresholdPicker(cutoff: $prefs.gradeRoundingCutoff)
 
                     Divider()
 
@@ -155,7 +135,7 @@ struct GradesTabView: View {
         .sheet(item: $calculatorSubject) { subject in
             GradeCalculatorSheet(
                 subject: subject,
-                useWeights: prefs.isUsedWeight,
+                useWeights: vm.preferences.isUsedWeight,
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
@@ -164,7 +144,7 @@ struct GradesTabView: View {
         .sheet(item: $correctionSubject) { subject in
             GradeCorrectionSheet(
                 subject: subject,
-                useWeights: prefs.isUsedWeight,
+                useWeights: vm.preferences.isUsedWeight,
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
@@ -270,7 +250,6 @@ struct GradesTabView: View {
     // MARK: - Apple Health + Stocks List
 
     private var gradesList: some View {
-        let insights = searchText.isEmpty ? nearThresholdInsights : []
         let subjects = filteredSubjects
         return Group {
             if vm.isLoadingMarks && vm.subjectGrades.isEmpty {
@@ -297,44 +276,11 @@ struct GradesTabView: View {
                     if let error = vm.marksError { Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.secondary) }
                     if searchText.isEmpty, let overall = overallAverage {
                         Section {
-                            appleHealthHeroCard(overall: overall)
+                            gradeSummary(overall: overall)
                         }
                     }
 
-                    if !insights.isEmpty {
-                        Section("Рядом с порогом") {
-                            ForEach(insights, id: \.summary.id) { item in
-                                NavigationLink {
-                                    SubjectDetailView(summary: item.summary, vm: vm)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        SubjectIconBadge(subjectName: item.summary.subjectName, size: 32)
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.summary.subjectName)
-                                                .font(.subheadline.weight(.semibold))
-                                                .lineLimit(1)
-                                            Text("До «\(item.targetGrade)» — \(item.neededFives == 1 ? "1 пятёрка" : "\(item.neededFives) пятёрки")")
-                                                .font(.caption)
-                                                .foregroundStyle(.orange)
-                                        }
-
-                                        Spacer(minLength: 6)
-
-                                        let avg = item.summary.displayedAverage(useWeights: vm.preferences.isUsedWeight)
-                                        Text(GradeCalculator.formatAverage(avg))
-                                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                                            .monospacedDigit()
-                                            .foregroundStyle(GradeColorPalette.color(for: avg, thresholds: thresholds))
-                                            .fixedSize()
-                                    }
-                                    .padding(.vertical, 2)
-                                }
-                            }
-                        }
-                    }
-
-                    Section("Предметы") {
+                    Section {
                         ForEach(subjects) { summary in
                             NavigationLink {
                                 SubjectDetailView(summary: summary, vm: vm)
@@ -343,7 +289,8 @@ struct GradesTabView: View {
                                     summary: summary,
                                     useWeights: vm.preferences.isUsedWeight,
                                     highlightMarks: vm.preferences.highlightMarks,
-                                    thresholds: thresholds
+                                    thresholds: thresholds,
+                                    hint: nearThresholdInsights(for: summary)
                                 )
                             }
                             .accessibilityIdentifier("grades.subject.\(summary.subjectName)")
@@ -382,6 +329,7 @@ struct GradesTabView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .listSectionSpacing(14)
                 .contentMargins(.top, 8, for: .scrollContent)
                 .adaptiveSoftScrollEdge(.vertical)
                 .refreshable {
@@ -397,72 +345,40 @@ struct GradesTabView: View {
 
     // MARK: - Apple Health Circular GPA Hero Card
 
-    private func appleHealthHeroCard(overall: Double) -> some View {
-        let ringColor = GradeColorPalette.color(for: overall, thresholds: thresholds)
-        let progress = min(1.0, max(0.0, overall / 5.0))
-        let rounded = thresholds.roundedGrade(for: overall)
-
-        return HStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .stroke(ringColor.opacity(0.16), lineWidth: 8)
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(ringColor.gradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.spring(duration: 0.55), value: progress)
-
-                VStack(spacing: 0) {
-                    Text(GradeCalculator.formatAverage(overall))
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(ringColor)
-                    Text("→ \(rounded)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 74, height: 74)
-
-            VStack(alignment: .leading, spacing: 8) {
+    private func gradeSummary(overall: Double) -> some View {
+        let count = vm.subjectGrades.filter { !$0.evaluatedMarks.isEmpty }.count
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return VStack(alignment: .leading, spacing: 12) {
+            layout {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Средний балл")
-                        .font(.headline)
+                    Text("Средний балл").font(.headline)
                     Text(vm.preferences.isUsedWeight ? "С учётом веса работ" : "Без учёта веса работ")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("На «5»")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("\(fivesSubjectCount) из \(vm.subjectGrades.filter { !$0.evaluatedMarks.isEmpty }.count)")
-                            .font(.subheadline.monospacedDigit().bold())
-                            .contentTransition(.numericText())
-                            .foregroundStyle(Color(red: 0.12, green: 0.65, blue: 0.34))
-                    }
-
-                    Divider()
-                        .frame(height: 24)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Порог «5»")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(GradeCalculator.formatAverage(thresholds.minForFive))
-                            .font(.subheadline.monospacedDigit().bold())
-                            .contentTransition(.numericText())
-                            .foregroundStyle(Color.accentColor)
-                            .accessibilityIdentifier("grades.threshold")
-                    }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(GradeCalculator.formatAverage(overall))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            Divider()
+            layout {
+                Text("На «5» — \(fivesSubjectCount) из \(count)")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    Text("Порог «5»").foregroundStyle(.secondary)
+                    Text(GradeCalculator.formatAverage(thresholds.minForFive))
+                        .fontWeight(.semibold)
+                        .contentTransition(.numericText())
+                        .accessibilityIdentifier("grades.threshold")
                 }
             }
-            Spacer(minLength: 0)
+            .font(.subheadline.monospacedDigit())
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
     }
 }
 
@@ -474,6 +390,7 @@ private struct SubjectStocksRow: View {
     let useWeights: Bool
     let highlightMarks: Bool
     let thresholds: GradeThresholds
+    let hint: String?
 
     private var avg: Double? {
         summary.displayedAverage(useWeights: useWeights)
@@ -486,36 +403,41 @@ private struct SubjectStocksRow: View {
     var body: some View {
         let color = GradeColorPalette.color(for: avg, thresholds: thresholds)
         let recent = Array(summary.evaluatedMarks.prefix(typeSize.isAccessibilitySize ? 3 : 5))
-        let points = typeSize >= .xxLarge ? [] : trend
+        let points = typeSize >= .xLarge || hint != nil ? [] : trend
         let minVal = points.map(\.runningAverage).min() ?? 2.0
         let maxVal = points.map(\.runningAverage).max() ?? 5.0
         let baseline = max(1.0, minVal - 0.35)
         let ceiling = min(5.15, max(baseline + 0.55, maxVal + 0.12))
 
         HStack(spacing: 10) {
-            SubjectIconBadge(subjectName: summary.subjectName, size: 32)
+            if !typeSize.isAccessibilitySize { SubjectIconBadge(subjectName: summary.subjectName, size: 32) }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.subjectName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
 
-                HStack(spacing: 5) {
-                    if recent.isEmpty {
-                        Text("Нет оценок")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        ForEach(recent) { mark in
-                            Text("\(mark.numericValue)")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(highlightMarks ? GradeColorPalette.color(forGrade: mark.numericValue) : .secondary)
-                        }
-                        if summary.evaluatedMarks.count > recent.count {
-                            Text("+\(summary.evaluatedMarks.count - recent.count)")
-                                .font(.caption2.monospacedDigit())
+                if let hint {
+                    Text(hint).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 5) {
+                        if recent.isEmpty {
+                            Text("Нет оценок")
+                                .font(.caption2)
                                 .foregroundStyle(.tertiary)
+                        } else {
+                            ForEach(recent) { mark in
+                                Text("\(mark.numericValue)")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundStyle(highlightMarks ? GradeColorPalette.color(forGrade: mark.numericValue) : .secondary)
+                            }
+                            if summary.evaluatedMarks.count > recent.count {
+                                Text("+\(summary.evaluatedMarks.count - recent.count)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
                     }
                 }
@@ -563,15 +485,15 @@ private struct SubjectStocksRow: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(GradeCalculator.formatAverage(avg))
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .font(.system(.body, design: .rounded, weight: .bold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .foregroundStyle(color)
                     .fixedSize()
 
-                if let avg {
+                if let avg, hint == nil {
                     Text("→ \(thresholds.roundedGrade(for: avg))")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(color)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)

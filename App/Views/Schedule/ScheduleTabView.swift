@@ -7,7 +7,6 @@ struct ScheduleTabView: View {
 
     @State private var detail: LessonDetailSheetContext?
     @State private var showCalendar = false
-    @State private var pickerDate = Date()
     @Namespace private var lessons
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -26,34 +25,21 @@ struct ScheduleTabView: View {
 
     private var scheduleContent: some View {
         VStack(spacing: 0) {
-            SchoolWeekPicker(vm: vm, selection: date, onCalendar: {
-                pickerDate = date.toDate()
-                showCalendar = true
-            }, select: select)
+            SchoolWeekPicker(vm: vm, selection: date, onCalendar: { showCalendar = true }, select: select)
             DiaryLoadStatus(vm: vm, day: date)
 
             let liveToday = date == vm.today ? vm.liveLesson : nil
             let nowMinutes = moscowMinutes(from: vm.bellTime)
             let currentSlots = self.currentSlots
-            ScrollView {
+            let liveIndex = currentSlots.firstIndex {
+                $0.number == liveToday?.lesson?.number && $0.startMinutes == liveToday?.lesson?.startMinutes
+            }
+            ScrollViewReader { reader in
+                ScrollView {
                     LazyVStack(spacing: 0) {
-                        if let live = liveToday, live.phase != .finished {
-                            flightyLiveHeroCard(live)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 6)
-                                .padding(.bottom, 14)
-                        }
-
-                        dayHeaderBar
-                            .padding(.horizontal, 18)
-                            .padding(.top, (liveToday != nil && liveToday?.phase != .finished) ? 2 : 8)
-                            .padding(.bottom, 10)
-
                         if currentSlots.isEmpty, vm.calendar?.days[date] != nil {
                             ContentUnavailableView {
                                 Label("Уроков нет", systemImage: "calendar")
-                            } description: {
-                                Text("На \(date.ruShortDateTitle) расписание пустое")
                             } actions: {
                                 if let next = vm.nextSchoolDay(after: date) {
                                     Button("К \(next.ruShortDateTitle)") { select(next) }.adaptiveGlassButton()
@@ -66,7 +52,6 @@ struct ScheduleTabView: View {
 
                             ForEach(Array(currentSlots.enumerated()), id: \.offset) { idx, slot in
                                 let effectiveEnd = slot.effectiveEnd
-                                let isLive = isTodayTab && slot.startMinutes <= nowMinutes && nowMinutes < effectiveEnd
                                 let isPast = isTodayTab && nowMinutes >= effectiveEnd
                                 let isLast = idx == currentSlots.count - 1
                                 let nextBreakMinutes: Int? = {
@@ -75,7 +60,8 @@ struct ScheduleTabView: View {
                                     return (5...60).contains(gap) ? gap : nil
                                 }()
 
-                                lessonRow(slot, isLive: isLive, isPast: isPast, isLast: isLast)
+                                lessonRow(slot, live: idx == liveIndex ? liveToday : nil, isPast: isPast, isLast: isLast)
+                                    .id(idx)
                                     .padding(.horizontal, 16)
                                     .scrollTransition(.interactive, axis: .vertical) { content, phase in
                                         content
@@ -106,9 +92,11 @@ struct ScheduleTabView: View {
                             select(date.addingDays(dx < 0 ? 1 : -1))
                         }
                 )
-                .refreshable {
-                    await vm.refreshAll(forceNetwork: true)
+                .refreshable { await vm.refreshAll(forceNetwork: true) }
+                .onAppear {
+                    if let liveIndex, liveIndex > 2 { reader.scrollTo(liveIndex, anchor: .center) }
                 }
+            }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Уроки")
@@ -118,39 +106,14 @@ struct ScheduleTabView: View {
                 .adaptiveSheetChrome(detents: target.detents(for: typeSize))
                 .adaptiveZoomSheetTransition(sourceID: target.id, in: lessons)
         }
-        .sheet(isPresented: $showCalendar) { calendarSheet }
+        .sheet(isPresented: $showCalendar) {
+            SchoolDateSheet(selection: date, bounds: vm.selectableDates, select: select)
+        }
         .toolbar {
             if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm, tab: .schedule)
             }
         }
-    }
-
-    private var calendarSheet: some View {
-        let bounds = vm.selectableDates
-        return NavigationStack {
-            ScrollView {
-                DatePicker("Выберите дату", selection: $pickerDate,
-                           in: bounds.lowerBound.toDate(hour: 0)...bounds.upperBound.toDate(hour: 23, minute: 59),
-                           displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .environment(\.calendar, DiaryDates.moscowCalendar)
-                    .environment(\.timeZone, DiaryDates.moscowTimeZone)
-                    .padding(.horizontal)
-            }
-            .navigationTitle("Календарь")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { showCalendar = false } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") {
-                        showCalendar = false
-                        select(CalendarDay(date: pickerDate))
-                    }
-                }
-            }
-        }
-        .adaptiveSheetChrome(detents: [.height(456), .large])
     }
 
     private func select(_ day: CalendarDay) {
@@ -161,119 +124,18 @@ struct ScheduleTabView: View {
         Task { await vm.ensureWeek(day) }
     }
 
-    private func lessonRow(_ slot: ScheduleSlot, isLive: Bool, isPast: Bool, isLast: Bool) -> some View {
+    private func lessonRow(_ slot: ScheduleSlot, live: LiveLessonState?, isPast: Bool, isLast: Bool) -> some View {
         let card = vm.calendar?.days[date]?.items.first { $0.normalizedSubject == slot.normName && $0.order == slot.number }
             ?? HomeworkDayCard(subject: slot.subjectName, subjectId: slot.subjectId, tasks: [], order: slot.number, issuedDate: nil, isPlaceholder: true)
         let context = LessonDetailSheetContext(card: card, sectionDate: date, startTime: slot.startTimeLabel, endTime: slot.endTimeLabel)
-        return Button {
+        return StructuredScheduleRow(slot: slot, live: live, isPast: isPast, isLast: isLast,
+                                     activityActive: vm.liveActivity.isActive, open: {
             vm.haptics.trigger(.tap)
             detail = context
-        } label: {
-            StructuredScheduleRow(slot: slot, isLive: isLive, isPast: isPast, isLast: isLast)
-        }
-        .buttonStyle(.plain)
+        }, toggleActivity: {
+            Task { await vm.toggleLiveLessonActivity() }
+        })
         .adaptiveZoomTransitionSource(context.id, in: lessons)
-    }
-
-    private var dayHeaderBar: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("\(date.ruWeekdayName), \(date.ruShortDateTitle)")
-                .font(.title3.bold())
-            if !currentSlots.isEmpty {
-                let firstStart = currentSlots.first?.startTimeLabel ?? ""
-                let lastEnd = currentSlots.last?.endTimeLabel ?? ""
-                let span = (!firstStart.isEmpty && !lastEnd.isEmpty) ? " · \(firstStart)–\(lastEnd)" : ""
-                Text("Уроков: \(currentSlots.count)\(span)")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - Flighty-Style Live Status Hero Card
-
-    private func flightyLiveHeroCard(_ live: LiveLessonState) -> some View {
-        let isRunning = live.phase == .inProgress
-        let statusColor: Color = isRunning ? .green : Color.accentColor
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "circle.fill")
-                    .font(.system(size: 8))
-                    .foregroundStyle(statusColor)
-                    .symbolEffect(.pulse, isActive: isRunning)
-
-                if let lesson = live.lesson {
-                    Text(isRunning ? "СЕЙЧАС · УРОК \(lesson.number)" : "ДАЛЕЕ · УРОК \(lesson.number)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .tracking(0.6)
-                        .foregroundStyle(statusColor)
-                }
-
-                Spacer()
-
-                if let start = live.startDate, let end = live.endDate, end > start {
-                    Text(timerInterval: start...end, countsDown: true)
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .frame(width: 100, alignment: .trailing)
-                        .foregroundStyle(statusColor)
-                }
-            }
-
-            if let lesson = live.lesson {
-                HStack(spacing: 12) {
-                    SubjectIconBadge(subjectName: lesson.subjectName, size: 42)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(lesson.subjectName)
-                            .font(.title3.bold())
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-
-                        Text("\(lesson.startTimeLabel)–\(lesson.endTimeLabel)")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        if let next = live.nextLesson {
-                            Text("Затем \(next.subjectName) в \(next.startTimeLabel)")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-
-            if isRunning,
-               let start = live.startDate,
-               let end = live.endDate,
-               end > start {
-                ProgressView(timerInterval: start...end, countsDown: false) {
-                    EmptyView()
-                } currentValueLabel: {
-                    EmptyView()
-                }
-                .tint(.green)
-            }
-
-            Button {
-                Task { await vm.toggleLiveLessonActivity() }
-            } label: {
-                Label(
-                    vm.liveActivity.isActive ? "Убрать с экрана блокировки" : "Вывести на экран блокировки",
-                    systemImage: vm.liveActivity.isActive ? "stop.circle.fill" : "iphone.gen3.radiowaves.left.and.right"
-                )
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-            }
-            .adaptiveGlassButton(prominent: true)
-            .controlSize(.regular)
-        }
-        .padding(16)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(statusColor.opacity(0.24), lineWidth: 1)
-        }
     }
 
     private func moscowMinutes(from date: Date) -> Int {
@@ -286,88 +148,83 @@ struct ScheduleTabView: View {
 
 private struct StructuredScheduleRow: View {
     let slot: ScheduleSlot
-    let isLive: Bool
+    let live: LiveLessonState?
     let isPast: Bool
     let isLast: Bool
+    let activityActive: Bool
+    let open: () -> Void
+    let toggleActivity: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var durationMinutes: Int {
-        slot.effectiveEnd - slot.startMinutes
-    }
+    private var statusColor: Color { live?.phase == .inProgress ? .green : .accentColor }
 
     var body: some View {
-        let vis = SubjectVisuals.visual(for: slot.subjectName)
-
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(slot.startTimeLabel ?? "\(slot.number) ур.")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(isLive ? Color.green : (isPast ? Color(.tertiaryLabel) : Color.primary))
-
-                if let endLabel = slot.endTimeLabel, !endLabel.isEmpty {
-                    Text(endLabel)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+        let duration = slot.effectiveEnd - slot.startMinutes
+        let number = slot.number > 0 ? "Урок \(slot.number)" : "Урок"
+        let subtitle = duration == 45 ? number : "\(number) · \(duration) мин"
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(slot.startTimeLabel ?? "—")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isPast ? .secondary : .primary)
+                if let end = slot.endTimeLabel, !end.isEmpty {
+                    Text(end).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 42, alignment: .trailing)
+            .monospacedDigit()
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .frame(minWidth: 48, alignment: .trailing)
             .padding(.top, 14)
 
-            Circle()
-                .fill(isLive ? Color.green : (isPast ? Color.secondary.opacity(0.32) : vis.color))
-                .frame(width: isLive ? 9 : 7.5, height: isLive ? 9 : 7.5)
-                .frame(width: 10)
-                .padding(.top, 23)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 10) {
-                    SubjectIconBadge(subjectName: slot.subjectName, size: 32)
-                        .opacity(isPast ? 0.55 : 1.0)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(slot.subjectName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isPast ? .secondary : .primary)
-                            .lineLimit(2)
-
-                        let lessonLabel = slot.number > 0 ? "Урок \(slot.number)" : "Урок"
-                        Text(durationMinutes == 45 ? lessonLabel : "\(lessonLabel) · \(durationMinutes) мин")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                Button(action: open) {
+                    HStack(spacing: 10) {
+                        if !typeSize.isAccessibilitySize {
+                            SubjectIconBadge(subjectName: slot.subjectName, size: 34)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(slot.subjectName)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(isPast ? .secondary : .primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
                     }
-
-                    Spacer(minLength: 6)
-
-                    if isLive {
-                        Text("Сейчас")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.green.opacity(0.12), in: Capsule())
+                    .frame(minHeight: 44)
+                    .multilineTextAlignment(.leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("schedule.lesson.\(slot.number)")
+                if let live, let start = live.startDate, let end = live.endDate, start < end {
+                    let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                                                    : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        Text(live.phase == .inProgress ? "До звонка" : "До начала")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text(timerInterval: start...end, countsDown: true)
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .accessibilityIdentifier("schedule.countdown")
                     }
+                    Button(action: toggleActivity) {
+                        Label(activityActive ? "Убрать с экрана" : "На экран блокировки",
+                              systemImage: activityActive ? "stop.circle" : "iphone")
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                    }
+                    .adaptiveGlassButton()
+                    .accessibilityLabel(activityActive ? "Убрать с экрана блокировки" : "Вывести на экран блокировки")
                 }
             }
-            .padding(13)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
             .overlay {
-                if isLive {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.green.opacity(0.35), lineWidth: 1)
-                }
+                if live != nil { RoundedRectangle(cornerRadius: 18).strokeBorder(statusColor.opacity(0.5), lineWidth: 1.5) }
             }
-            .padding(.bottom, 6)
-        }
-        .background(alignment: .leading) {
-            if !isLast {
-                Rectangle()
-                    .fill(Color.secondary.opacity(0.16))
-                    .frame(width: 1.5)
-                    .padding(.top, 31)
-                    .padding(.leading, 56.25)
-            }
+            .padding(.bottom, isLast ? 0 : 8)
         }
     }
 }
@@ -377,39 +234,12 @@ private struct StructuredScheduleRow: View {
 private struct BreakTimelinePill: View {
     let minutes: Int
 
-    private var isLongBreak: Bool { minutes >= 15 }
-
     var body: some View {
-        HStack(spacing: 10) {
-            Color.clear
-                .frame(width: 42, height: 1)
-
-            Rectangle()
-                .fill(Color.secondary.opacity(0.16))
-                .frame(width: 1.5, height: isLongBreak ? 26 : 16)
-                .frame(width: 10)
-
-            if isLongBreak {
-                HStack(spacing: 5) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.orange)
-
-                    Text("Большая перемена · \(minutes) мин")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(Color.orange.opacity(0.10), in: Capsule())
-            } else {
-                Text("\(minutes) мин")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-            }
-
-            Spacer()
-        }
-        .padding(.bottom, isLongBreak ? 6 : 4)
+        Text("Перемена · \(minutes) мин")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 60)
+            .padding(.bottom, 8)
     }
 }

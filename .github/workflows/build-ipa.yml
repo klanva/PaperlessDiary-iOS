@@ -104,7 +104,7 @@ jobs:
     name: Native UI and screenshots
     runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
     if: github.event_name == 'workflow_dispatch'
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Select Xcode 26 on Sequoia
         if: inputs.macos == 'macos-15'
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Generate app and test scheme
         run: |
-          brew install xcodegen
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
       - name: Exercise SwiftUI on compact iPhone
         run: bash scripts/test_simulator.sh

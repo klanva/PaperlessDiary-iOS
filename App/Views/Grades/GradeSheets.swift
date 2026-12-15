@@ -441,12 +441,14 @@ private struct GradeForecastHeroRow: View {
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(GradeCalculator.formatAverage(baseAvg))
-                        .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "arrow.right")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    if GradeCalculator.formatAverage(baseAvg) != GradeCalculator.formatAverage(projectedAvg) {
+                        Text(GradeCalculator.formatAverage(baseAvg))
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "arrow.right")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                     Text(GradeCalculator.formatAverage(projectedAvg))
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .monospacedDigit()

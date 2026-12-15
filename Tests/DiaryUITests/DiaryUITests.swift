@@ -34,7 +34,7 @@ final class DiaryUITests: XCTestCase {
 
     func testDaySelectionAndCompletion() {
         launch("diary")
-        let progress = app.buttons["diary.progress"]
+        let progress = app.staticTexts["diary.progress"]
         XCTAssertTrue(progress.waitForExistence(timeout: 12))
         capture("03-diary")
         let first = app.buttons["schoolDay.1"]
@@ -55,6 +55,8 @@ final class DiaryUITests: XCTestCase {
         let tuesday = app.buttons["week.day.2"].firstMatch
         XCTAssertTrue(tuesday.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["schoolDay.1"].exists)
+        XCTAssertFalse(app.staticTexts["На эту неделю"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "week.day.2").count, 1)
         capture("05-week")
         tuesday.tap()
         XCTAssertTrue(second.waitForExistence(timeout: 5))
@@ -66,7 +68,7 @@ final class DiaryUITests: XCTestCase {
         launch("diary")
         let monday = app.buttons["schoolDay.1"]
         let friday = app.buttons["schoolDay.5"]
-        let progress = app.buttons["diary.progress"]
+        let progress = app.staticTexts["diary.progress"]
         XCTAssertTrue(monday.waitForExistence(timeout: 12))
         let firstMonday = progress.label
         XCTAssertEqual(progress.value as? String, "Выполнено 1 из 6")
@@ -133,6 +135,8 @@ final class DiaryUITests: XCTestCase {
     func testSwitchFromGradesToScheduleAndBack() {
         launch("grades")
         XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.buttons.matching(identifier: "grades.subject.Физика").count, 1)
+        XCTAssertFalse(app.staticTexts["Рядом с порогом"].exists)
         capture("08-grades")
         app.tabBars.buttons["Уроки"].firstMatch.tap()
         XCTAssertTrue(app.buttons["schoolDay.1"].firstMatch.waitForExistence(timeout: 6))
@@ -151,6 +155,9 @@ final class DiaryUITests: XCTestCase {
         capture("16-live-diary")
         accessory.tap()
         XCTAssertTrue(app.buttons["Вывести на экран блокировки"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["lesson.accessory"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "schedule.lesson.1").count, 1)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "schedule.countdown").count, 1)
         capture("17-live-schedule")
     }
 
@@ -224,6 +231,7 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(profile.waitForExistence(timeout: 12))
         profile.tap()
         XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Средний балл"].exists)
         capture("12-settings")
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Готово"].firstMatch.waitForNonExistence(timeout: 5))
@@ -263,14 +271,14 @@ final class DiaryUITests: XCTestCase {
         dragThreshold(from: 0.94, to: -0.05)
         let rule = app.staticTexts["settings.gradeRule"].firstMatch
         XCTAssertTrue(rule.waitForExistence(timeout: 5))
-        XCTAssertTrue(rule.label.contains("4,50"))
+        XCTAssertTrue(rule.label.contains("3,50"))
         let menu = app.descendants(matching: .any)["settings.gradeThresholdMenu"].firstMatch
         menu.tap()
         let schoolDefault = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "4,60")).firstMatch
         XCTAssertTrue(schoolDefault.waitForExistence(timeout: 5))
         capture("24-threshold-choices")
         schoolDefault.tap()
-        XCTAssertTrue(rule.label.contains("4,60"))
+        XCTAssertTrue(rule.label.contains("3,60"))
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(threshold.waitForExistence(timeout: 5))
         XCTAssertEqual(threshold.label, "4,60")

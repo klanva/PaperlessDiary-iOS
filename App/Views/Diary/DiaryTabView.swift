@@ -6,7 +6,6 @@ struct DiaryTabView: View {
     var embedInNavigationStack = true
     @State private var detail: LessonDetailSheetContext?
     @State private var showCalendar = false
-    @State private var pickerDate = Date()
     @Namespace private var morph
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -23,16 +22,15 @@ struct DiaryTabView: View {
         @Bindable var bindableVM = vm
         @Bindable var prefs = vm.preferences
         let isWeek = vm.diaryViewMode == .week
+        let canPrepare = !isWeek && date == vm.today && vm.calendar?.days[date]?.items.isEmpty == false
 
         return VStack(spacing: 0) {
             SchoolWeekPicker(
                 vm: vm,
                 selection: date,
                 highlightsWholeWeek: isWeek,
-                onCalendar: {
-                    pickerDate = date.toDate()
-                    showCalendar = true
-                },
+                homeworkShortcut: canPrepare ? vm.preparationDay : nil,
+                onCalendar: { showCalendar = true },
                 select: { picked in
                     select(picked, switchToDay: false)
                 }
@@ -63,8 +61,10 @@ struct DiaryTabView: View {
 
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("ДЗ на \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") {
-                        select(vm.preparationDay, switchToDay: true)
+                    if isWeek || (date != vm.today && date != vm.preparationDay) {
+                        Button("ДЗ на \(vm.preparationDay.ruShortDateTitle)", systemImage: "calendar") {
+                            select(vm.preparationDay, switchToDay: true)
+                        }
                     }
                     if !isWeek {
                         Button("Звонки на этот день", systemImage: "clock") {
@@ -105,34 +105,9 @@ struct DiaryTabView: View {
                 .adaptiveSheetChrome(detents: target.detents(for: typeSize))
                 .adaptiveZoomSheetTransition(sourceID: target.id, in: morph)
         }
-        .sheet(isPresented: $showCalendar) { calendarSheet }
-    }
-
-    private var calendarSheet: some View {
-        let bounds = vm.selectableDates
-        return NavigationStack {
-            ScrollView {
-                DatePicker("Выберите дату", selection: $pickerDate,
-                           in: bounds.lowerBound.toDate(hour: 0)...bounds.upperBound.toDate(hour: 23, minute: 59),
-                           displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .environment(\.calendar, DiaryDates.moscowCalendar)
-                    .environment(\.timeZone, DiaryDates.moscowTimeZone)
-                    .padding(.horizontal)
-            }
-            .navigationTitle("Календарь")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { showCalendar = false } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") {
-                        showCalendar = false
-                        select(CalendarDay(date: pickerDate), switchToDay: true)
-                    }
-                }
-            }
+        .sheet(isPresented: $showCalendar) {
+            SchoolDateSheet(selection: date, bounds: vm.selectableDates) { select($0, switchToDay: true) }
         }
-        .adaptiveSheetChrome(detents: [.height(456), .large])
     }
 
     private var timeline: some View {
@@ -153,21 +128,14 @@ struct DiaryTabView: View {
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                if let summary {
-                    dayProgressBar(summary: summary)
-                } else if section != nil && !cards.isEmpty {
-                    Text("\(date.ruWeekdayName), \(date.ruShortDateTitle)")
-                        .font(.title3.bold())
-                        .padding(.leading, 4)
-                        .padding(.vertical, 6)
+                if let summary, !cards.isEmpty {
+                    dayProgress(summary)
                 }
 
                 if section != nil && cards.isEmpty {
                     let hidden = section?.items.isEmpty == false
                     ContentUnavailableView {
                         Label(hidden ? (summary == nil ? "ДЗ нет" : "Всё выполнено") : "Уроков нет", systemImage: hidden ? "checkmark.circle" : "sun.max")
-                    } description: {
-                        Text("\(date.ruWeekdayName), \(date.ruShortDateTitle)")
                     } actions: {
                         if hidden {
                             Button("Показать все уроки") {
@@ -222,47 +190,17 @@ struct DiaryTabView: View {
         })
     }
 
-    private func dayProgressBar(summary: PlannerDaySummary) -> some View {
-        let dayTitle = "\(date.ruWeekdayName), \(date.ruShortDateTitle)"
-        let allDone = summary.remainingCount == 0
-        let progress = allDone ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
-
-        return Button {
-            withAnimation(animation) { vm.diaryViewMode = .week }
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(dayTitle)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 6) {
-                        if allDone {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.green)
-                        }
-                        Text(progress)
-                            .font(.subheadline)
-                            .foregroundStyle(allDone ? .green : .secondary)
-                            .contentTransition(.numericText())
-                    }
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .multilineTextAlignment(.leading)
+    private func dayProgress(_ summary: PlannerDaySummary) -> some View {
+        let progress = summary.remainingCount == 0 ? "Все задания выполнены" : "Выполнено \(summary.completedCount) из \(summary.totalCount)"
+        return Text(progress)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .contentTransition(.numericText())
             .padding(.horizontal, 4)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(dayTitle)
-        .accessibilityValue(progress)
-        .accessibilityHint("Открыть обзор недели")
-        .accessibilityIdentifier("diary.progress")
+            .padding(.vertical, 4)
+            .accessibilityLabel("\(date.ruWeekdayName), \(date.ruShortDateTitle)")
+            .accessibilityValue(progress)
+            .accessibilityIdentifier("diary.progress")
     }
 
     private func markAll(_ summary: PlannerDaySummary, completed: Bool) {
@@ -390,16 +328,6 @@ private struct DiaryLessonRow: View {
                     }
                 }
                 .padding(.top, 4)
-            } else if allCardTasksCount > 0 && allCardTasksCompleted {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                    Text("Все задания выполнены")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 8)
             } else if let topic = card.lessonTopic {
                 Button(action: open) {
                     Text(topic)

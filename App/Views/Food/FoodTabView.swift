@@ -597,11 +597,6 @@ private struct FoodTransferSheet: View {
                         }
                     }
 
-                    if let fromAcc = fromAccount {
-                        Text("Доступно: \(formatRubles(fromAcc.balanceText)) ₽")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 }
 
                 if let err = localError ?? amountError {

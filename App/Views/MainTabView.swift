@@ -13,7 +13,7 @@ struct MainTabView: View {
     }
 
     private var showsBellPanel: Bool {
-        if #available(iOS 26.1, *), vm.activeTab == .schedule, vm.selectedDiaryDate == vm.today {
+        if (vm.activeTab == .schedule || vm.presentedTab == .schedule) && vm.selectedDiaryDate == vm.today {
             return false
         }
         return vm.preferences.showLiveLessonAccessory

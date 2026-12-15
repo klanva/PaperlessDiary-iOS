@@ -18,7 +18,18 @@ for runtime in sorted(devices, reverse=True):
     print(phone["udid"])
     break
 else: sys.exit("No iOS 26 simulator available")')
-xcrun simctl bootstatus "$device" -b
+# Boot and compile in parallel. Keep the boot screen and compiler time out of the recording.
+xcrun simctl bootstatus "$device" -b &
+boot=$!
+build=(
+  -project PaperlessDiary.xcodeproj -scheme PaperlessDiary
+  -configuration Debug -destination "platform=iOS Simulator,id=$device"
+  -derivedDataPath "$PWD/DerivedData" -parallel-testing-enabled NO
+  -only-testing:DiaryUITests
+  CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=-
+)
+xcodebuild build-for-testing "${build[@]}"
+wait "$boot"
 python3 -c 'import time; print(time.time())' > Screenshots/recording-start.txt
 xcrun simctl io "$device" recordVideo --codec=h264 "$PWD/Screenshots/interactions.mp4" &
 recorder=$!
@@ -28,11 +39,8 @@ stop_recording() {
 }
 trap stop_recording EXIT
 status=0
-xcodebuild test -project PaperlessDiary.xcodeproj -scheme PaperlessDiary \
-  -configuration Debug -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath "$PWD/DerivedData" -resultBundlePath "$PWD/DiaryUI.xcresult" \
-  -parallel-testing-enabled NO -only-testing:DiaryUITests \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
+xcodebuild test-without-building "${build[@]}" \
+  -resultBundlePath "$PWD/DiaryUI.xcresult" \
   | tee "$RUNNER_TEMP/ui-test.log" || status=$?
 stop_recording
 trap - EXIT

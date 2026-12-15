@@ -13,3 +13,4 @@ Payload/
 *.p12
 *.mobileprovision
 xcuserdata/
+*.har

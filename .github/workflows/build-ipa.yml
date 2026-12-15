@@ -13,10 +13,19 @@ on:
           - macos-26
           - macos-15
           - macos-26-intel
+      target:
+        description: Build both products or rerun only the missing job
+        type: choice
+        default: both
+        options:
+          - both
+          - ipa
+          - simulator
 
 jobs:
   build:
     name: Build PaperlessDiary (.ipa)
+    if: github.event_name != 'workflow_dispatch' || inputs.target != 'simulator'
     runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
 
     steps:
@@ -34,11 +43,8 @@ jobs:
       - name: Run DiaryCore unit tests
         run: swift test
 
-      - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: bash scripts/generate_project.sh
 
       - name: Build unsigned Release app + widgets (arm64 iphoneos)
         run: |
@@ -106,7 +112,7 @@ jobs:
   simulator:
     name: Native UI and screenshots
     runs-on: ${{ inputs.macos == 'macos-26-intel' && 'macos-26-intel' || inputs.macos == 'macos-15' && 'macos-15' || 'macos-26' }}
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.target != 'ipa'
     timeout-minutes: 55
     steps:
       - name: Select Xcode 26 on Sequoia
@@ -114,9 +120,7 @@ jobs:
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
       - name: Generate app and test scheme
-        run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-          xcodegen generate
+        run: bash scripts/generate_project.sh
       - name: Exercise SwiftUI on compact iPhone
         run: bash scripts/test_simulator.sh
       - name: Upload simulator screenshots

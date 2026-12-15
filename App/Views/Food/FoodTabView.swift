@@ -241,7 +241,7 @@ struct FoodTabView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
-                            .frame(minHeight: 44)
+                            .frame(minHeight: 46)
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)

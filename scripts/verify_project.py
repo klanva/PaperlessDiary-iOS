@@ -263,9 +263,17 @@ def audit_platform_and_hig() -> list[str]:
     ci_path = os.path.join(ROOT, ".github", "workflows", "build-ipa.yml")
     with open(ci_path, "r", encoding="utf-8") as f:
         ci_txt = f.read()
-    for token in ("runs-on: ${{ inputs.macos", "default: macos-26", "|| 'macos-26' }}", "swift test", "xcodegen generate", "DerivedData"):
+    for token in ("runs-on: ${{ inputs.macos", "default: macos-26", "|| 'macos-26' }}", "swift test", "bash scripts/generate_project.sh", "scripts/verify_ipa.py", "DerivedData"):
         if token not in ci_txt:
             errs.append(f".github/workflows/build-ipa.yml: missing '{token}'")
+
+    with open(os.path.join(ROOT, "scripts", "generate_project.sh"), encoding="utf-8") as f:
+        generator = f.read()
+    for token in ("xcodegen.artifactbundle.zip", "shasum -a 256 -c", '"$binary" generate'):
+        if token not in generator:
+            errs.append(f"scripts/generate_project.sh: missing '{token}'")
+    if ci_txt.count("bash scripts/generate_project.sh") != 2:
+        errs.append("Use the same project generator for the release and simulator jobs")
 
     intents_path = os.path.join(ROOT, "App", "System", "DiaryAppIntents.swift")
     with open(intents_path, "r", encoding="utf-8") as f:

@@ -70,8 +70,7 @@ struct SubjectDetailView: View {
         let displayedAvg = activePoint?.runningAverage ?? currentAverage
         let accent = GradeColorPalette.color(for: displayedAvg, thresholds: thresholds)
 
-        List {
-            // Section 1: Apple Stocks Hero + Interactive Scrubbing Chart + Action Bar
+        return List {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
                     heroHeader(displayedAvg: displayedAvg, accent: accent, activePoint: activePoint)

@@ -254,14 +254,18 @@ private struct DiaryLessonRow: View {
         let order = (1...98).contains(card.order) ? "Урок \(card.order)" : "Задание"
         return Group {
             if let start = target.startTime {
-                let span = start + (target.endTime.map { "\u{2060}–\u{2060}" + $0 } ?? "")
-                ViewThatFits(in: .horizontal) {
-                    Text("\(order) · \(span)").fixedSize()
+                let span = start + (target.endTime.map { "–" + $0 } ?? "")
+                if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(order)
                         Text(start + (target.endTime.map { " – " + $0 } ?? ""))
-                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("\(order) · \(span)")
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else { Text(order) }
         }

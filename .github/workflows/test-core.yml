@@ -2,7 +2,7 @@ name: DiaryCore and Swift syntax
 on:
   push:
     branches: ['diary/**']
-    paths: ['**/*.swift', '**/*.plist', '**/*.entitlements', 'scripts/**', 'project.yml', '.github/workflows/test-core.yml']
+    paths: ['**/*.swift', '**/*.plist', '**/*.entitlements', 'scripts/**', 'project.yml', '.github/workflows/*.yml']
 
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
         run: |
           python3 scripts/verify_project.py
           bash -n scripts/test_simulator.sh
+          bash -n scripts/generate_project.sh
       - name: Parse app, widgets and simulator tests
         run: |
           swift --version

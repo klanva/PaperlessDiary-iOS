@@ -13,10 +13,12 @@ struct MainTabView: View {
     }
 
     private var showsBellPanel: Bool {
-        if (vm.activeTab == .schedule || vm.presentedTab == .schedule) && vm.selectedDiaryDate == vm.today {
-            return false
+        guard vm.preferences.showLiveLessonAccessory else { return false }
+        switch vm.presentedTab ?? vm.activeTab {
+        case .schedule: return false
+        case .diary: return vm.diaryViewMode == .day && vm.selectedDiaryDate == vm.today
+        case .grades, .food: return true
         }
-        return vm.preferences.showLiveLessonAccessory
     }
 
     var body: some View {
@@ -31,7 +33,7 @@ struct MainTabView: View {
             }
         }
         .adaptiveTabBarMinimize()
-        .adaptiveLessonBottomAccessory(isEnabled: showsBellPanel && live != nil) {
+        .adaptiveLessonBottomAccessory(isEnabled: showsBellPanel && live?.showsAccessory == true) {
             if let live {
                 LiveLessonAccessoryView(live: live) { vm.openTab(.schedule, date: vm.today) }
             }

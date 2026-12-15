@@ -152,7 +152,7 @@ struct MoreAndSettingsView: View {
 
                 Section("Возможности системы") {
                     Toggle(isOn: $prefs.showLiveLessonAccessory) {
-                        Label("Живая панель урока внизу", systemImage: "dock.rectangle")
+                        Label("Таймер урока", systemImage: "dock.rectangle")
                     }
 
                     if vm.liveActivity.isActive && vm.liveLesson == nil {

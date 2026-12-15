@@ -522,23 +522,20 @@ private struct LiveLessonAccessoryContent: View {
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(live.phase == .inProgress
-                                 ? "Идёт \(lesson.number) урок · \(lesson.subjectName)"
-                                 : "Скоро \(lesson.number) урок · \(lesson.subjectName)")
+                            Text(lesson.subjectName)
                                 .font(.caption.weight(.semibold))
                                 .lineLimit(1)
                                 .foregroundStyle(.primary)
 
-                            if let next = live.nextLesson, live.phase == .inProgress {
-                                Text("Дальше: \(next.subjectName) (\(next.startTimeLabel))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            } else {
-                                Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                            ViewThatFits(in: .horizontal) {
+                                if let next = live.nextLesson, live.phase == .inProgress {
+                                    Text("Далее · \(next.subjectName) в \(next.startTimeLabel)").fixedSize()
+                                }
+                                Text(live.phase == .inProgress ? "До звонка" : "До начала")
                             }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                         }
 
                         Spacer(minLength: 6)
@@ -547,7 +544,7 @@ private struct LiveLessonAccessoryContent: View {
                             Text(timerInterval: start...end, countsDown: true)
                                 .font(.subheadline.monospacedDigit().weight(.bold))
                                 .frame(width: 78, alignment: .trailing)
-                                .foregroundStyle(live.phase == .inProgress ? Color.green : Color.accentColor)
+                                .foregroundStyle(live.phase == .inProgress ? GradeColorPalette.color(forGrade: 5) : Color.accentColor)
                         }
                     }
                 }

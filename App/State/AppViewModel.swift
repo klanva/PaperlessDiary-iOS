@@ -136,7 +136,7 @@ public final class AppViewModel {
         let now = Date()
         bellTime = now
         let slots = latestSnapshot?.forDay(CalendarDay(date: now))?.todayLessons ?? []
-        for boundary in SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: now).dropFirst() {
+        for boundary in SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: now, includeAccessory: true).dropFirst() {
             do { try await Task.sleep(for: .seconds(max(0, boundary.timeIntervalSinceNow))) }
             catch { return }
             guard !Task.isCancelled else { return }
@@ -519,6 +519,9 @@ public final class AppViewModel {
                           range: range, educationId: id, transfer: transfer)
         }.value
         guard projectionID == request, selectedStudent?.educationId == id else { return }
+        let completed = preferences.completedKeys(for: id)
+        let upgraded = result.migratingCompletions(completed)
+        if completed != upgraded { preferences.plannerCompletedMap[id] = upgraded }
         calendar = result
         publishSystemSnapshot(reindexSpotlight: true)
     }

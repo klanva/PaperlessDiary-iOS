@@ -147,7 +147,12 @@ struct LessonDetailSheet: View {
                     Text("Домашнее задание")
                 } footer: {
                     if !card.isPlaceholder, let issued = card.issuedDate, vm.preferences.isTransferHwEnabled, issued != context.sectionDate {
-                        Text("Задано на уроке \(issued.ruShortDateTitle)")
+                        let dates = Set(card.sourceDates).sorted()
+                        if dates.count > 1 {
+                            Text("Задано на уроках " + dates.map(\.ruShortDateTitle).joined(separator: ", "))
+                        } else {
+                            Text("Задано на уроке \(issued.ruShortDateTitle)")
+                        }
                     }
                 }
                 .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(0.92))

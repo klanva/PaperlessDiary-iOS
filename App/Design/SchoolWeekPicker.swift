@@ -17,6 +17,13 @@ struct SchoolWeekPicker: View {
         return "\(selection.day) \(month) \(selection.year)"
     }
 
+    private var monthTitle: String {
+        let months = DiaryDates.moscowCalendar.standaloneMonthSymbols
+        let month = months[selection.month - 1].capitalized
+        if selection.year == vm.today.year { return month }
+        return "\(month) \(selection.year)"
+    }
+
     private var weekSpanLabel: String {
         let week = selection.week
         guard let first = week.first, let last = week.last else { return "" }
@@ -34,14 +41,6 @@ struct SchoolWeekPicker: View {
 
     var body: some View {
         let range = vm.selectableDates
-        let completed = vm.selectedStudent.map { vm.preferences.completedKeys(for: $0.educationId) } ?? []
-        let days = selection.week.map { day in
-            let plan = vm.calendar?.plan[day]
-            let count = plan?.tasks.lazy.filter { !completed.contains($0.id) }.count
-            return WeekDay(date: day, today: day == vm.today, enabled: range.contains(day),
-                           remaining: count, total: plan?.totalCount ?? 0,
-                           label: day.ruWeekdayShort, spokenDate: "\(day.ruWeekdayName), \(day.ruShortDateTitle)")
-        }
         let showTodayButton = highlightsWholeWeek
             ? selection.weekStart != vm.today.weekStart
             : selection != vm.today
@@ -50,13 +49,13 @@ struct SchoolWeekPicker: View {
                 if let onCalendar {
                     Button(action: onCalendar) {
                         HStack(spacing: 5) {
-                            Text(highlightsWholeWeek ? weekSpanLabel : dateTitle)
+                            Text(highlightsWholeWeek ? weekSpanLabel : monthTitle)
                                 .foregroundStyle(.primary)
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
-                        .frame(minHeight: 40)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -64,7 +63,7 @@ struct SchoolWeekPicker: View {
                     .accessibilityHint("Выбрать дату в календаре")
                     .accessibilityIdentifier("diary.calendar")
                 } else {
-                    Text(dateTitle)
+                    Text(monthTitle)
                         .foregroundStyle(.primary)
                 }
 
@@ -91,6 +90,10 @@ struct SchoolWeekPicker: View {
             .padding(.trailing, 10)
 
             if !highlightsWholeWeek {
+                let days = selection.week.map { day in
+                    WeekDay(date: day, today: day == vm.today, enabled: range.contains(day),
+                            label: day.ruWeekdayShort, spokenDate: "\(day.ruWeekdayName), \(day.ruShortDateTitle)")
+                }
                 WeekLens(days: days, selection: selection, theme: vm.preferences.accentTheme,
                          select: select, haptics: vm.haptics)
                     .frame(height: 58)
@@ -140,8 +143,6 @@ private struct WeekDay: Equatable {
     let date: CalendarDay
     let today: Bool
     let enabled: Bool
-    let remaining: Int?
-    let total: Int
     let label: String
     let spokenDate: String
 }
@@ -213,7 +214,6 @@ private struct WeekLens: View {
     }
 
     private func dayButton(_ day: WeekDay, index: Int) -> some View {
-        let detail = day.remaining.map { "Выполнено \(day.total - $0) из \(day.total)" } ?? "Без заданий"
         return Button {
             guard day.date != selection, position == nil else { return }
             haptics.trigger(.navigation)
@@ -225,7 +225,6 @@ private struct WeekLens: View {
         .buttonStyle(.plain)
         .disabled(!day.enabled)
         .accessibilityLabel("\(day.today ? "Сегодня, " : "")\(day.spokenDate)")
-        .accessibilityValue(detail)
         .accessibilityAddTraits(day.date == selection ? .isSelected : [])
         .accessibilityIdentifier("schoolDay.\(index + 1)")
     }

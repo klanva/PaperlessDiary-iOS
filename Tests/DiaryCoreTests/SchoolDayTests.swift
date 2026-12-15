@@ -31,6 +31,70 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertEqual(revised.slots(on: monday.addingDays(9)).first?.subjectName, "Алгебра")
     }
 
+    func testTaskFollowsIssueAcrossTransferSwitchAndLessonReplacement() throws {
+        func diary(_ lessons: [HomeworkLessonDTO], transfer: Bool, pupil: Int = 1) -> DiaryCalendar {
+            DiaryCalendar(lessons: lessons, timetable: [], periods: [], range: monday...monday.addingDays(8),
+                          educationId: pupil, transfer: transfer)
+        }
+        let issued = lesson(0, tasks: ["№ 45"])
+        let source = diary([issued, lesson(1)], transfer: false)
+        let first = try XCTUnwrap(source.plan[monday]?.tasks.first)
+        let onTuesday = diary([issued, lesson(1)], transfer: true)
+        let onWednesday = diary([issued, lesson(1, "История"), lesson(2)], transfer: true)
+        XCTAssertEqual(onTuesday.plan[monday.addingDays(1)]?.tasks.first?.id, first.id)
+        XCTAssertEqual(onWednesday.plan[monday.addingDays(2)]?.tasks.first?.id, first.id)
+        XCTAssertEqual(onWednesday.summary(on: monday.addingDays(2), completed: [first.id])?.remainingCount, 0)
+        XCTAssertNotEqual(diary([issued, lesson(1)], transfer: false, pupil: 2).plan[monday]?.tasks.first?.id, first.id)
+        let changed = diary([lesson(0, tasks: ["№ 46"]), lesson(1)], transfer: false)
+        XCTAssertNotEqual(changed.plan[monday]?.tasks.first?.id, first.id)
+    }
+
+    func testLegacyDueKeysMigrateOnceWithoutCompletingTheNextIdenticalExercise() throws {
+        let dates = [lesson(0, tasks: ["Читать"]), lesson(1, tasks: ["Читать"]), lesson(2)]
+        let diary = DiaryCalendar(lessons: dates, timetable: [], periods: [],
+                                  range: monday...monday.addingDays(4), educationId: 7, transfer: true)
+        let first = try XCTUnwrap(diary.plan[monday.addingDays(1)]?.tasks.first)
+        let second = try XCTUnwrap(diary.plan[monday.addingDays(2)]?.tasks.first)
+        XCTAssertNotEqual(first.id, second.id)
+        let old = PlannerEngine.taskKey(educationId: 7, date: first.dueDate, subject: "Алгебра", text: "Читать", files: [])
+        let migrated = diary.migratingCompletions([old, "outside-range"])
+        XCTAssertEqual(migrated, [first.id, "outside-range"])
+        XCTAssertEqual(diary.migratingCompletions(migrated), migrated)
+        XCTAssertEqual(diary.summary(on: second.dueDate, completed: migrated)?.remainingCount, 1)
+        XCTAssertEqual(diary.migratingCompletions(migrated.subtracting([first.id])), ["outside-range"])
+    }
+
+    func testReorderedAttachmentsDoNotDuplicateAnAssignment() throws {
+        let a = AttachmentFileDTO(fileName: "1.pdf", uuid: "a")
+        let b = AttachmentFileDTO(fileName: "2.pdf", uuid: "b")
+        func diary(_ files: [AttachmentFileDTO]) -> DiaryCalendar {
+            let lesson = HomeworkLessonDTO(number: 1, datetimeFrom: monday.ruShortString + " 09:00:00",
+                subjectName: "Физика", tasks: [HomeworkTaskDTO(files: files), HomeworkTaskDTO(files: [b, a])])
+            return DiaryCalendar(lessons: [lesson], timetable: [], periods: [],
+                                 range: monday...monday, educationId: 1, transfer: false)
+        }
+        let first = try XCTUnwrap(diary([a, b]).plan[monday])
+        XCTAssertEqual(first.totalCount, 1)
+        XCTAssertEqual(first.tasks.first?.id, diary([b, a]).plan[monday]?.tasks.first?.id)
+    }
+
+    func testCompactTimerAppearsAtTheBellWindowAndHidesAtEnd() {
+        let slots = [SharedLessonSlot(number: 1, subjectName: "История", startMinutes: 540,
+                                      endMinutes: 585, startTimeLabel: "09:00", endTimeLabel: "09:45")]
+        func visible(_ h: Int, _ m: Int) -> Bool {
+            SharedDiarySnapshotStore.computeLiveLesson(from: slots, now: monday.toDate(hour: h, minute: m)).showsAccessory
+        }
+        let early = monday.toDate(hour: 1, minute: 0)
+        let dates = SharedDiarySnapshotStore.bellBoundaryDates(from: slots, now: early, includeAccessory: true)
+        XCTAssertTrue(dates.contains(monday.toDate(hour: 8, minute: 45)))
+        XCTAssertFalse(visible(1, 0))
+        XCTAssertFalse(visible(8, 44))
+        XCTAssertTrue(visible(8, 45))
+        XCTAssertTrue(visible(9, 0))
+        XCTAssertTrue(visible(9, 44))
+        XCTAssertFalse(visible(9, 45))
+    }
+
     func testHolidayAndShortLesson() throws {
         let holiday = PeriodItemDTO(identity: IdentityDTO(id: 12), name: "Каникулы", dateFrom: "08.12.2026", dateTo: "13.12.2026")
         let slot = TimetableItem(number: 3, datetimeFrom: "09.12.2026 10:35:00", datetimeTo: "09.12.2026 11:20:00", subjectId: 4, subjectName: "Алгебра")

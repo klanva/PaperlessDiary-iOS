@@ -51,6 +51,20 @@ public struct DiaryCalendar: Sendable {
         return fallback ?? candidate
     }
 
+    /// Consume each exact legacy key once, preserving completions outside the loaded date range.
+    /// Keeping both keys would silently re-check a task after the user unchecks it.
+    public func migratingCompletions(_ completed: Set<String>) -> Set<String> {
+        guard completed.contains(where: { !$0.hasPrefix("issued-") }) else { return completed }
+        var migrated = completed
+        for day in plan.values {
+            for task in day.tasks {
+                guard let legacy = task.legacyDueKey, migrated.remove(legacy) != nil else { continue }
+                migrated.insert(task.id)
+            }
+        }
+        return migrated
+    }
+
     public func summary(on date: CalendarDay, completed: Set<String>) -> PlannerDaySummary? {
         plan[date]?.marking(completed)
     }

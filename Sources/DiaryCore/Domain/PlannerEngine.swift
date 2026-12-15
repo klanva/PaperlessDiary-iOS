@@ -26,6 +26,7 @@ public struct PlannerTaskItem: Identifiable, Hashable, Sendable {
     public let files: [AttachmentFileDTO]
     public let lessonOrder: Int
     public let isCompleted: Bool
+    let legacyDueKey: String?
 
     public init(
         id: String,
@@ -36,7 +37,8 @@ public struct PlannerTaskItem: Identifiable, Hashable, Sendable {
         urls: [URL],
         files: [AttachmentFileDTO],
         lessonOrder: Int,
-        isCompleted: Bool
+        isCompleted: Bool,
+        legacyDueKey: String? = nil
     ) {
         self.id = id
         self.dueDate = dueDate
@@ -47,6 +49,7 @@ public struct PlannerTaskItem: Identifiable, Hashable, Sendable {
         self.files = files
         self.lessonOrder = lessonOrder
         self.isCompleted = isCompleted
+        self.legacyDueKey = legacyDueKey
     }
 }
 
@@ -91,7 +94,8 @@ public struct PlannerDaySummary: Identifiable, Hashable, Sendable {
         let updated = tasks.map { item in
             PlannerTaskItem(id: item.id, dueDate: date, subject: item.subject, text: item.text,
                             displayText: item.displayText, urls: item.urls, files: item.files,
-                            lessonOrder: item.lessonOrder, isCompleted: completed.contains(item.id))
+                            lessonOrder: item.lessonOrder, isCompleted: completed.contains(item.id),
+                            legacyDueKey: item.legacyDueKey)
         }
         return Self(date: date, tasks: updated, totalCount: updated.count,
                     remainingCount: updated.lazy.filter { !$0.isCompleted }.count)
@@ -122,7 +126,7 @@ public enum PlannerEngine {
             var dayTasks: [PlannerTaskItem] = []
             var seen: Set<String> = []
             for card in section.items where !card.isPlaceholder {
-                for task in card.tasks {
+                for (offset, task) in card.tasks.enumerated() {
                     let raw = HomeworkTextFormatter.fixGluedURLs(
                         task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     )
@@ -132,15 +136,18 @@ public enum PlannerEngine {
 
                     let effectiveText = hasText ? raw : "См. вложения"
                     let urls = HomeworkTextFormatter.extractURLs(from: raw)
-                    let key = taskKey(
-                        educationId: educationId,
-                        date: section.date,
-                        subject: card.subject,
-                        text: effectiveText,
-                        files: files
-                    )
+                    // Due dates can change with the timetable and with the user's view preference.
+                    // Keep the original day in a distinct namespace to avoid matching last week's repeated exercise.
+                    let issued = card.sourceDates.indices.contains(offset) ? card.sourceDates[offset] : card.issuedDate
+                    let oldKey = taskKey(educationId: educationId, date: section.date, subject: card.subject,
+                                         text: effectiveText, files: files)
+                    let key = issued.map { source in
+                        let orderedFiles = files.sorted { ($0.uuid ?? $0.fileName ?? "") < ($1.uuid ?? $1.fileName ?? "") }
+                        return "issued-" + taskKey(educationId: educationId, date: source, subject: card.subject,
+                                                  text: effectiveText, files: orderedFiles)
+                    } ?? oldKey
                     guard seen.insert(key).inserted else { continue }
-                    let completed = completedKeys.contains(key)
+                    let completed = completedKeys.contains(key) || completedKeys.contains(oldKey)
                     dayTasks.append(PlannerTaskItem(
                         id: key,
                         dueDate: section.date,
@@ -150,7 +157,8 @@ public enum PlannerEngine {
                         urls: urls,
                         files: files,
                         lessonOrder: card.order,
-                        isCompleted: completed
+                        isCompleted: completed,
+                        legacyDueKey: issued == nil ? nil : oldKey
                     ))
                 }
             }

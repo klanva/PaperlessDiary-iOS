@@ -64,33 +64,38 @@ struct DiaryWeekOverviewView: View {
 
     private func dayRow(_ day: CalendarDay, summary: PlannerDaySummary?) -> some View {
         let remaining = summary?.remainingCount ?? 0
-        let date = "\(day == vm.today ? "Сегодня" : day.ruWeekdayName), \(day.day)"
+        let date = "\(day == vm.today ? "Сегодня" : day.ruWeekdayName),\u{00A0}\(day.day)"
+        let shortDate = "\(day.ruWeekdayShort),\u{00A0}\(day.day)"
         let status = summary == nil ? "Без ДЗ" : (remaining == 0 ? "Готово" : "Осталось \(remaining)")
         var seen = Set<String>()
         let subjects = (summary?.tasks ?? []).filter { !$0.isCompleted && seen.insert($0.subject).inserted }.map(\.subject)
-        let preview = subjects.prefix(2).joined(separator: ", ") + (subjects.count > 2 ? " и ещё \(subjects.count - 2)" : "")
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
         return Button {
             onSelectDay(day)
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
-                    layout {
-                        Text(date)
+                    let complete = summary != nil && remaining == 0
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(date).font(.body.weight(.semibold))
+                            dayStatus(status, complete: complete)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            ViewThatFits(in: .horizontal) {
+                                Text(date).fixedSize()
+                                Text(shortDate)
+                            }
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if summary != nil && remaining == 0 {
-                            Label(status, systemImage: "checkmark").font(.subheadline.weight(.medium))
-                        } else {
-                            Text(status).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            dayStatus(status, complete: complete).fixedSize()
                         }
                     }
-                    if !preview.isEmpty {
-                        Text(preview)
+                    if !subjects.isEmpty {
+                        subjectPreview(subjects)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     }
                 }
                 Image(systemName: "chevron.right")
@@ -115,6 +120,34 @@ struct DiaryWeekOverviewView: View {
                         vm.setAllTasksCompleted(for: summary, completed: remaining > 0, educationId: id)
                     }
                 }.tint(remaining == 0 ? .orange : .green)
+            }
+        }
+    }
+
+    @ViewBuilder private func dayStatus(_ title: String, complete: Bool) -> some View {
+        if complete {
+            Label(title, systemImage: "checkmark").font(.subheadline.weight(.medium))
+        } else {
+            Text(title).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Show whole names when possible. Keep the final count together even in narrow rows.
+    @ViewBuilder private func subjectPreview(_ subjects: [String]) -> some View {
+        let all = subjects.joined(separator: ", ")
+        if typeSize.isAccessibilitySize {
+            Text(all).fixedSize(horizontal: false, vertical: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                Text(all).fixedSize()
+                if subjects.count > 2 {
+                    Text(subjects.prefix(2).joined(separator: ", ") + " и\u{00A0}ещё\u{00A0}\(subjects.count - 2)").fixedSize()
+                }
+                if subjects.count > 1 {
+                    Text("\(subjects[0]) и\u{00A0}ещё\u{00A0}\(subjects.count - 1)").lineLimit(2)
+                } else {
+                    Text(all).lineLimit(2)
+                }
             }
         }
     }

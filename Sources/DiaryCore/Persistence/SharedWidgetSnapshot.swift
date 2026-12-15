@@ -179,6 +179,18 @@ public struct LiveLessonState: Equatable, Sendable {
     public let endDate: Date?
     public let progress: Double
 
+    /// A timetable remains useful all day. A floating countdown is useful only close to the bell.
+    public static let accessoryLeadTime: TimeInterval = 15 * 60
+
+    public var showsAccessory: Bool {
+        guard lesson != nil, let startDate, let endDate, endDate > startDate else { return false }
+        switch phase {
+        case .inProgress: return true
+        case .upcoming: return endDate.timeIntervalSince(startDate) <= Self.accessoryLeadTime
+        case .finished: return false
+        }
+    }
+
     public init(
         phase: Phase,
         lesson: SharedLessonSlot?,
@@ -320,7 +332,8 @@ public enum SharedDiarySnapshotStore {
     public static func bellBoundaryDates(
         from slots: [SharedLessonSlot],
         now: Date = Date(),
-        calendar: Calendar = DiaryDates.moscowCalendar
+        calendar: Calendar = DiaryDates.moscowCalendar,
+        includeAccessory: Bool = false
     ) -> [Date] {
         var dates: [Date] = [now]
         let day = CalendarDay(date: now, calendar: calendar)
@@ -328,6 +341,10 @@ public enum SharedDiarySnapshotStore {
             if slot.startMinutes > 0 {
                 let startDt = day.toDate(hour: slot.startMinutes / 60, minute: slot.startMinutes % 60, calendar: calendar)
                 if startDt > now { dates.append(startDt) }
+                if includeAccessory {
+                    let lead = startDt.addingTimeInterval(-LiveLessonState.accessoryLeadTime)
+                    if lead > now { dates.append(lead) }
+                }
             }
             let effectiveEnd = slot.endMinutes > slot.startMinutes ? slot.endMinutes : (slot.startMinutes + 45)
             if effectiveEnd > 0 {

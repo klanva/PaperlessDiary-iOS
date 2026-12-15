@@ -10,6 +10,8 @@ public struct HomeworkDayCard: Identifiable, Hashable, Sendable {
     public let lessonTopic: String?
     public let order: Int
     public let issuedDate: CalendarDay?
+    /// Index-aligned with tasks, even if several missed lessons contribute to one deadline.
+    public let sourceDates: [CalendarDay]
     public let isPlaceholder: Bool
 
     public init(
@@ -20,7 +22,8 @@ public struct HomeworkDayCard: Identifiable, Hashable, Sendable {
         lessonTopic: String? = nil,
         order: Int,
         issuedDate: CalendarDay?,
-        isPlaceholder: Bool = false
+        isPlaceholder: Bool = false,
+        sourceDates: [CalendarDay] = []
     ) {
         self.subject = subject
         self.subjectId = subjectId
@@ -30,6 +33,7 @@ public struct HomeworkDayCard: Identifiable, Hashable, Sendable {
         self.lessonTopic = lessonTopic
         self.order = order
         self.issuedDate = issuedDate
+        self.sourceDates = sourceDates
         self.isPlaceholder = isPlaceholder
     }
 }
@@ -213,8 +217,7 @@ public enum HomeworkTransferEngine {
     private struct CardAccumulator {
         let displaySubject: String
         let subjectId: Int?
-        var tasks: [HomeworkTaskDTO] = []
-        var latestIssuedDate: CalendarDay?
+        var tasks: [(task: HomeworkTaskDTO, issued: CalendarDay)] = []
 
         init(_ name: String, _ id: Int) {
             displaySubject = name.isEmpty ? "#\(id)" : name
@@ -510,8 +513,7 @@ public enum HomeworkTransferEngine {
             let id = slot?.subjectId ?? subjectId
             let key = LessonKey(name, id, target.lessonNumber)
             var acc = byTargetDate[target.date]?[key] ?? CardAccumulator(name, id)
-            acc.latestIssuedDate = max(acc.latestIssuedDate ?? issuedDate, issuedDate)
-            acc.tasks.append(contentsOf: meaningful)
+            acc.tasks.append(contentsOf: meaningful.map { ($0, issuedDate) })
             byTargetDate[target.date, default: [:]][key] = acc
         }
 
@@ -527,10 +529,11 @@ public enum HomeworkTransferEngine {
             var seen: [String: Set<String>] = [:]
             let ordered = dayAccs.sorted { ($0.key.order, $0.key.subject) < ($1.key.order, $1.key.subject) }
             let cards = ordered.map { key, acc in
-                let tasks = acc.tasks.filter { seen[key.subject, default: []].insert(taskSignature($0)).inserted }
-                return HomeworkDayCard(subject: acc.displaySubject, subjectId: acc.subjectId, tasks: tasks,
+                let sources = acc.tasks.filter { seen[key.subject, default: []].insert(taskSignature($0.task)).inserted }
+                let dates = sources.map { $0.issued }
+                return HomeworkDayCard(subject: acc.displaySubject, subjectId: acc.subjectId, tasks: sources.map { $0.task },
                     estimates: estimates[cur]?[key] ?? [], lessonTopic: topics[cur]?[key], order: key.order,
-                    issuedDate: tasks.isEmpty ? nil : acc.latestIssuedDate, isPlaceholder: tasks.isEmpty)
+                    issuedDate: dates.max(), isPlaceholder: sources.isEmpty, sourceDates: dates)
             }
             sections.append(HomeworkDaySection(date: cur, items: cards))
             cur = cur.addingDays(1)
@@ -590,7 +593,7 @@ public enum HomeworkTransferEngine {
 
     private static func taskSignature(_ task: HomeworkTaskDTO) -> String {
         let text = task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let filesSig = (task.files ?? []).map { "\($0.uuid ?? ""):\($0.fileName ?? "")" }.joined(separator: "|")
+        let filesSig = (task.files ?? []).map { $0.uuid ?? $0.fileName ?? "" }.sorted().joined(separator: "|")
         return "\(text)|\(filesSig)"
     }
 }

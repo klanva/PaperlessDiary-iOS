@@ -160,7 +160,7 @@ struct DiaryLoadStatus<Content: View>: View {
 
     var body: some View {
         let dates = week ? day.week.filter { vm.selectableDates.contains($0) } : [day]
-        let availability = vm.lessonCoverage.availability(for: dates, in: vm.calendar)
+        let availability = vm.calendar?.coverage.availability(for: dates, in: vm.calendar) ?? .missing
         if availability == .missing {
             if vm.globalBannerError != nil {
                 ContentUnavailableView("Нет сохранённых данных", systemImage: "calendar")

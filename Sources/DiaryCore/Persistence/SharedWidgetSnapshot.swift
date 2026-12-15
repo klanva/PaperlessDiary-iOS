@@ -99,7 +99,8 @@ extension DiaryCalendar {
                              startMinutes: slot.startMinutes, endMinutes: slot.endMinutes,
                              startTimeLabel: slot.startTimeLabel ?? "", endTimeLabel: slot.endTimeLabel ?? "")
         }
-        let known = !tasks.isEmpty || (days[due] != nil && !schedule.slots(on: due).isEmpty)
+        // An inferred timetable alone is not evidence that there is no homework.
+        let known = !tasks.isEmpty || (days[due] != nil && coverage.contains(due) && !schedule.slots(on: due).isEmpty)
         return SharedDayPreview(day: day, lessons: lessons, due: due, tasks: tasks, homeworkAvailable: known)
     }
 }

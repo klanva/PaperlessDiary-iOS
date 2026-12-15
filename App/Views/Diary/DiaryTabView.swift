@@ -134,7 +134,7 @@ struct DiaryTabView: View {
 
                 if section != nil && cards.isEmpty {
                     let hidden = section?.items.isEmpty == false
-                    let incomplete = !vm.lessonCoverage.contains(date)
+                    let incomplete = vm.calendar?.coverage.contains(date) != true
                     let emptyTitle = incomplete ? "Данные о ДЗ недоступны" : (summary == nil ? "ДЗ нет" : "Всё выполнено")
                     ContentUnavailableView {
                         Label(hidden ? emptyTitle : "Уроков нет",

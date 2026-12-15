@@ -3,13 +3,22 @@ import Foundation
 /// A single date-specific projection shared by the diary, planner, bell schedule and widgets.
 public struct DiaryCalendar: Sendable {
     public let schedule: LessonScheduleIndex
+    public let coverage: LessonCoverage
     public let sections: [HomeworkDaySection]
     public let days: [CalendarDay: HomeworkDaySection]
     public let plan: [CalendarDay: PlannerDaySummary]
     private let nextSchoolDays: [CalendarDay: CalendarDay]
 
     public init(lessons: [HomeworkLessonDTO], timetable: [TimetableItem], periods: [PeriodItemDTO],
-                range: ClosedRange<CalendarDay>, educationId: Int, transfer: Bool) {
+                range: ClosedRange<CalendarDay>, educationId: Int, transfer: Bool,
+                coverage: LessonCoverage? = nil) {
+        if let coverage {
+            self.coverage = coverage
+        } else {
+            var full = LessonCoverage()
+            full.record(range)
+            self.coverage = full
+        }
         let index = HomeworkTransferEngine.buildLessonIndex(lessons: lessons, timetable: timetable, periods: periods)
         // Project one extra school day for the widget, even across a long holiday.
         // Leave the displayed interval alone so navigating there still requests a fresh week.

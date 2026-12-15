@@ -39,6 +39,23 @@ final class LessonCoverageTests: XCTestCase {
         XCTAssertEqual(coverage.availability(for: [], in: diary), .missing)
     }
 
+    func testWidgetsAndSiriDistinguishTimetableOnlyFromConfirmedNoHomework() {
+        let tuesday = first.addingDays(1)
+        let item = TimetableItem(number: 3, datetimeFrom: "29.12.2026 10:35:00",
+                                 datetimeTo: "29.12.2026 11:20:00", subjectId: 4, subjectName: "Алгебра")
+        func preview(_ coverage: LessonCoverage) -> SharedDayPreview {
+            DiaryCalendar(lessons: [], timetable: [item], periods: [], range: first...first.addingDays(6),
+                          educationId: 7, transfer: true, coverage: coverage).preview(for: first, completed: [])
+        }
+        var coverage = LessonCoverage()
+        coverage.record(first...first)
+        XCTAssertEqual(preview(coverage).due, tuesday)
+        XCTAssertEqual(preview(coverage).homeworkAvailable, false)
+        coverage.record(tuesday...tuesday)
+        XCTAssertEqual(preview(coverage).homeworkAvailable, true)
+        XCTAssertTrue(preview(coverage).tasks.isEmpty)
+    }
+
     @MainActor
     func testColdStartPreservesEmptyRepliesGapsAndStudentScope() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

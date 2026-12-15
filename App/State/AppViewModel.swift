@@ -573,9 +573,10 @@ public final class AppViewModel {
         let lessons = rawLessons, schedule = rawTimetable, periods = schoolPeriods
         let range = diaryRangeStart...diaryRangeEnd
         let transfer = preferences.isTransferHwEnabled
+        let coverage = lessonCoverage
         let result = await Task.detached(priority: .userInitiated) {
             DiaryCalendar(lessons: lessons, timetable: schedule, periods: periods,
-                          range: range, educationId: id, transfer: transfer)
+                          range: range, educationId: id, transfer: transfer, coverage: coverage)
         }.value
         guard projectionID == request, selectedStudent?.educationId == id else { return }
         let completed = preferences.completedKeys(for: id)

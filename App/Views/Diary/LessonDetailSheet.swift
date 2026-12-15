@@ -145,7 +145,7 @@ struct LessonDetailSheet: View {
             // Homework Tasks & Attachments
             Section {
                 if card.isPlaceholder {
-                    if vm.lessonCoverage.contains(context.sectionDate) {
+                    if vm.calendar?.coverage.contains(context.sectionDate) == true {
                         Text("Заданий нет").foregroundStyle(.secondary)
                     } else {
                         Text("Данные о ДЗ недоступны").foregroundStyle(.secondary)

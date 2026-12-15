@@ -26,7 +26,23 @@ extension AppViewModel {
             for (idx, name) in names.enumerated() {
                 let start = (live && day == today ? currentStart : 540) + 55 * idx
                 if start + 45 >= 1440 { break }
-                let work = tasks[idx].map { HomeworkTaskDTO(taskName: $0) }
+                // Keep a mix of subjects, whole-day completions and days without assignments in the UI suite.
+                let assignments: [[String]]
+                if screen == "week-cases" && day.isoWeekday == 2 {
+                    assignments = Array(repeating: [], count: names.count)
+                } else if day.isoWeekday == 1 {
+                    assignments = [["Повторить формулу корней"], [], ["§ 17", "Решить задачу 12"],
+                                   ["Подготовить сообщение"], ["№ 45", "№ 47"], []]
+                } else if day.isoWeekday == 2 && !live {
+                    assignments = [[], ["Выписать союзы", "Упр. 172"], [], ["§ 14", "Составить план"],
+                                   [], ["Прочитать рассказ", "Ответить на вопросы"]]
+                } else if day.isoWeekday == 3 && !live {
+                    assignments = [[], [], ["Построить график"], ["§ 15", "Разобрать карту"],
+                                   ["Доказать теорему", "№ 49"], ["Повторить стихотворение"]]
+                } else {
+                    assignments = tasks
+                }
+                let work = assignments[idx].map { HomeworkTaskDTO(taskName: $0) }
                 let stamp = day.ruShortString + " "
                 let mark = LessonEstimateDTO(estimateTypeName: "Работа на уроке", estimateValueCode: "5", estimateValueName: "5")
                 let lesson = HomeworkLessonDTO(number: idx + 1, datetimeFrom: stamp + DiaryDates.timeLabel(start),

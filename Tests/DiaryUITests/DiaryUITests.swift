@@ -57,6 +57,8 @@ final class DiaryUITests: XCTestCase {
         XCTAssertFalse(app.buttons["schoolDay.1"].exists)
         XCTAssertFalse(app.staticTexts["На эту неделю"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "week.day.2").count, 1)
+        XCTAssertFalse(app.buttons["lesson.accessory"].exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "week.progress").count, 1)
         capture("05-week")
         tuesday.tap()
         XCTAssertTrue(second.waitForExistence(timeout: 5))
@@ -159,6 +161,14 @@ final class DiaryUITests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "schedule.lesson.1").count, 1)
         XCTAssertEqual(app.staticTexts.matching(identifier: "schedule.countdown").count, 1)
         capture("17-live-schedule")
+        app.tabBars.buttons["Дневник"].firstMatch.tap()
+        let prepare = app.buttons["diary.prepare"].firstMatch
+        XCTAssertTrue(prepare.waitForExistence(timeout: 5))
+        prepare.tap()
+        XCTAssertTrue(prepare.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(accessory.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Сегодня"].firstMatch.waitForExistence(timeout: 5))
+        capture("30-next-school-day")
     }
 
     func testGatewayAndAlertSettings() {
@@ -189,6 +199,37 @@ final class DiaryUITests: XCTestCase {
         week.tap()
         XCTAssertTrue(app.buttons["week.day.1"].firstMatch.waitForExistence(timeout: 5))
         capture("27-week-large")
+    }
+
+    func testWeekBulkActionAndSchoolDayWithoutHomework() {
+        launch("week-cases")
+        let week = app.segmentedControls.buttons["Неделя"].firstMatch
+        XCTAssertTrue(week.waitForExistence(timeout: 12))
+        week.tap()
+        let second = app.buttons["week.day.2"].firstMatch
+        let third = app.buttons["week.day.3"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        XCTAssertTrue(third.waitForExistence(timeout: 6))
+        XCTAssertEqual(third.value as? String, "Без ДЗ")
+        second.swipeLeft()
+        let finish = app.buttons["Всё готово"].firstMatch
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        finish.tap()
+        XCTAssertTrue(finish.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(second.value as? String, "Готово")
+        capture("31-week-states")
+        second.swipeLeft()
+        let undo = app.buttons["Вернуть"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((second.value as? String)?.contains("Осталось 6") == true)
+        third.tap()
+        XCTAssertTrue(app.buttons["schoolDay.3"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["schoolDay.3"].firstMatch.isSelected)
+        XCTAssertFalse(app.staticTexts["diary.progress"].exists)
+        XCTAssertTrue(app.buttons["lesson.1"].firstMatch.exists)
+        capture("32-day-no-homework")
     }
 
     func testFoodWallet() {

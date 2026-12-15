@@ -15,11 +15,32 @@ extension AppViewModel {
         let current = educationID == second.educationId ? second : demo
         selectedStudent = current
         preferences.selectedEducationId = current.educationId
+        if screen == "no-profile" {
+            students = []
+            selectedStudent = nil
+            isAuthenticated = true
+            globalBannerError = "Школа не вернула список учеников."
+            return
+        }
+        if screen == "profile-only" {
+            globalBannerError = "Нет связи со школой. Показаны сохранённые данные."
+            isAuthenticated = true
+            return
+        }
         if screen == "offline" {
             diaryError = "Не удалось обновить задания. Проверьте подключение."
             isAuthenticated = true
             return
         }
+        if screen == "schedule-only" {
+            rawTimetable = [TimetableItem(number: 1, datetimeFrom: today.ruShortString + " 09:00:00",
+                datetimeTo: today.ruShortString + " 09:45:00", subjectId: 1, subjectName: "Алгебра")]
+            await rebuildHomeworkAndSchedule()
+            diaryError = "Не удалось обновить задания. Проверьте подключение."
+            isAuthenticated = true
+            return
+        }
+        lessonCoverage.record(diaryRangeStart...diaryRangeEnd)
         if screen == "no-lessons" {
             await rebuildHomeworkAndSchedule()
             isAuthenticated = true

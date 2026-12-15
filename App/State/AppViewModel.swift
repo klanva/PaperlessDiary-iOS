@@ -120,6 +120,9 @@ public final class AppViewModel {
     public var diaryRangeStart: CalendarDay = CalendarDay.today.addingDays(-14)
     public var diaryRangeEnd: CalendarDay = CalendarDay.today.addingDays(14)
     public var isLoadingDiary = false
+    private(set) var isRestoringDiary = false
+    var lessonCoverage = LessonCoverage()
+    var isWaitingForDiary: Bool { isRestoringDiary || isRefreshingAll || isLoadingDiary }
     public var rawLessons: [HomeworkLessonDTO] = []
     public var rawTimetable: [TimetableItem] = []
 
@@ -376,6 +379,8 @@ public final class AppViewModel {
         diaryID = UUID()
         pendingDiaryRange = nil
         fetchedLessonRange = nil
+        isRestoringDiary = false
+        lessonCoverage = LessonCoverage()
         attachmentID = UUID()
         systemSyncTask?.cancel()
         pendingSpotlightReindex = false
@@ -416,6 +421,8 @@ public final class AppViewModel {
     // MARK: - Data Loading
 
     private func loadCachedStudentsFirst() async {
+        isRestoringDiary = true
+        defer { isRestoringDiary = false }
         guard let cached = await cache.loadStudents(), !cached.isEmpty, isAuthenticated, selectedStudent == nil else { return }
         students = cached
         let savedId = preferences.selectedEducationId
@@ -450,8 +457,10 @@ public final class AppViewModel {
                     lastRefresh = Date()
                     haptics.trigger(.refreshSnap)
                 }
-            } else if selectedStudent == nil {
-                globalBannerError = "Сервер не вернул список учеников"
+            } else {
+                globalBannerError = selectedStudent == nil
+                    ? "Школа не вернула список учеников."
+                    : "Список учеников не обновился. Показаны сохранённые данные."
             }
         } catch DiaryAPIError.unauthenticated {
             guard refreshID == request else { return }
@@ -504,8 +513,13 @@ public final class AppViewModel {
         selectedStudent = profile
         preferences.selectedEducationId = id
         if changed {
+            isRestoringDiary = true
+            defer {
+                if scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) { isRestoringDiary = false }
+            }
             let saved = await cache.studentData(educationId: id)
             guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
+            lessonCoverage = saved.coverage
             rawLessons = saved.lessons
             rawTimetable = saved.schedule
             studiedSubjects = saved.subjects
@@ -523,7 +537,9 @@ public final class AppViewModel {
                     subjectGrades = GradeCalculator.groupBySubject(stored)
                 }
             }
-            if !rawLessons.isEmpty || !rawTimetable.isEmpty { await rebuildHomeworkAndSchedule() }
+            if !rawLessons.isEmpty || !rawTimetable.isEmpty || !lessonCoverage.isEmpty {
+                await rebuildHomeworkAndSchedule()
+            }
             guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
             if let route = deferredRoute {
                 deferredRoute = nil
@@ -885,7 +901,8 @@ public final class AppViewModel {
                 diaryRangeStart = range.lowerBound
                 diaryRangeEnd = range.upperBound
             }
-            await cache.saveLessons(rawLessons, educationId: profile.educationId)
+            lessonCoverage.record(range)
+            await cache.saveLessons(rawLessons, educationId: profile.educationId, coverage: lessonCoverage)
             guard request == diaryID else { return }
             await rebuildHomeworkAndSchedule()
         } catch {

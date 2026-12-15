@@ -11,17 +11,16 @@ struct LessonHistoryResult: Sendable {
         let year = DiaryDates.academicYearBounds(for: today)
         let from = CalendarDay.parse(year.from) ?? today.addingDays(-365)
         try Task.checkCancellation()
-        let lessons: [HomeworkLessonDTO]
-        var savedOnly = false
         #if targetEnvironment(simulator)
-        let preview = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil
-        #else
-        let preview = false
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil {
+            return Self(entries: LessonHistoryEntry.entries(from: cached, for: subject, through: today),
+                        savedOnly: false)
+        }
         #endif
 
-        if preview {
-            lessons = cached
-        } else if subject.id > 0 {
+        let lessons: [HomeworkLessonDTO]
+        var savedOnly = false
+        if subject.id > 0 {
             do {
                 lessons = try await api.fetchLessonsBySubject(educationId: student.educationId,
                     groupId: student.groupId, subjectId: subject.id, fromDay: from, toDay: today)
@@ -36,7 +35,7 @@ struct LessonHistoryResult: Sendable {
         }
         try Task.checkCancellation()
         let entries = LessonHistoryEntry.entries(from: lessons, for: subject, through: today)
-            .filter { preview || $0.date >= from }
+            .filter { $0.date >= from }
         return Self(entries: entries, savedOnly: savedOnly)
     }
 }

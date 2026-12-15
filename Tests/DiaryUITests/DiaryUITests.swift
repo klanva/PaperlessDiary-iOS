@@ -103,6 +103,36 @@ final class DiaryUITests: XCTestCase {
         capture("42-empty")
     }
 
+    func testProfileRecoveryAndCachedSchedule() {
+        launch("no-profile")
+        let exit = app.buttons["Выйти из аккаунта"].firstMatch
+        XCTAssertTrue(exit.waitForExistence(timeout: 12))
+        exit.tap()
+        let cancel = app.alerts.buttons["Отмена"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["Повторить"].firstMatch.waitForExistence(timeout: 5))
+        app.terminate()
+        launch("profile-only")
+        let close = app.buttons["Закрыть"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["diary.retry"].exists)
+        close.tap()
+        XCTAssertTrue(app.buttons["diary.retry"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Уроков нет"].exists)
+        app.terminate()
+        launch("schedule-only")
+        let lesson = app.buttons["lesson.1"].firstMatch
+        XCTAssertTrue(lesson.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["diary.retry"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "diary.retry").count, 1)
+        XCTAssertFalse(app.staticTexts["Уроков нет"].exists)
+        capture("43-partial")
+        lesson.tap()
+        XCTAssertTrue(app.staticTexts["Данные о ДЗ недоступны"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Заданий нет"].exists)
+    }
+
     func testNativeEntryAndCancellation() {
         launch("login")
         let login = app.buttons["Войти через Госуслуги"]

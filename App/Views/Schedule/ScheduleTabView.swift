@@ -26,9 +26,7 @@ struct ScheduleTabView: View {
     private var scheduleContent: some View {
         VStack(spacing: 0) {
             SchoolWeekPicker(vm: vm, selection: date, onCalendar: { showCalendar = true }, select: select)
-            DiaryLoadStatus(vm: vm, day: date)
-
-            if vm.calendar?.days[date] != nil {
+            DiaryLoadStatus(vm: vm, day: date, week: false) {
                 dayTimeline
             }
         }

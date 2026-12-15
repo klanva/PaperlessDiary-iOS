@@ -35,9 +35,7 @@ struct DiaryTabView: View {
                     select(picked, switchToDay: false)
                 }
             )
-            DiaryLoadStatus(vm: vm, day: date)
-
-            if vm.calendar?.days[date] != nil {
+            DiaryLoadStatus(vm: vm, day: date, week: isWeek) {
                 if isWeek {
                     DiaryWeekOverviewView(vm: vm, referenceDay: date) { picked in
                         select(picked, switchToDay: true)
@@ -136,8 +134,11 @@ struct DiaryTabView: View {
 
                 if section != nil && cards.isEmpty {
                     let hidden = section?.items.isEmpty == false
+                    let incomplete = !vm.lessonCoverage.contains(date)
+                    let emptyTitle = incomplete ? "Данные о ДЗ недоступны" : (summary == nil ? "ДЗ нет" : "Всё выполнено")
                     ContentUnavailableView {
-                        Label(hidden ? (summary == nil ? "ДЗ нет" : "Всё выполнено") : "Уроков нет", systemImage: hidden ? "checkmark.circle" : "sun.max")
+                        Label(hidden ? emptyTitle : "Уроков нет",
+                              systemImage: incomplete ? "calendar" : (hidden ? "checkmark.circle" : "sun.max"))
                     } actions: {
                         if hidden {
                             Button("Показать все уроки") {

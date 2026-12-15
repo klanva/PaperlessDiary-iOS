@@ -34,6 +34,7 @@ struct SubjectDirectoryView: View {
             }
             .accessibilityIdentifier("history.subject.\(subject.id)")
         }
+        .contentMargins(.top, 12, for: .scrollContent)
         .overlay {
             if catalog.isEmpty {
                 if vm.isRefreshingAll {
@@ -128,6 +129,7 @@ struct SubjectHistoryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 12, for: .scrollContent)
             .overlay {
                 if rows.isEmpty { ContentUnavailableView.search(text: query) }
             }

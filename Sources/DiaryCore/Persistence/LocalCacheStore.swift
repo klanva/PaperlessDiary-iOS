@@ -27,6 +27,7 @@ public actor LocalCacheStore {
 
     public struct StudentData: Sendable {
         public let lessons: [HomeworkLessonDTO]
+        public let coverage: LessonCoverage
         public let schedule: [TimetableItem]
         public let subjects: [StudiedSubject]
         public let periods: [PeriodItemDTO]
@@ -36,7 +37,9 @@ public actor LocalCacheStore {
     }
 
     public func studentData(educationId id: Int) -> StudentData {
-        StudentData(lessons: loadLessons(educationId: id) ?? [], schedule: loadTimetable(educationId: id) ?? [],
+        let diary = lessonRecord(educationId: id)
+        return StudentData(lessons: diary?.lessons ?? [], coverage: diary?.coverage ?? LessonCoverage(),
+                    schedule: loadTimetable(educationId: id) ?? [],
                     subjects: loadSubjects(educationId: id) ?? [], periods: loadPeriods(educationId: id) ?? [],
                     accounts: loadFoodAccounts(educationId: id) ?? [], sales: loadFoodSales(educationId: id) ?? [],
                     events: loadGateway(educationId: id) ?? [])
@@ -66,12 +69,27 @@ public actor LocalCacheStore {
         read([TimetableItem].self, fileName: "scope_timetable_\(educationId).json")
     }
 
-    public func saveLessons(_ lessons: [HomeworkLessonDTO], educationId: Int) {
-        write(lessons, fileName: "scope_lessons_\(educationId).json")
+    /// Store the records and their dates in one atomic write. Older installations
+    /// stored just an array. They can still show those lessons while offline.
+    private struct LessonRecord: Codable {
+        let lessons: [HomeworkLessonDTO]
+        let coverage: LessonCoverage
+    }
+
+    public func saveLessons(_ lessons: [HomeworkLessonDTO], educationId: Int,
+                            coverage: LessonCoverage = LessonCoverage()) {
+        write(LessonRecord(lessons: lessons, coverage: coverage), fileName: "scope_lessons_\(educationId).json")
     }
 
     public func loadLessons(educationId: Int) -> [HomeworkLessonDTO]? {
-        read([HomeworkLessonDTO].self, fileName: "scope_lessons_\(educationId).json")
+        lessonRecord(educationId: educationId)?.lessons
+    }
+
+    private func lessonRecord(educationId: Int) -> LessonRecord? {
+        let fileName = "scope_lessons_\(educationId).json"
+        if let record = read(LessonRecord.self, fileName: fileName) { return record }
+        guard let old = read([HomeworkLessonDTO].self, fileName: fileName) else { return nil }
+        return LessonRecord(lessons: old, coverage: LessonCoverage())
     }
 
     public func saveMarks(_ marks: [MarkItemDTO], educationId: Int, periodKey: String) {

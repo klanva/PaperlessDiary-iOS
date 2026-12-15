@@ -119,6 +119,7 @@ struct PaperlessDiaryApp: App {
 
 private struct RootContainerView: View {
     let vm: AppViewModel
+    @State private var showAccountExit = false
 
     var body: some View {
         ZStack {
@@ -149,6 +150,15 @@ private struct RootContainerView: View {
                                     if vm.needsSignIn { await vm.logout() } else { await vm.refreshAll() }
                                 }
                             }.adaptiveGlassButton(prominent: true)
+                            if !vm.needsSignIn {
+                                Button("Выйти из аккаунта", role: .destructive) { showAccountExit = true }
+                            }
+                        }
+                        .alert("Выйти из аккаунта?", isPresented: $showAccountExit) {
+                            Button("Выйти", role: .destructive) { Task { await vm.logout() } }
+                            Button("Отмена", role: .cancel) {}
+                        } message: {
+                            Text("Сохранённые данные дневника будут удалены с этого устройства.")
                         }
                     } else {
                         ProgressView("Загрузка профиля…")

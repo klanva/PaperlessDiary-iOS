@@ -67,7 +67,8 @@ struct DiaryWeekOverviewView: View {
         let remaining = summary?.remainingCount ?? 0
         let date = "\(day == vm.today ? "Сегодня" : day.ruWeekdayName),\u{00A0}\(day.day)"
         let shortDate = "\(day.ruWeekdayShort),\u{00A0}\(day.day)"
-        let status = summary == nil ? "Без ДЗ" : (remaining == 0 ? "Готово" : "Осталось \(remaining)")
+        let noWork = vm.lessonCoverage.contains(day) ? "Без ДЗ" : "ДЗ неизвестно"
+        let status = summary == nil ? noWork : (remaining == 0 ? "Готово" : "Осталось \(remaining)")
         var seen = Set<String>()
         let subjects = (summary?.tasks ?? []).filter { !$0.isCompleted && seen.insert($0.subject).inserted }.map(\.subject)
         return Button {

@@ -151,47 +151,54 @@ struct AttachmentButton: View {
 
 /// Use one recovery action. Keep usable cached rows visible while offline and
 /// avoid presenting a blank schedule as an actual day off.
-struct DiaryLoadStatus: View {
+struct DiaryLoadStatus<Content: View>: View {
     let vm: AppViewModel
     let day: CalendarDay
+    let week: Bool
+    @ViewBuilder let content: () -> Content
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let missing = vm.calendar?.days[day] == nil
-        if let message = vm.diaryError, vm.globalBannerError == nil {
-            if missing {
+        let dates = week ? day.week.filter { vm.selectableDates.contains($0) } : [day]
+        let availability = vm.lessonCoverage.availability(for: dates, in: vm.calendar)
+        if availability == .missing {
+            if vm.globalBannerError != nil {
+                ContentUnavailableView("Нет сохранённых данных", systemImage: "calendar")
+            } else if vm.isWaitingForDiary {
+                ProgressView("Загружаем дневник…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 ContentUnavailableView {
                     Label("Нет данных на эту дату", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text(message)
+                    if let message = vm.diaryError { Text(message) }
                 } actions: {
                     retry.adaptiveGlassButton(prominent: true)
                 }
-            } else {
+            }
+        } else {
+            if vm.globalBannerError == nil && (vm.diaryError != nil || (availability == .partial && !vm.isWaitingForDiary)) {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                     : AnyLayout(HStackLayout(spacing: 8))
                 layout {
-                    Label("Показаны сохранённые данные", systemImage: "wifi.exclamationmark")
+                    Label(availability == .partial ? "Данные загружены частично" : "Показаны сохранённые данные",
+                          systemImage: "wifi.exclamationmark")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     retry.buttonStyle(.bordered)
                 }
                 .font(.footnote).padding(.horizontal, 16).padding(.vertical, 4)
             }
-        } else if missing {
-            if vm.globalBannerError != nil {
-                ContentUnavailableView("Нет сохранённых данных", systemImage: "calendar")
-            } else {
-                ProgressView("Загружаем дневник…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            content()
         }
     }
 
     private var retry: some View {
         Button("Повторить") {
             Task {
-                if day < vm.diaryRangeStart || day > vm.diaryRangeEnd {
+                let first = week ? day.weekStart : day
+                let last = week ? first.addingDays(6) : day
+                if vm.selectedStudent != nil && (first < vm.diaryRangeStart || last > vm.diaryRangeEnd) {
                     await vm.ensureWeek(day)
                 } else {
                     await vm.refreshAll()
@@ -199,6 +206,6 @@ struct DiaryLoadStatus: View {
             }
         }
         .accessibilityIdentifier("diary.retry")
-        .disabled(vm.isLoadingDiary || vm.isRefreshingAll)
+        .disabled(vm.isWaitingForDiary)
     }
 }

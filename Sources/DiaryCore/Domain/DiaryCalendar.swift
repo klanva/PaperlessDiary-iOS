@@ -100,11 +100,11 @@ public struct DiaryCalendar: Sendable {
                                  with incoming: [HomeworkLessonDTO]) -> [HomeworkLessonDTO] {
         var results: [String: HomeworkLessonDTO] = [:]
         let retained = cached.filter { lesson in
-            guard let day = CalendarDay.parse(lesson.datetimeFrom) else { return false }
+            guard let day = DiaryDates.schoolDay(lesson.datetimeFrom) else { return false }
             return !range.contains(day)
         }
         for lesson in retained + incoming {
-            guard CalendarDay.parse(lesson.datetimeFrom) != nil else { continue }
+            guard DiaryDates.schoolDay(lesson.datetimeFrom) != nil else { continue }
             let key: String
             if let id = lesson.identity?.id, id > 0 { key = "id:\(id)" }
             else { key = "\(lesson.datetimeFrom ?? "")|\(lesson.subjectId ?? 0)|\(lesson.subjectName ?? "")|\(lesson.number ?? 0)" }

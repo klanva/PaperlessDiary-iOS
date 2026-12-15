@@ -857,7 +857,7 @@ public final class AppViewModel {
         if currentWeek != nil || nextWeek != nil {
             let old = rawTimetable
             let cached = old.filter { item in
-                guard let day = CalendarDay.parse(item.datetimeFrom) else { return false }
+                guard let day = DiaryDates.schoolDay(item.datetimeFrom) else { return false }
                 return (currentWeek == nil && day.weekStart == start) || (nextWeek == nil && day.weekStart == start.addingDays(7))
             }
             rawTimetable = cached + (currentWeek ?? []) + (nextWeek ?? [])

@@ -27,7 +27,7 @@ public struct FoodSpending: Sendable {
         var count = 0
         var sum: Decimal = 0
         for sale in sales where !sale.isRemoved {
-            guard let day = CalendarDay.parse(sale.dateCreation), window.contains(day),
+            guard let day = DiaryDates.schoolDay(sale.dateCreation), window.contains(day),
                   let amount = FoodTransfer.parseAmount(sale.sum.filter { !$0.isWhitespace }) else { continue }
             byDay[day, default: 0] += amount
             purchases[day, default: 0] += 1

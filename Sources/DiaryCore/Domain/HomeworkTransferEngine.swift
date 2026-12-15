@@ -282,7 +282,7 @@ public enum HomeworkTransferEngine {
     public static func normalizeTimetable(_ rawItems: [TimetableItem]) -> [[TimetableItem]] {
         var byDow: [[TimetableItem]] = Array(repeating: [], count: 7)
         for item in rawItems {
-            guard let day = CalendarDay.parse(item.datetimeFrom) else { continue }
+            guard let day = DiaryDates.schoolDay(item.datetimeFrom) else { continue }
             let dowIdx = day.isoWeekday - 1
             if (0..<7).contains(dowIdx) {
                 byDow[dowIdx].append(item)
@@ -370,7 +370,7 @@ public enum HomeworkTransferEngine {
             return start...end
         }
 
-        let dated = Dictionary(grouping: timetable, by: { CalendarDay.parse($0.datetimeFrom) })
+        let dated = Dictionary(grouping: timetable, by: { DiaryDates.schoolDay($0.datetimeFrom) })
         for (date, items) in dated {
             guard let date else { continue }
             let slots = deduplicateDaySchedule(items).map { item in
@@ -384,7 +384,7 @@ public enum HomeworkTransferEngine {
         }
 
         for lesson in lessons {
-            guard let day = CalendarDay.parse(lesson.datetimeFrom) else { continue }
+            guard let day = DiaryDates.schoolDay(lesson.datetimeFrom) else { continue }
             let subjectId = lesson.subjectId ?? 0
             let subjectName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !subjectName.isEmpty || subjectId > 0 else { continue }
@@ -520,7 +520,7 @@ public enum HomeworkTransferEngine {
         var byTargetDate: [CalendarDay: [LessonKey: CardAccumulator]] = [:]
 
         for lesson in lessons {
-            guard let issuedDate = CalendarDay.parse(lesson.datetimeFrom) else { continue }
+            guard let issuedDate = DiaryDates.schoolDay(lesson.datetimeFrom) else { continue }
             let subjectId = lesson.subjectId ?? 0
             let subjectName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if subjectName.isEmpty && subjectId <= 0 { continue }

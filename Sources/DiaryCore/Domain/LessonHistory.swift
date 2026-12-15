@@ -66,7 +66,7 @@ public struct LessonHistoryEntry: Identifiable, Sendable {
             } else {
                 guard !name.isEmpty, HomeworkTransferEngine.normalizeName(lesson.subjectName) == name else { continue }
             }
-            guard let date = CalendarDay.parse(lesson.datetimeFrom), date <= today else { continue }
+            guard let date = DiaryDates.schoolDay(lesson.datetimeFrom), date <= today else { continue }
             let entry = Self(lesson, subject: subject, date: date)
             byID[entry.id] = entry
         }

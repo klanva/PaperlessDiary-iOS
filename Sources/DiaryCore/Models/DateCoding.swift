@@ -135,7 +135,7 @@ public enum DiaryDates {
     private static let formatters: [DateFormatter] = [
         "dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm", "dd.MM.yyyy",
         "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
-        "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"
+        "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"
     ].map { format in
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -159,6 +159,16 @@ public enum DiaryDates {
 
     public static func timeString(_ raw: String?) -> String? {
         minutesOfDay(raw).map(timeLabel)
+    }
+
+    /// Local portal dates already use Moscow time. Convert timestamps with
+    /// an explicit zone before taking the date, just as we do for the clock.
+    public static func schoolDay(_ raw: String?) -> CalendarDay? {
+        guard let raw, let localDay = CalendarDay.parse(raw) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let time = trimmed.drop(while: { $0 != "T" && $0 != " " }).dropFirst()
+        guard time.last == "Z" || time.contains("+") || time.contains("-") else { return localDay }
+        return parseServerDateTime(trimmed).map { CalendarDay(date: $0) }
     }
 
     public static func timeLabel(_ minutes: Int) -> String {

@@ -42,7 +42,7 @@ final class DiaryUITests: XCTestCase {
         XCTAssertGreaterThan(first.frame.height, 120)
         capture("46-largest-day")
         let sentence = "Упр. 164. Расставить знаки препинания, подчеркнуть грамматические основы."
-        let paragraph = app.buttons[sentence].firstMatch
+        let paragraph = app.staticTexts[sentence].firstMatch
         let russian = app.buttons["lesson.2"].firstMatch
         let physics = app.buttons["lesson.3"].firstMatch
         for _ in 0..<7 {

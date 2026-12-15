@@ -595,7 +595,7 @@ public struct MarkItemDTO: Codable, Hashable, Identifiable, Sendable {
         return nil
     }
 
-    public var day: CalendarDay? { CalendarDay.parse(date) }
+    public var day: CalendarDay? { DiaryDates.schoolDay(date) }
 
     /// Detects quarter, semester, annual, exam, or final summary marks so they do not skew running period averages.
     public var isPeriodSummaryGrade: Bool {

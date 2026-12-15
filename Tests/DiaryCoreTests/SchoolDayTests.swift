@@ -28,6 +28,61 @@ final class SchoolDayTests: XCTestCase {
         }
     }
 
+    func testFullSchoolYearHasOneAssignmentPerSubjectOnTheNextTeachingDay() throws {
+        let start = CalendarDay(year: 2025, month: 9, day: 1)
+        let subjects = ["Алгебра", "Физика", "Геометрия", "История", "Литература", "Русский язык"]
+        var lessons: [HomeworkLessonDTO] = []
+        for week in 0..<40 {
+            for weekday in 0..<5 {
+                let day = start.addingDays(week * 7 + weekday)
+                for (offset, name) in subjects.enumerated() {
+                    let prefix = day.ruShortString + " "
+                    let time = (9 + offset) * 60
+                    lessons.append(HomeworkLessonDTO(number: offset + 1,
+                        datetimeFrom: prefix + DiaryDates.timeLabel(time) + ":00",
+                        datetimeTo: prefix + DiaryDates.timeLabel(time + 45) + ":00",
+                        subjectId: offset + 1, subjectName: name,
+                        tasks: [HomeworkTaskDTO(taskName: "Задача \(week * 5 + weekday)")]))
+                }
+            }
+        }
+        XCTAssertEqual(lessons.count, 1_200)
+        let calendar = DiaryCalendar(lessons: lessons.reversed(), timetable: [], periods: [],
+            range: start...start.addingDays(280), educationId: 7, transfer: true)
+        XCTAssertNil(calendar.plan[start])
+        XCTAssertEqual(calendar.plan.values.reduce(0) { $0 + $1.totalCount }, 1_200)
+        for week in 1...40 {
+            let monday = start.addingDays(week * 7)
+            let summary = try XCTUnwrap(calendar.plan[monday])
+            XCTAssertEqual(summary.tasks.map(\.subject), subjects)
+            XCTAssertEqual(Set(summary.tasks.map(\.text)), ["Задача \(week * 5 - 1)"])
+            XCTAssertEqual(summary.tasks.map(\.lessonOrder), Array(1...6))
+            XCTAssertNil(calendar.plan[monday.addingDays(-1)])
+            XCTAssertNil(calendar.plan[monday.addingDays(-2)])
+        }
+    }
+
+    func testTimestampsCrossMoscowMidnightInLessonsAndSpending() throws {
+        let before = "2026-12-07T20:50:00Z"
+        let after = "2026-12-07T21:15:00Z"
+        let tuesday = monday.addingDays(1)
+        XCTAssertEqual(DiaryDates.schoolDay(before), monday)
+        XCTAssertEqual(DiaryDates.schoolDay(after), tuesday)
+        XCTAssertEqual(DiaryDates.schoolDay("2026-12-08T01:15:00+05:00"), monday)
+        XCTAssertEqual(DiaryDates.schoolDay("2026-12-08 01:15:00+05:00"), monday)
+        XCTAssertEqual(DiaryDates.schoolDay("08.12.2026 01:15:00"), tuesday)
+        XCTAssertEqual(DiaryDates.timeString(after), "00:15")
+        let lesson = HomeworkLessonDTO(datetimeFrom: after, subjectName: "История", tasks: [.init(taskName: "§ 1")])
+        let diary = DiaryCalendar(lessons: [lesson], timetable: [], periods: [], range: monday...tuesday,
+                                  educationId: 7, transfer: false)
+        XCTAssertNil(diary.plan[monday])
+        XCTAssertEqual(diary.plan[tuesday]?.tasks.first?.text, "§ 1")
+        let sale = FoodSaleDTO(id: "1", accountName: "Обеды", accountType: "1", dateCreation: after,
+                              productName: "Обед", quantity: "1", sum: "100")
+        XCTAssertEqual(FoodSpending(sales: [sale], today: monday).total, 0)
+        XCTAssertEqual(FoodSpending(sales: [sale], today: tuesday).days.first?.id, tuesday)
+    }
+
     func testDateAndWeekBoundaries() {
         XCTAssertNil(CalendarDay.parse("29.02.2026"))
         XCTAssertNil(CalendarDay.parse("2026-02-30T11:00:00"))

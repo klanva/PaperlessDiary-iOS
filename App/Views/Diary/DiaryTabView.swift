@@ -358,20 +358,16 @@ private struct DiaryLessonRow: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 let prose = task.textBesideResources
                                 if !prose.isEmpty {
-                                    Button(action: open) {
-                                        Text(prose)
-                                            .font(.body)
-                                            .strikethrough(task.isCompleted)
-                                            .foregroundStyle(task.isCompleted ? .secondary : .primary)
-                                            .multilineTextAlignment(.leading)
-                                            .lineLimit(nil)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.vertical, 6)
-                                            .frame(minHeight: 44, alignment: .leading)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
+                                    Text(prose)
+                                        .font(.body)
+                                        .strikethrough(task.isCompleted)
+                                        .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(nil)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 6)
+                                        .frame(minHeight: 44, alignment: .leading)
                                 }
                                 TaskResources(urls: task.urls, files: task.files, vm: vm)
                             }
@@ -380,17 +376,13 @@ private struct DiaryLessonRow: View {
                 }
                 .padding(.top, 4)
             } else if let topic = card.lessonTopic {
-                Button(action: open) {
-                    Text(topic)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(nil)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                Text(topic)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
         }
         .lineLimit(nil)

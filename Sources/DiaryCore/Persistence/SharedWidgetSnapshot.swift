@@ -88,6 +88,8 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
     public let overallAverageValue: Double?
     public let topSubjectAverages: [String: Double]
     public let gradeCutoff: Double
+    /// Nil for disabled reminders and older snapshots that do not have a known schedule.
+    public let reminderMinutes: Int?
     public let upcoming: [SharedDayPreview]
 
     public init(
@@ -106,6 +108,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         overallAverageValue: Double?,
         topSubjectAverages: [String: Double],
         gradeCutoff: Double = GradeThresholds.defaultCutoff,
+        reminderMinutes: Int? = nil,
         upcoming: [SharedDayPreview] = []
     ) {
         self.updatedAt = updatedAt
@@ -123,13 +126,14 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.overallAverageValue = overallAverageValue
         self.topSubjectAverages = topSubjectAverages
         self.gradeCutoff = gradeCutoff
+        self.reminderMinutes = reminderMinutes
         self.upcoming = upcoming
     }
 
     private enum CodingKeys: String, CodingKey {
         case updatedAt, educationId, studentName, groupName, todayIsoDate, todayLessons
         case tomorrowTitle, tomorrowIsoDate, tomorrowRemainingCount, tomorrowTotalCount, tomorrowTasks
-        case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff, upcoming
+        case overallAverageText, overallAverageValue, topSubjectAverages, gradeCutoff, reminderMinutes, upcoming
     }
 
     public init(from decoder: Decoder) throws {
@@ -149,6 +153,7 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
         self.overallAverageValue = try c.decodeIfPresent(Double.self, forKey: .overallAverageValue)
         self.topSubjectAverages = try c.decodeIfPresent([String: Double].self, forKey: .topSubjectAverages) ?? [:]
         self.gradeCutoff = try c.decodeIfPresent(Double.self, forKey: .gradeCutoff) ?? GradeThresholds.defaultCutoff
+        self.reminderMinutes = try c.decodeIfPresent(Int.self, forKey: .reminderMinutes)
         self.upcoming = try c.decodeIfPresent([SharedDayPreview].self, forKey: .upcoming) ?? []
     }
 
@@ -161,7 +166,35 @@ public struct SharedDiarySnapshot: Codable, Hashable, Sendable {
                     tomorrowTotalCount: preview.tasks.count, tomorrowTasks: preview.tasks,
                     overallAverageText: overallAverageText, overallAverageValue: overallAverageValue,
                     topSubjectAverages: topSubjectAverages, gradeCutoff: gradeCutoff,
-                    upcoming: upcoming.filter { $0.day > day })
+                    reminderMinutes: reminderMinutes, upcoming: upcoming.filter { $0.day > day })
+    }
+
+    /// The primary column already contains the current or next lesson, so the list starts after it.
+    public func followingLessons(after active: SharedLessonSlot?, limit: Int) -> (day: CalendarDay, lessons: [SharedLessonSlot])? {
+        guard limit > 0, let today = CalendarDay.parse(todayIsoDate) else { return nil }
+        if let active {
+            let later = todayLessons.filter { $0.startMinutes > active.startMinutes }
+                .sorted { $0.startMinutes < $1.startMinutes }
+            if !later.isEmpty { return (today, Array(later.prefix(limit))) }
+        }
+        let next = upcoming.filter { $0.day > today && !$0.lessons.isEmpty }.min { $0.day < $1.day }
+        guard let next else { return nil }
+        return (next.day, Array(next.lessons.sorted { $0.startMinutes < $1.startMinutes }.prefix(limit)))
+    }
+
+    /// The app and interactive widget must calculate the same date, text, count and identifier.
+    public func homeworkReminder(now: Date) -> DiaryScheduledReminder? {
+        let today = CalendarDay(date: now)
+        guard todayIsoDate == today.isoString, let reminderMinutes,
+              let due = CalendarDay.parse(tomorrowIsoDate), tomorrowTotalCount == tomorrowTasks.count else { return nil }
+        let tasks = tomorrowTasks.map { item in
+            PlannerTaskItem(id: item.id, dueDate: due, subject: item.subject, text: item.text, displayText: item.text,
+                            urls: [], files: [], lessonOrder: 0, isCompleted: item.isCompleted)
+        }
+        let summary = PlannerDaySummary(date: due, tasks: tasks, totalCount: tasks.count,
+                                        remainingCount: tasks.filter { !$0.isCompleted }.count)
+        return DiaryNotificationEngine.buildHomeworkReminder(summary: summary, preparationDay: due, today: today,
+                                                            reminderMinutes: reminderMinutes, now: now)
     }
 }
 
@@ -291,6 +324,7 @@ public enum SharedDiarySnapshotStore {
             overallAverageValue: current.overallAverageValue,
             topSubjectAverages: current.topSubjectAverages,
             gradeCutoff: current.gradeCutoff,
+            reminderMinutes: current.reminderMinutes,
             upcoming: upcoming
         )
         save(updated, defaults: defaults)
@@ -422,6 +456,7 @@ public enum DiaryDeepLink {
         case planner
         case grades
         case schedule
+        case scheduleDay(CalendarDay)
         case food
         case gateway
         case more
@@ -449,6 +484,8 @@ public enum DiaryDeepLink {
         case "grades":
             return .grades
         case "schedule":
+            if let date = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "date" })?.value,
+               let day = CalendarDay.parse(date) { return .scheduleDay(day) }
             return .schedule
         case "gateway":
             return .gateway

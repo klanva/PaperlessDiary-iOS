@@ -593,7 +593,7 @@ public final class AppViewModel {
         let alreadyDone = isDiaryCardCompleted(card, on: date)
         preferences.setTasksCompleted(keys, completed: !alreadyDone, educationId: eduId)
         haptics.trigger(alreadyDone ? .toggleOff : .taskComplete)
-        showToast(alreadyDone ? "Возвращено в план ДЗ" : "Отмечено выполненным")
+        showToast(alreadyDone ? "Отметка снята" : "Отмечено выполненным")
         publishSystemSnapshot()
     }
 
@@ -646,6 +646,7 @@ public final class AppViewModel {
             overallAverageValue: overallVal,
             topSubjectAverages: topMap,
             gradeCutoff: preferences.gradeRoundingCutoff,
+            reminderMinutes: preferences.notifyHomeworkReminder ? preferences.homeworkReminderMinutes : nil,
             upcoming: upcoming
         )
 
@@ -753,7 +754,11 @@ public final class AppViewModel {
             if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
                 Task { await selectGradeMode(.period(period)) }
             }
-        case .schedule: openTab(.schedule)
+        case .schedule: openTab(.schedule, date: today)
+        case .scheduleDay(let date):
+            let chosen = selectableDates.contains(date) ? date : today
+            openTab(.schedule, date: chosen)
+            Task { await ensureWeek(chosen) }
         case .gateway:
             showSettingsSheet = false
             presentedTab = nil

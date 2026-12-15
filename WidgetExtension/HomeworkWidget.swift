@@ -17,7 +17,7 @@ struct HomeworkWidgetProvider: TimelineProvider {
             tomorrowTitle: "завтра",
             tomorrowIsoDate: CalendarDay.today.addingDays(1).isoString,
             tomorrowRemainingCount: 2,
-            tomorrowTotalCount: 4,
+            tomorrowTotalCount: 3,
             tomorrowTasks: [
                 SharedHomeworkPreview(id: "1", subject: "Алгебра", text: "№ 245, 248 (а, б)", isCompleted: false),
                 SharedHomeworkPreview(id: "2", subject: "История", text: "Параграф 14, конспект", isCompleted: false),
@@ -51,8 +51,8 @@ struct HomeworkWidget: Widget {
             HomeworkWidgetView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
-        .configurationDisplayName("Домашка и средний балл")
-        .description("Показывает оставшиеся задания на следующий день и средний балл.")
+        .configurationDisplayName("Домашние задания")
+        .description("Показывает задания на следующий учебный день. Отметьте готовые прямо в виджете.")
         .supportedFamilies([
             .systemSmall,
             .systemMedium,
@@ -139,7 +139,7 @@ private struct HomeworkWidgetView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else {
-                    Text("Заданий на \(snap.tomorrowTitle) нет")
+                    Text("Заданий нет")
                         .font(.caption)
                 }
             } else {
@@ -154,13 +154,16 @@ private struct HomeworkWidgetView: View {
     private var smallHomeView: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label("ДЗ", systemImage: "checklist")
+                Label(snap.map { "На \($0.tomorrowTitle)" } ?? "ДЗ", systemImage: "checklist")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .widgetAccentable()
                 Spacer()
                 if let avg = snap?.overallAverageText {
-                    let badgeColor = gpaColor(val: snap?.overallAverageValue, cutoff: snap?.gradeCutoff ?? GradeThresholds.defaultCutoff)
+                    let badgeColor = GradeColorPalette.color(for: snap?.overallAverageValue,
+                        thresholds: GradeThresholds(cutoff: snap?.gradeCutoff ?? GradeThresholds.defaultCutoff))
                     Text(avg)
                         .font(.caption.monospacedDigit().bold())
                         .foregroundStyle(badgeColor)
@@ -173,15 +176,14 @@ private struct HomeworkWidgetView: View {
             Spacer(minLength: 2)
 
             if let snap {
+                if snap.tomorrowRemainingCount > 0 {
+                    Text("Осталось").font(.caption).foregroundStyle(.secondary)
+                }
                 Text(snap.tomorrowTotalCount == 0 ? "Нет ДЗ" : (snap.tomorrowRemainingCount == 0 ? "Готово" : "\(snap.tomorrowRemainingCount) из \(snap.tomorrowTotalCount)"))
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .foregroundStyle(snap.tomorrowRemainingCount == 0 ? .green : .primary)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .foregroundStyle(snap.tomorrowRemainingCount == 0 && snap.tomorrowTotalCount > 0
+                                     ? GradeColorPalette.color(forGrade: 5) : Color.primary)
                     .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-
-                Text("На \(snap.tomorrowTitle)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else {
                 Text("Нет данных")
@@ -201,10 +203,10 @@ private struct HomeworkWidgetView: View {
                     .foregroundStyle(Color.accentColor)
                     .widgetAccentable()
                 Spacer()
-                if let snap {
-                    Text("Осталось \(snap.tomorrowRemainingCount)")
+                if let snap, snap.tomorrowTotalCount > 0 {
+                    Text(snap.tomorrowRemainingCount == 0 ? "Готово" : "Осталось \(snap.tomorrowRemainingCount)")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(snap.tomorrowRemainingCount == 0 ? .green : .secondary)
+                        .foregroundStyle(snap.tomorrowRemainingCount == 0 ? GradeColorPalette.color(forGrade: 5) : Color.secondary)
                 }
             }
 
@@ -239,15 +241,5 @@ private struct HomeworkWidgetView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    }
-
-    private func gpaColor(val: Double?, cutoff: Double) -> Color {
-        guard let val else { return Color.accentColor }
-        switch GradeThresholds(cutoff: cutoff).roundedGrade(for: val) {
-        case 5: return Color(red: 0.12, green: 0.65, blue: 0.34)
-        case 4: return Color(red: 0.18, green: 0.48, blue: 0.88)
-        case 3: return Color(red: 0.88, green: 0.56, blue: 0.12)
-        default: return Color(red: 0.84, green: 0.24, blue: 0.22)
-        }
     }
 }

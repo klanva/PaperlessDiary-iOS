@@ -29,7 +29,7 @@ struct LoginView: View {
                     .padding(.top, 34)
 
                     VStack(alignment: .leading, spacing: 22) {
-                        feature("checklist", .accentColor, "Задания по дням", "Соберите план на неделю и отмечайте готовое с виджета.")
+                        feature("checklist", .accentColor, "Задания по дням", "Смотрите задания на неделю и отмечайте готовые прямо в виджете.")
                         feature("chart.xyaxis.line", .green, "Прогноз оценок", "Узнайте, сколько пятёрок нужно до цели с учётом веса работ.")
                         feature("bell.badge", .orange, "До звонка", "Время до конца урока видно на экране блокировки.")
                     }

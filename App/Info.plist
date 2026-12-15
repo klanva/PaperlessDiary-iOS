@@ -50,7 +50,7 @@
 			<key>UIApplicationShortcutItemIconSymbolName</key>
 			<string>checklist</string>
 			<key>UIApplicationShortcutItemTitle</key>
-			<string>ДЗ на завтра</string>
+			<string>Домашние задания</string>
 			<key>UIApplicationShortcutItemType</key>
 			<string>com.andrewbpc.paperlessdiary.tomorrow</string>
 		</dict>

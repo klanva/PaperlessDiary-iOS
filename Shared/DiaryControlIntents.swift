@@ -23,7 +23,8 @@ public struct ToggleHomeworkWidgetIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         guard !taskId.isEmpty else { return .result() }
-        SharedDiarySnapshotStore.toggleTaskCompletion(taskId: taskId)
+        guard let snapshot = SharedDiarySnapshotStore.toggleTaskCompletion(taskId: taskId) else { return .result() }
+        await HomeworkReminderDelivery.syncWidgetChange(snapshot)
 #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "HomeworkWidget")
 #endif
@@ -32,8 +33,8 @@ public struct ToggleHomeworkWidgetIntent: AppIntent {
 }
 
 public struct OpenPlannerControlIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Открыть план ДЗ"
-    public static var description = IntentDescription("Открывает план домашнего задания в Петербургском Дневнике.")
+    public static var title: LocalizedStringResource = "Открыть задания"
+    public static var description = IntentDescription("Открывает задания на следующий учебный день.")
     public static var openAppWhenRun: Bool = true
 
     public init() {}

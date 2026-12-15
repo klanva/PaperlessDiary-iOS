@@ -129,7 +129,7 @@ final class DiaryUITests: XCTestCase {
         let outstanding = app.buttons["Отметить выполненным"].firstMatch
         XCTAssertTrue(outstanding.waitForExistence(timeout: 5))
         outstanding.tap()
-        XCTAssertTrue(app.buttons["Вернуть все в план"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Снять все отметки"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["Готово"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Вернуть, Алгебра"].firstMatch.waitForExistence(timeout: 5))
     }
@@ -244,6 +244,7 @@ final class DiaryUITests: XCTestCase {
         let review = app.buttons["transfer.review"].firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         XCTAssertFalse(review.isEnabled)
+        XCTAssertEqual(review.label, "Проверить перевод")
         app.buttons["100 ₽"].firstMatch.tap()
         XCTAssertTrue(review.isEnabled)
         capture("11-transfer")

@@ -6,11 +6,11 @@ struct OpenPlannerControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "com.andrewbpc.paperlessdiary.control.planner") {
             ControlWidgetButton(action: OpenPlannerControlIntent()) {
-                Label("План ДЗ", systemImage: "checklist")
+                Label("Домашние задания", systemImage: "checklist")
             }
         }
-        .displayName("План ДЗ")
-        .description("Быстрый переход к домашним заданиям на завтра.")
+        .displayName("Домашние задания")
+        .description("Открывает задания на следующий учебный день.")
     }
 }
 

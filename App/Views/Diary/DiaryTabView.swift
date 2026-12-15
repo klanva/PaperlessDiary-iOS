@@ -348,7 +348,7 @@ private struct DiaryLessonRow: View {
             Button("Открыть урок", systemImage: "book") { open() }
             if allCardTasksCount > 0 {
                 Button(
-                    allCardTasksCompleted ? "Вернуть в план" : "Выполнить всё",
+                    allCardTasksCompleted ? "Снять отметки" : "Выполнить всё",
                     systemImage: allCardTasksCompleted ? "arrow.uturn.backward" : "checkmark.circle"
                 ) {
                     vm.toggleDiaryCardCompleted(card, on: target.sectionDate)

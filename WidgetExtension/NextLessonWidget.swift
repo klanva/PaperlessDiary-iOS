@@ -82,6 +82,15 @@ private struct NextLessonWidgetView: View {
     let entry: NextLessonEntry
     @Environment(\.widgetFamily) private var family
 
+    private var emptyTitle: String {
+        guard let snapshot = entry.snapshot else { return "Откройте Дневник" }
+        return snapshot.todayLessons.isEmpty ? "Сегодня уроков нет" : "Уроки завершены"
+    }
+
+    private var timingLabel: String {
+        entry.liveState.phase == .inProgress ? "До звонка" : "До начала"
+    }
+
     var body: some View {
         Group {
             switch family {
@@ -105,7 +114,7 @@ private struct NextLessonWidgetView: View {
         if let lesson = entry.liveState.lesson {
             Label("\(lesson.number) · \(lesson.subjectName)", systemImage: "book.closed")
         } else {
-            Label("Уроки завершены", systemImage: "checkmark.circle")
+            Label(emptyTitle, systemImage: entry.snapshot == nil ? "calendar" : "checkmark.circle")
         }
     }
 
@@ -121,7 +130,7 @@ private struct NextLessonWidgetView: View {
             }
             .widgetAccentable()
         } else {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: entry.snapshot == nil ? "calendar" : "checkmark.circle.fill")
                 .font(.title2)
                 .widgetAccentable()
         }
@@ -140,7 +149,8 @@ private struct NextLessonWidgetView: View {
                     .font(.headline)
                     .lineLimit(1)
 
-                if let start = entry.liveState.startDate, let end = entry.liveState.endDate, end > start {
+                if entry.liveState.showsAccessory, let start = entry.liveState.startDate,
+                   let end = entry.liveState.endDate, end > start {
                     Text(timerInterval: start...end, countsDown: true)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -149,11 +159,11 @@ private struct NextLessonWidgetView: View {
                         .font(.caption.monospacedDigit())
                 }
             } else {
-                Text("Уроки на сегодня всё")
+                Text(emptyTitle)
                     .font(.headline)
                     .lineLimit(1)
-                if let snap = entry.snapshot {
-                    Text("ДЗ на \(snap.tomorrowTitle): \(snap.tomorrowRemainingCount) шт.")
+                if let snap = entry.snapshot, snap.tomorrowRemainingCount > 0 {
+                    Text("На \(snap.tomorrowTitle) · осталось \(snap.tomorrowRemainingCount)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -184,21 +194,24 @@ private struct NextLessonWidgetView: View {
                     .font(.headline)
                     .lineLimit(2)
 
-                if let start = entry.liveState.startDate, let end = entry.liveState.endDate, end > start {
+                if entry.liveState.showsAccessory, let start = entry.liveState.startDate,
+                   let end = entry.liveState.endDate, end > start {
                     Text(timerInterval: start...end, countsDown: true)
                         .font(.subheadline.monospacedDigit().weight(.bold))
-                        .foregroundStyle(entry.liveState.phase == .inProgress ? .green : Color.accentColor)
+                        .foregroundStyle(entry.liveState.phase == .inProgress ? GradeColorPalette.color(forGrade: 5) : Color.accentColor)
                         .widgetAccentable()
+                    Text(timingLabel).font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                Text("\(lesson.startTimeLabel) – \(lesson.endTimeLabel)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
             } else {
                 Spacer()
-                Text("Уроки завершены")
+                Text(emptyTitle)
                     .font(.subheadline.weight(.semibold))
-                if let snap = entry.snapshot {
-                    Text("ДЗ: \(snap.tomorrowRemainingCount) шт.")
+                if let snap = entry.snapshot, snap.tomorrowRemainingCount > 0 {
+                    Text("ДЗ · осталось \(snap.tomorrowRemainingCount)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -213,47 +226,34 @@ private struct NextLessonWidgetView: View {
             smallHomeView
                 .frame(maxWidth: .infinity)
 
-            Divider()
+            if let snap = entry.snapshot,
+               let next = snap.followingLessons(after: entry.liveState.lesson, limit: 3),
+               let destination = URL(string: "paperlessdiary://schedule?date=\(next.day.isoString)") {
+                Divider()
+                Link(destination: destination) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(next.day.isoString == snap.todayIsoDate ? "Далее" : next.day.ruShortDateTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Расписание")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                let upcoming = upcomingSlots(limit: 3)
-                if upcoming.isEmpty {
-                    Text("Нет уроков")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    ForEach(upcoming) { slot in
-                        HStack(spacing: 6) {
-                            Text("\(slot.number).")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Text(slot.subjectName)
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 2)
-                            Text(slot.startTimeLabel)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                        ForEach(next.lessons) { slot in
+                            HStack(spacing: 6) {
+                                Text(slot.subjectName)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                                Text(slot.startTimeLabel)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize()
+                            }
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .buttonStyle(.plain)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func upcomingSlots(limit: Int) -> [SharedLessonSlot] {
-        guard let all = entry.snapshot?.todayLessons, !all.isEmpty else { return [] }
-        if let activeNum = entry.liveState.lesson?.number,
-           let idx = all.firstIndex(where: { $0.number == activeNum }) {
-            return Array(all.dropFirst(idx).prefix(limit))
-        }
-        return Array(all.prefix(limit))
     }
 }

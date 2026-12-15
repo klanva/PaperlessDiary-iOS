@@ -132,7 +132,7 @@ struct LessonDetailSheet: View {
                                         .frame(width: 44, height: 44).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(task.isCompleted ? "Вернуть в план" : "Отметить выполненным")
+                                .accessibilityLabel(task.isCompleted ? "Снять отметку" : "Отметить выполненным")
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(task.displayText).strikethrough(task.isCompleted)
                                         .foregroundStyle(task.isCompleted ? .secondary : .primary)
@@ -168,7 +168,7 @@ struct LessonDetailSheet: View {
                                             vm.toggleDiaryCardCompleted(card, on: context.sectionDate)
                                         }
                                     } label: {
-                                        Label(isDone ? "Вернуть все в план" : "Выполнить все задания",
+                                        Label(isDone ? "Снять все отметки" : "Выполнить все задания",
                                               systemImage: isDone ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
                                             .font(.subheadline.weight(.semibold))
                                             .frame(maxWidth: .infinity, minHeight: 30)

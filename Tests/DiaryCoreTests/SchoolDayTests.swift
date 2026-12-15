@@ -78,6 +78,54 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertEqual(first.tasks.first?.id, diary([b, a]).plan[monday]?.tasks.first?.id)
     }
 
+    func testFollowingLessonsSkipTheMainTileAndNeverReplayTheMorning() throws {
+        let first = SharedLessonSlot(number: 1, subjectName: "Физика", startMinutes: 540, endMinutes: 585,
+                                     startTimeLabel: "09:00", endTimeLabel: "09:45")
+        let second = SharedLessonSlot(number: 2, subjectName: "Физика", startMinutes: 595, endMinutes: 640,
+                                      startTimeLabel: "09:55", endTimeLabel: "10:40")
+        let tomorrow = monday.addingDays(1)
+        let next = monday.addingDays(2)
+        let snapshot = SharedDiarySnapshot(studentName: "Тест", groupName: "9", todayIsoDate: monday.isoString,
+            todayLessons: [first, second], tomorrowTitle: next.ruShortDateTitle, tomorrowIsoDate: next.isoString,
+            tomorrowRemainingCount: 0, tomorrowTotalCount: 0, tomorrowTasks: [], overallAverageText: nil,
+            overallAverageValue: nil, topSubjectAverages: [:], upcoming: [
+                SharedDayPreview(day: tomorrow, lessons: [], due: next, tasks: []),
+                SharedDayPreview(day: next, lessons: [first, second], due: next.addingDays(1), tasks: [])
+            ])
+        XCTAssertEqual(snapshot.followingLessons(after: first, limit: 3)?.lessons, [second])
+        XCTAssertEqual(snapshot.followingLessons(after: second, limit: 3)?.day, next)
+        XCTAssertEqual(snapshot.followingLessons(after: nil, limit: 1)?.lessons, [first])
+        XCTAssertEqual(snapshot.followingLessons(after: nil, limit: 1)?.day, next)
+        XCTAssertNil(snapshot.forDay(next)?.followingLessons(after: nil, limit: 3))
+        let url = try XCTUnwrap(URL(string: "paperlessdiary://schedule?date=\(next.isoString)"))
+        XCTAssertEqual(DiaryDeepLink.parse(url), .scheduleDay(next))
+    }
+
+    func testWidgetReminderStaysInSyncWithCheckAndUndoAcrossTheWeekend() throws {
+        let suite = "HomeworkReminderTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let saturday = monday.addingDays(-2)
+        let sunday = monday.addingDays(-1)
+        let task = SharedHomeworkPreview(id: "issued-1", subject: "История", text: "§ 12", isCompleted: false)
+        let snapshot = SharedDiarySnapshot(educationId: 99, studentName: "Тест", groupName: "9",
+            todayIsoDate: saturday.isoString, todayLessons: [], tomorrowTitle: monday.ruShortDateTitle,
+            tomorrowIsoDate: monday.isoString, tomorrowRemainingCount: 1, tomorrowTotalCount: 1, tomorrowTasks: [task],
+            overallAverageText: nil, overallAverageValue: nil, topSubjectAverages: [:], reminderMinutes: 1170,
+            upcoming: [SharedDayPreview(day: sunday, lessons: [], due: monday, tasks: [task])])
+        SharedDiarySnapshotStore.save(snapshot, defaults: defaults)
+        let morning = sunday.toDate(hour: 11)
+        let original = try XCTUnwrap(snapshot.forDay(sunday)?.homeworkReminder(now: morning))
+        XCTAssertEqual(original.fireDate, sunday.toDate(hour: 19, minute: 30))
+        XCTAssertEqual(original.payload.body, "История")
+        let done = try XCTUnwrap(SharedDiarySnapshotStore.toggleTaskCompletion(taskId: task.id, day: saturday, defaults: defaults))
+        XCTAssertNil(done.forDay(sunday)?.homeworkReminder(now: morning))
+        let undone = try XCTUnwrap(SharedDiarySnapshotStore.toggleTaskCompletion(taskId: task.id, day: sunday, defaults: defaults))
+        XCTAssertEqual(undone.homeworkReminder(now: morning), original)
+        XCTAssertNil(undone.homeworkReminder(now: sunday.toDate(hour: 20)))
+        XCTAssertNil(undone.homeworkReminder(now: monday.toDate(hour: 9)))
+    }
+
     func testCompactTimerAppearsAtTheBellWindowAndHidesAtEnd() {
         let slots = [SharedLessonSlot(number: 1, subjectName: "История", startMinutes: 540,
                                       endMinutes: 585, startTimeLabel: "09:00", endTimeLabel: "09:45")]

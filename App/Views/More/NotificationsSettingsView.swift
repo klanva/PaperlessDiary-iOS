@@ -20,7 +20,7 @@ struct NotificationsSettingsView: View {
                 let comps = DiaryDates.moscowCalendar.dateComponents([.hour, .minute], from: newDate)
                 let total = (comps.hour ?? 19) * 60 + (comps.minute ?? 30)
                 vm.preferences.homeworkReminderMinutes = total
-                Task { await vm.syncEveningHomeworkReminder() }
+                vm.publishSystemSnapshot()
             }
         )
     }
@@ -179,6 +179,7 @@ struct NotificationsSettingsView: View {
             handleToggleChange(enabled: enabled)
         }
         .onChange(of: prefs.notifyHomeworkReminder) { _, enabled in
+            vm.publishSystemSnapshot()
             handleToggleChange(enabled: enabled)
         }
     }

@@ -278,19 +278,7 @@ public final class DiaryNotificationManager {
         await refreshAuthorizationStatus()
         guard revision == reminderRevision, isAuthorized else { return }
 
-        let content = UNMutableNotificationContent()
-        content.title = scheduled.payload.title
-        content.body = scheduled.payload.body
-        content.sound = .default
-        content.threadIdentifier = scheduled.payload.threadIdentifier
-        content.categoryIdentifier = scheduled.payload.category.rawValue
-        content.userInfo = ["deepLink": scheduled.payload.deepLink]
-        content.interruptionLevel = .active
-
-        let comps = DiaryDates.moscowCalendar.dateComponents([.timeZone, .year, .month, .day, .hour, .minute], from: scheduled.fireDate)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        let request = UNNotificationRequest(identifier: scheduled.payload.id, content: content, trigger: trigger)
-        try? await center.add(request)
+        try? await center.add(HomeworkReminderDelivery.request(for: scheduled))
 #endif
     }
 

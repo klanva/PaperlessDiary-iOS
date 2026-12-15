@@ -3,7 +3,7 @@ import AppIntents
 import DiaryCore
 
 public struct TomorrowHomeworkIntent: AppIntent {
-    public static var title: LocalizedStringResource = "ДЗ на завтра"
+    public static var title: LocalizedStringResource = "Озвучить задания"
     public static var description = IntentDescription("Показывает и озвучивает оставшиеся задания на следующий учебный день.")
 
     public init() {}
@@ -19,11 +19,11 @@ public struct TomorrowHomeworkIntent: AppIntent {
 
         let active = snapshot.tomorrowTasks.filter { !$0.isCompleted }
         if snapshot.tomorrowRemainingCount == 0 {
-            return .result(dialog: "Все \(snapshot.tomorrowTotalCount) заданий на \(snapshot.tomorrowTitle) уже выполнены.")
+            return .result(dialog: "На \(snapshot.tomorrowTitle) всё выполнено.")
         }
 
         let preview = active.prefix(4).map { "\($0.subject): \($0.text)" }.joined(separator: ". ")
-        return .result(dialog: "На \(snapshot.tomorrowTitle) осталось \(snapshot.tomorrowRemainingCount) из \(snapshot.tomorrowTotalCount): \(preview)")
+        return .result(dialog: "На \(snapshot.tomorrowTitle) осталось \(snapshot.tomorrowRemainingCount) из \(snapshot.tomorrowTotalCount). \(preview)")
     }
 }
 
@@ -52,9 +52,15 @@ public struct CurrentLessonIntent: AppIntent {
                 return .result(dialog: "Скоро следующий урок.")
             }
             let mins = max(1, Int((live.endDate?.timeIntervalSinceNow ?? 60) / 60))
-            return .result(dialog: "Скоро \(lesson.number) урок: \(lesson.subjectName) в \(lesson.startTimeLabel) (через \(mins) мин).")
+            if !live.showsAccessory {
+                return .result(dialog: "Следующий урок в \(lesson.startTimeLabel) — \(lesson.subjectName).")
+            }
+            return .result(dialog: "Через \(mins) мин начнётся \(lesson.subjectName).")
         case .finished:
-            return .result(dialog: "На сегодня уроки закончились. На \(snapshot.tomorrowTitle) задано \(snapshot.tomorrowRemainingCount) дз.")
+            if snapshot.todayLessons.isEmpty {
+                return .result(dialog: "Сегодня уроков нет.")
+            }
+            return .result(dialog: "На сегодня уроки закончились.")
         }
     }
 }
@@ -94,7 +100,7 @@ public struct DiaryAppShortcuts: AppShortcutsProvider {
                 "Что задано на завтра в \(.applicationName)",
                 "Домашка на завтра в \(.applicationName)"
             ],
-            shortTitle: "ДЗ на завтра",
+            shortTitle: "Озвучить задания",
             systemImageName: "checklist"
         )
         AppShortcut(
@@ -118,9 +124,9 @@ public struct DiaryAppShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: OpenPlannerControlIntent(),
             phrases: [
-                "Открой план ДЗ в \(.applicationName)"
+                "Открой задания в \(.applicationName)"
             ],
-            shortTitle: "План ДЗ",
+            shortTitle: "Открыть задания",
             systemImageName: "checkmark.circle"
         )
     }

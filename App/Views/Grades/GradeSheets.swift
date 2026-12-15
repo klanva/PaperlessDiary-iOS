@@ -78,7 +78,6 @@ struct GradeCalculatorSheet: View {
                             let changes = simulation.excludedMarkIds.count + simulation.editedMarks.count
                             Text(changes == 0 ? "Изменить оценки в расчёте" : "Изменено в расчёте: \(changes)")
                         }
-                        .accessibilityIdentifier("forecast.edit")
                     } footer: {
                         if showingMarks { Text("Пробные изменения видны только в калькуляторе.") }
                     }
@@ -290,9 +289,12 @@ private struct GradeForecastHeroRow: View {
                         .foregroundStyle(.secondary)
                     let base = GradeCalculator.formatAverage(baseAverage)
                     let value = GradeCalculator.formatAverage(projectedAverage)
-                    FlowWrapStack(spacing: 8) {
+                    let valuesLayout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                    valuesLayout {
                         if baseAverage != nil && base != value {
-                            HStack(spacing: 8) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(base).font(.title3.monospacedDigit())
                                 Image(systemName: "arrow.right").font(.subheadline)
                             }

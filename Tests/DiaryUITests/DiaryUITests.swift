@@ -345,11 +345,15 @@ final class DiaryUITests: XCTestCase {
         XCTAssertTrue(average.waitForExistence(timeout: 5))
         XCTAssertEqual(average.label, "4,65")
         capture("15-forecast")
-        let disclosure = app.descendants(matching: .any)["forecast.edit"].firstMatch
+        // An identifier on the entire DisclosureGroup overrides the individual mark controls.
+        let disclosure = app.buttons["Изменить оценки в расчёте"].firstMatch
         XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
         disclosure.tap()
-        let mark = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'forecast.mark.'")).firstMatch
-        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'forecast.mark.'"))
+        let mark = rows.firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 6))
+        XCTAssertTrue(mark.label.contains("Оценка 5"))
+        XCTAssertGreaterThan(rows.count, 1)
         mark.tap()
         let change = app.buttons["Заменить на 3"].firstMatch
         XCTAssertTrue(change.waitForExistence(timeout: 5))

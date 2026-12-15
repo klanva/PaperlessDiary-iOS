@@ -19,6 +19,15 @@ final class DiaryUITests: XCTestCase {
         add(shot)
     }
 
+    func testDayAndWeekAccessibility() throws {
+        launch("diary")
+        XCTAssertTrue(app.staticTexts["diary.progress"].waitForExistence(timeout: 12))
+        try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription])
+        app.segmentedControls.buttons["Неделя"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["week.day.1"].firstMatch.waitForExistence(timeout: 6))
+        try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion])
+    }
+
     func testNativeEntryAndCancellation() {
         launch("login")
         let login = app.buttons["Войти через Госуслуги"]
@@ -155,6 +164,12 @@ final class DiaryUITests: XCTestCase {
         let accessory = app.buttons["lesson.accessory"].firstMatch
         XCTAssertTrue(accessory.waitForExistence(timeout: 12))
         capture("16-live-diary")
+        for tab in ["Оценки", "Питание"] {
+            app.tabBars.buttons[tab].firstMatch.tap()
+            XCTAssertTrue(accessory.waitForNonExistence(timeout: 5))
+        }
+        app.tabBars.buttons["Дневник"].firstMatch.tap()
+        XCTAssertTrue(accessory.waitForExistence(timeout: 5))
         accessory.tap()
         XCTAssertTrue(app.buttons["Вывести на экран блокировки"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["lesson.accessory"].exists)
@@ -206,24 +221,28 @@ final class DiaryUITests: XCTestCase {
         let week = app.segmentedControls.buttons["Неделя"].firstMatch
         XCTAssertTrue(week.waitForExistence(timeout: 12))
         week.tap()
-        let second = app.buttons["week.day.2"].firstMatch
+        let monday = app.buttons["week.day.1"].firstMatch
         let third = app.buttons["week.day.3"].firstMatch
-        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        XCTAssertTrue(monday.waitForExistence(timeout: 6))
         XCTAssertTrue(third.waitForExistence(timeout: 6))
         XCTAssertEqual(third.value as? String, "Без ДЗ")
-        second.swipeLeft()
+        let originalHeight = monday.frame.height
+        XCTAssertTrue((monday.value as? String)?.contains("Осталось 5") == true)
+        monday.swipeLeft()
         let finish = app.buttons["Всё готово"].firstMatch
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(second.value as? String, "Готово")
+        XCTAssertEqual(monday.value as? String, "Готово")
         capture("31-week-states")
-        second.swipeLeft()
+        XCTAssertLessThanOrEqual(monday.frame.height, originalHeight + 4)
+        XCTAssertGreaterThanOrEqual(monday.frame.height, 44)
+        monday.swipeLeft()
         let undo = app.buttons["Вернуть"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
         undo.tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-        XCTAssertTrue((second.value as? String)?.contains("Осталось 6") == true)
+        XCTAssertTrue((monday.value as? String)?.contains("Осталось 5") == true)
         third.tap()
         XCTAssertTrue(app.buttons["schoolDay.3"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["schoolDay.3"].firstMatch.isSelected)

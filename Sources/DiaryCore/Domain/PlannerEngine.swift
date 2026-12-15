@@ -102,6 +102,37 @@ public struct PlannerDaySummary: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Session-local undo for a week swipe. Never undo checkmarks previously made by hand.
+/// If the school changes a day, avoid applying an old swipe to newly assigned homework.
+public struct WeekCompletionHistory: Sendable {
+    private struct Entry: Sendable {
+        let taskIDs: Set<String>
+        let newlyChecked: Set<String>
+    }
+    private var entries: [CalendarDay: Entry] = [:]
+    public init() {}
+
+    public mutating func invalidate(taskIDs: Set<String>) {
+        entries = entries.filter { $0.value.taskIDs.isDisjoint(with: taskIDs) }
+    }
+
+    public mutating func apply(_ day: PlannerDaySummary, to completed: Set<String>) -> Set<String> {
+        let ids = Set(day.tasks.map(\.id))
+        guard !ids.isEmpty, ids.count == day.totalCount else { return completed }
+        let previous = entries.removeValue(forKey: day.date)
+        let remaining = ids.subtracting(completed)
+        if !remaining.isEmpty {
+            entries[day.date] = Entry(taskIDs: ids, newlyChecked: remaining)
+            return completed.union(ids)
+        }
+        if let previous, previous.taskIDs == ids {
+            return completed.subtracting(previous.newlyChecked)
+        }
+        // Already complete on first visit, with no swipe to undo.
+        return completed.subtracting(ids)
+    }
+}
+
 /// Pure-Swift SHA-256 + Planner scheduling/completion engine matching `PlannerModel`.
 public enum PlannerEngine {
 

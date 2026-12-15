@@ -38,6 +38,7 @@ struct DiaryWeekOverviewView: View {
                             .contentTransition(.numericText())
                         ProgressView(value: Double(completed), total: Double(total))
                             .tint(completed == total ? .green : .accentColor)
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: completed)
                             .accessibilityHidden(true)
                     }
                     .accessibilityElement(children: .combine)
@@ -115,10 +116,7 @@ struct DiaryWeekOverviewView: View {
             if let summary {
                 Button(remaining == 0 ? "Вернуть" : "Всё готово",
                        systemImage: remaining == 0 ? "arrow.uturn.backward" : "checkmark") {
-                    guard let id = vm.selectedStudent?.educationId else { return }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                        vm.setAllTasksCompleted(for: summary, completed: remaining > 0, educationId: id)
-                    }
+                    vm.toggleWeekDay(summary)
                 }.tint(remaining == 0 ? .orange : .green)
             }
         }
@@ -126,7 +124,12 @@ struct DiaryWeekOverviewView: View {
 
     @ViewBuilder private func dayStatus(_ title: String, complete: Bool) -> some View {
         if complete {
-            Label(title, systemImage: "checkmark").font(.subheadline.weight(.medium))
+            // The automatic Label style inside a List can inherit swipe-action icon sizing.
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "checkmark").font(.caption.weight(.bold)).accessibilityHidden(true)
+                Text(title).font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(GradeColorPalette.color(forGrade: 5))
         } else {
             Text(title).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
         }

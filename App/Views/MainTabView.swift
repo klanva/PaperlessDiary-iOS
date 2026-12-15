@@ -6,6 +6,7 @@ struct MainTabView: View {
     @Namespace private var profileMorphNamespace
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private struct BellSchedule: Equatable {
         let today: CalendarDay
         let lessons: [SharedLessonSlot]
@@ -13,12 +14,8 @@ struct MainTabView: View {
     }
 
     private var showsBellPanel: Bool {
-        guard vm.preferences.showLiveLessonAccessory else { return false }
-        switch vm.presentedTab ?? vm.activeTab {
-        case .schedule: return false
-        case .diary: return vm.diaryViewMode == .day && vm.selectedDiaryDate == vm.today
-        case .grades, .food: return true
-        }
+        vm.preferences.showLiveLessonAccessory && vm.presentedTab == nil
+            && vm.activeTab == .diary && vm.diaryViewMode == .day && vm.selectedDiaryDate == vm.today
     }
 
     var body: some View {
@@ -32,6 +29,8 @@ struct MainTabView: View {
                 }
             }
         }
+        // A detail stack belongs to one pupil, even when its tab is in the background.
+        .id(vm.selectedStudent?.educationId)
         .adaptiveTabBarMinimize()
         .adaptiveLessonBottomAccessory(isEnabled: showsBellPanel && live?.showsAccessory == true) {
             if let live {
@@ -54,7 +53,7 @@ struct MainTabView: View {
                         Text(err)
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.primary)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         Button(vm.needsSignIn ? "Войти" : "Повторить") {
                             vm.haptics.trigger(.tap)
@@ -65,10 +64,11 @@ struct MainTabView: View {
                         }
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
+                        .frame(minHeight: 44)
                         if !vm.needsSignIn {
                             Button { vm.globalBannerError = nil } label: {
                                 Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .accessibilityLabel("Закрыть")
                         }
@@ -96,8 +96,8 @@ struct MainTabView: View {
             }
             .padding(.vertical, vm.globalBannerError != nil || vm.copyToastText != nil ? 4 : 0)
         }
-        .animation(.spring(duration: 0.28), value: vm.copyToastText)
-        .animation(.spring(duration: 0.28), value: vm.globalBannerError)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28), value: vm.copyToastText)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28), value: vm.globalBannerError)
         .sheet(item: $vm.presentedTab) { tab in
             NavigationStack {
                 Group {

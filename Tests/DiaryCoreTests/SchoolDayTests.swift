@@ -126,6 +126,23 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertNil(undone.homeworkReminder(now: monday.toDate(hour: 9)))
     }
 
+    func testWeekUndoPreservesEarlierCompletionAndOtherDays() throws {
+        let calendar = DiaryCalendar(lessons: [lesson(0, tasks: ["А", "Б", "В"]), lesson(1, tasks: ["Г"])],
+            timetable: [], periods: [], range: monday...monday.addingDays(2), educationId: 1, transfer: false)
+        let day = try XCTUnwrap(calendar.plan[monday])
+        let first = try XCTUnwrap(day.tasks.first?.id)
+        let unrelated = try XCTUnwrap(calendar.plan[monday.addingDays(1)]?.tasks.first?.id)
+        var history = WeekCompletionHistory()
+        let before: Set<String> = [first, unrelated]
+        let all = history.apply(day.marking(before), to: before)
+        XCTAssertEqual(all.count, 4)
+        XCTAssertEqual(history.apply(day.marking(all), to: all), before)
+        _ = history.apply(day.marking(before), to: before)
+        history.invalidate(taskIDs: [first])
+        XCTAssertEqual(history.apply(day.marking(all), to: all), [unrelated])
+        XCTAssertEqual(history.apply(day.marking(before).displaying(.hide), to: before), before)
+    }
+
     func testCompactTimerAppearsAtTheBellWindowAndHidesAtEnd() {
         let slots = [SharedLessonSlot(number: 1, subjectName: "История", startMinutes: 540,
                                       endMinutes: 585, startTimeLabel: "09:00", endTimeLabel: "09:45")]

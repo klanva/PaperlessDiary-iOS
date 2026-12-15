@@ -500,57 +500,44 @@ private struct LiveLessonAccessoryContent: View {
     let live: LiveLessonState
     let isInlinePlacement: Bool
     let onTap: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var counterWidth: CGFloat = 66
 
     var body: some View {
         if let lesson = live.lesson, let start = live.startDate, let end = live.endDate {
+            let title = live.phase == .inProgress ? "До звонка" : "До начала"
             Button(action: onTap) {
                 HStack(spacing: 10) {
-                    Circle()
-                        .fill(live.phase == .inProgress ? Color.green : Color.accentColor)
-                        .frame(width: 8, height: 8)
-
-                    if isInlinePlacement {
-                        Text(lesson.subjectName)
-                            .font(.caption.weight(.semibold))
+                    Image(systemName: live.phase == .inProgress ? "bell" : "clock")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if end > start {
-                            Text(timerInterval: start...end, countsDown: true)
-                                .frame(width: 62, alignment: .trailing)
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(lesson.subjectName)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .foregroundStyle(.primary)
-
-                            ViewThatFits(in: .horizontal) {
-                                if let next = live.nextLesson, live.phase == .inProgress {
-                                    Text("Далее · \(next.subjectName) в \(next.startTimeLabel)").fixedSize()
-                                }
-                                Text(live.phase == .inProgress ? "До звонка" : "До начала")
+                        if !isInlinePlacement && !typeSize.isAccessibilitySize {
+                            if live.phase == .upcoming {
+                                Text(lesson.subjectName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            } else if let next = live.nextLesson {
+                                Text("Далее · \(next.subjectName) в \(next.startTimeLabel)")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                         }
-
-                        Spacer(minLength: 6)
-
-                        if end > start {
-                            Text(timerInterval: start...end, countsDown: true)
-                                .font(.subheadline.monospacedDigit().weight(.bold))
-                                .frame(width: 78, alignment: .trailing)
-                                .foregroundStyle(live.phase == .inProgress ? GradeColorPalette.color(forGrade: 5) : Color.accentColor)
-                        }
+                    }
+                    Spacer(minLength: 0)
+                    if end > start {
+                        Text(timerInterval: start...end, countsDown: true)
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .frame(width: counterWidth, alignment: .trailing)
+                            .foregroundStyle(live.phase == .inProgress ? GradeColorPalette.color(forGrade: 5) : Color.accentColor)
+                            .layoutPriority(1)
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .accessibilityHint("Открыть расписание")
             .buttonStyle(.plain)
             .accessibilityIdentifier("lesson.accessory")
         }

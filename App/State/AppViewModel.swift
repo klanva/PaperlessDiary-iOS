@@ -187,6 +187,7 @@ public final class AppViewModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var systemSyncTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSpotlightReindex = false
+    @ObservationIgnored private var weekCompletion = WeekCompletionHistory()
     @ObservationIgnored private var projectionID = UUID()
     @ObservationIgnored private var refreshID = UUID()
     @ObservationIgnored private var marksID = UUID()
@@ -207,7 +208,9 @@ public final class AppViewModel {
     public init() {
 #if targetEnvironment(simulator)
         let preview = ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil
-        let prefs = DiaryPreferences(defaults: preview ? UserDefaults(suiteName: "DiaryPreview")! : .standard)
+        let defaults = preview ? UserDefaults(suiteName: "DiaryPreview")! : .standard
+        if preview { defaults.removePersistentDomain(forName: "DiaryPreview") }
+        let prefs = DiaryPreferences(defaults: defaults)
 #else
         let prefs = DiaryPreferences()
 #endif
@@ -357,6 +360,10 @@ public final class AppViewModel {
     }
 
     private func resetStudentData() {
+        weekCompletion = WeekCompletionHistory()
+        lastRefresh = .distantPast
+        presentedTab = nil
+        showSettingsSheet = false
         projectionID = UUID()
         marksID = UUID()
         historyID = UUID()
@@ -419,7 +426,6 @@ public final class AppViewModel {
         let request = UUID()
         refreshID = request
         isRefreshingAll = true
-        lastRefresh = Date()
         globalBannerError = nil
         defer { if refreshID == request { isRefreshingAll = false } }
 
@@ -434,7 +440,11 @@ public final class AppViewModel {
                 let desiredId = selectedStudent?.educationId ?? preferences.selectedEducationId
                 let target = fetchedStudents.first(where: { $0.educationId == desiredId }) ?? fetchedStudents[0]
                 await activateStudent(target, fetchRemote: forceNetwork)
-                if refreshID == request && diaryError == nil { haptics.trigger(.refreshSnap) }
+                guard refreshID == request, !Task.isCancelled else { return }
+                if forceNetwork, diaryError == nil, !needsSignIn {
+                    lastRefresh = Date()
+                    haptics.trigger(.refreshSnap)
+                }
             } else if selectedStudent == nil {
                 globalBannerError = "Сервер не вернул список учеников"
             }
@@ -460,6 +470,9 @@ public final class AppViewModel {
         haptics.trigger(.navigation)
         preferences.selectedEducationId = profile.educationId
         await activateStudent(profile, fetchRemote: true)
+        if selectedStudent?.educationId == profile.educationId, diaryError == nil, !needsSignIn, !Task.isCancelled {
+            lastRefresh = Date()
+        }
     }
 
     private func activateStudent(_ profile: StudentProfile, fetchRemote: Bool) async {
@@ -550,6 +563,7 @@ public final class AppViewModel {
         for (eduId, map) in overrides {
             let targetEdu = eduId > 0 ? eduId : (selectedStudent?.educationId ?? preferences.selectedEducationId)
             guard targetEdu > 0 else { continue }
+            if targetEdu == selectedStudent?.educationId { weekCompletion.invalidate(taskIDs: Set(map.keys)) }
             let completedKeys = map.filter { $0.value }.map(\.key)
             let uncompletedKeys = map.filter { !$0.value }.map(\.key)
             if !completedKeys.isEmpty {
@@ -565,8 +579,20 @@ public final class AppViewModel {
     public func togglePlannerTask(key: String, educationId: Int) {
         guard selectedStudent?.educationId == educationId else { return }
         let wasCompleted = preferences.completedKeys(for: educationId).contains(key)
+        weekCompletion.invalidate(taskIDs: [key])
         preferences.toggleTaskCompleted(key, educationId: educationId)
         haptics.trigger(wasCompleted ? .toggleOff : .taskComplete)
+        publishSystemSnapshot()
+    }
+
+    public func toggleWeekDay(_ shown: PlannerDaySummary) {
+        guard let id = selectedStudent?.educationId, let current = plan(on: shown.date),
+              current == shown else { return }
+        let before = preferences.completedKeys(for: id)
+        let after = weekCompletion.apply(current, to: before)
+        guard before != after else { return }
+        preferences.plannerCompletedMap[id] = after
+        haptics.trigger(after.count > before.count ? .taskComplete : .toggleOff)
         publishSystemSnapshot()
     }
 
@@ -574,6 +600,7 @@ public final class AppViewModel {
         guard selectedStudent?.educationId == educationId else { return }
         let keys = calendar?.plan[summary.date]?.tasks.map(\.id) ?? []
         guard !keys.isEmpty else { return }
+        weekCompletion.invalidate(taskIDs: Set(keys))
         preferences.setTasksCompleted(keys, completed: completed, educationId: educationId)
         haptics.trigger(completed ? .taskComplete : .toggleOff)
         publishSystemSnapshot()
@@ -591,6 +618,7 @@ public final class AppViewModel {
         let keys = plannerKeys(for: card, on: date)
         guard !keys.isEmpty else { return }
         let alreadyDone = isDiaryCardCompleted(card, on: date)
+        weekCompletion.invalidate(taskIDs: Set(keys))
         preferences.setTasksCompleted(keys, completed: !alreadyDone, educationId: eduId)
         haptics.trigger(alreadyDone ? .toggleOff : .taskComplete)
         showToast(alreadyDone ? "Отметка снята" : "Отмечено выполненным")
@@ -814,7 +842,7 @@ public final class AppViewModel {
         let start = today.weekStart
         async let schedule = try? api.fetchWeeklySchedule(educationId: profile.educationId, weekFrom: start, weekTo: start.addingDays(6))
         async let next = try? api.fetchWeeklySchedule(educationId: profile.educationId, weekFrom: start.addingDays(7), weekTo: start.addingDays(13))
-        async let lessons: Void = loadLessons(in: diaryRangeStart...diaryRangeEnd)
+        async let lessons: Void = loadLessons(in: diaryRangeStart...diaryRangeEnd, epoch: ticket)
         let (currentWeek, nextWeek) = await (schedule, next)
         guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
         if currentWeek != nil || nextWeek != nil {
@@ -825,13 +853,15 @@ public final class AppViewModel {
             }
             rawTimetable = cached + (currentWeek ?? []) + (nextWeek ?? [])
             await cache.saveTimetable(rawTimetable, educationId: profile.educationId)
+            guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
             if old != rawTimetable { await rebuildHomeworkAndSchedule() }
         }
         await lessons
     }
 
-    private func loadLessons(in range: ClosedRange<CalendarDay>, extending: Bool = false, preserveRange: Bool = false) async {
-        guard let profile = selectedStudent else { return }
+    private func loadLessons(in range: ClosedRange<CalendarDay>, extending: Bool = false,
+                             preserveRange: Bool = false, epoch: UInt64? = nil) async {
+        guard !Task.isCancelled, let profile = selectedStudent, epoch == nil || epoch == scopeGuard.epoch else { return }
         let request = UUID()
         diaryID = request
         isLoadingDiary = true

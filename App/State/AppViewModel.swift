@@ -15,6 +15,11 @@ public enum DiaryViewMode: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+enum GradeDestination: Hashable, Sendable {
+    case subject(String)
+    case work(periodID: Int, markID: Int)
+}
+
 public enum GradesSelectionMode: Hashable, Identifiable, Sendable {
     case period(PeriodItemDTO)
     case finalGrades
@@ -123,6 +128,7 @@ public final class AppViewModel {
     public var schoolPeriods: [PeriodItemDTO] = []
     public var periods: [PeriodItemDTO] { schoolPeriods.filter { !$0.isVacation } }
     public var selectedGradeMode: GradesSelectionMode?
+    var gradePath: [GradeDestination] = []
     public var marks: [MarkItemDTO] = []
     public var subjectGrades: [SubjectGradesSummary] = []
     public var isLoadingMarks = false
@@ -385,6 +391,7 @@ public final class AppViewModel {
         rawTimetable = []
         schoolPeriods = []
         selectedGradeMode = nil
+        gradePath = []
         gradePeriodChosenByUser = false
         marks = []
         subjectGrades = []
@@ -795,6 +802,9 @@ public final class AppViewModel {
             if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
                 Task { await selectGradeMode(.period(period)) }
             }
+        case .grade(let periodID, let markID):
+            openTab(.grades)
+            gradePath = [.work(periodID: periodID, markID: markID)]
         case .schedule: openTab(.schedule, date: today)
         case .scheduleDay(let date):
             let chosen = selectableDates.contains(date) ? date : today
@@ -827,6 +837,7 @@ public final class AppViewModel {
         }
         showSettingsSheet = false
         showGatewayHistory = false
+        if tab == .grades { gradePath = [] }
         let hidden = !preferences.isTabVisible(tab)
         presentedTab = hidden ? tab : nil
         if !hidden { activeTab = tab }
@@ -1003,7 +1014,9 @@ public final class AppViewModel {
             guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
 
             let chosen: GradesSelectionMode
-            if gradePeriodChosenByUser, selectedGradeMode == .finalGrades {
+            if case .work(let periodID, _) = gradePath.first, let requested = periods.first(where: { $0.id == periodID }) {
+                chosen = .period(requested)
+            } else if gradePeriodChosenByUser, selectedGradeMode == .finalGrades {
                 chosen = .finalGrades
             } else if gradePeriodChosenByUser, case .period(let previous) = selectedGradeMode,
                       let current = periods.first(where: { $0.id == previous.id }) {

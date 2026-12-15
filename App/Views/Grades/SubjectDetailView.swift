@@ -29,6 +29,7 @@ extension GradeColorPalette {
 struct SubjectDetailView: View {
     let summary: SubjectGradesSummary
     let vm: AppViewModel
+    var focusedMarkID: Int? = nil
 
     @State private var selectedPointIndex: Int?
     @State private var showCalculator = false
@@ -50,6 +51,17 @@ struct SubjectDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { reader in
+            detail
+                .task(id: focusedMarkID) {
+                    guard let focusedMarkID, let work = summary.evaluatedMarks.first(where: { $0.sourceID == focusedMarkID }) else { return }
+                    await Task.yield()
+                    if !Task.isCancelled { reader.scrollTo(work.id, anchor: .center) }
+                }
+        }
+    }
+
+    private var detail: some View {
         let trendPoints = GradeColorPalette.trendPoints(for: summary, useWeights: useWeights)
         let activePoint = selectedPointIndex.flatMap { index -> GradeTrendPoint? in
             guard !trendPoints.isEmpty else { return nil }
@@ -104,13 +116,14 @@ struct SubjectDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(summary.evaluatedMarks) { item in
+                        let focused = focusedMarkID != nil && item.sourceID == focusedMarkID
                         HStack(alignment: .center, spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(item.workTypeName)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary)
-                                        .lineLimit(2)
+                                        .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
 
                                     if useWeights && item.weight > 1.001 {
                                         Text("×\(GradeCalculator.formatCoefficient(item.weight))")
@@ -131,7 +144,7 @@ struct SubjectDetailView: View {
                                         Text("· \(item.comment)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(2)
+                                            .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
                                     }
                                 }
                             }
@@ -141,6 +154,11 @@ struct SubjectDetailView: View {
                             GradeBadgePill(valueText: "\(item.numericValue)", highlight: vm.preferences.highlightMarks)
                         }
                         .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(focused ? .isSelected : [])
+                        .accessibilityIdentifier(focused ? "grade.focused" : "grade.work.\(item.id)")
+                        .listRowBackground(focused ? Color.accentColor.opacity(0.13) : Color(.secondarySystemGroupedBackground))
+                        .id(item.id)
                     }
                 }
             }

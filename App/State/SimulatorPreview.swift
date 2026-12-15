@@ -105,6 +105,10 @@ extension AppViewModel {
         if live { preferences.showLiveLessonAccessory = true }
         showSettingsSheet = screen == "settings" || screen == "history"
         isAuthenticated = true
+        if screen == "grade-link", let link = URL(string: DiaryDeepLink.grade(periodKey: "p_2", markID: 22)) {
+            selectedGradeMode = .period(schoolPeriods[0])
+            handleDeepLink(link)
+        }
     }
 }
 #endif

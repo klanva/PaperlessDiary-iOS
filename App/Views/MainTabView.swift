@@ -4,6 +4,7 @@ import DiaryCore
 struct MainTabView: View {
     @Bindable var vm: AppViewModel
     @Namespace private var profileMorphNamespace
+    @State private var auxiliaryPath: [GradeDestination] = []
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,7 +100,7 @@ struct MainTabView: View {
         .animation(reduceMotion ? nil : .spring(duration: 0.28), value: vm.copyToastText)
         .animation(reduceMotion ? nil : .spring(duration: 0.28), value: vm.globalBannerError)
         .sheet(item: $vm.presentedTab) { tab in
-            NavigationStack {
+            NavigationStack(path: tab == .grades ? $vm.gradePath : $auxiliaryPath) {
                 Group {
                     switch tab {
                     case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)

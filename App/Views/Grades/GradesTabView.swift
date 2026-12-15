@@ -81,8 +81,9 @@ struct GradesTabView: View {
     }
 
     var body: some View {
+        @Bindable var model = vm
         if embedInNavigationStack {
-            NavigationStack {
+            NavigationStack(path: $model.gradePath) {
                 gradesContent
             }
         } else {
@@ -129,6 +130,9 @@ struct GradesTabView: View {
             if embedInNavigationStack {
                 StudentHeaderToolbar(vm: vm, tab: .grades)
             }
+        }
+        .navigationDestination(for: GradeDestination.self) { target in
+            GradeDestinationView(vm: vm, target: target)
         }
         .sheet(item: $calculatorSubject) { subject in
             GradeCalculatorSheet(
@@ -238,9 +242,7 @@ struct GradesTabView: View {
 
                     Section {
                         ForEach(subjects) { summary in
-                            NavigationLink {
-                                SubjectDetailView(summary: summary, vm: vm)
-                            } label: {
+                            NavigationLink(value: GradeDestination.subject(summary.subjectName)) {
                                 SubjectStocksRow(
                                     summary: summary,
                                     useWeights: vm.preferences.isUsedWeight,

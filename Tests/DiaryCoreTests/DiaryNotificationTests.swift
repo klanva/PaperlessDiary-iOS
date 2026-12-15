@@ -38,7 +38,8 @@ final class DiaryNotificationTests: XCTestCase {
         XCTAssertTrue(alert.title.contains("×1,5"))
         XCTAssertEqual(alert.subtitle, "Контрольная работа — Отлично")
         XCTAssertTrue(alert.body.contains("Вышел на «5»!"))
-        XCTAssertEqual(alert.deepLink, "paperlessdiary://grades")
+        XCTAssertEqual(alert.deepLink, "paperlessdiary://grades?period=2&mark=3")
+        XCTAssertEqual(URL(string: alert.deepLink).flatMap(DiaryDeepLink.parse), .grade(periodID: 2, markID: 3))
 
         // 3. Re-running with same marks emits zero duplicates
         let third = DiaryNotificationEngine.evaluateNewMarks(
@@ -95,6 +96,29 @@ final class DiaryNotificationTests: XCTestCase {
             schoolName: "", todayLessons: [], tomorrowRemainingCount: 0, tomorrowTitle: "15 декабря")
         XCTAssertEqual(update.notifications.count, 1)
         XCTAssertTrue(update.notifications.first?.body.contains("всё готово") == true)
+    }
+
+    func testGradeRoutesFallbackWithoutAValidPeriodAndMark() {
+        for address in ["paperlessdiary://grades", "paperlessdiary://grades?mark=5",
+                        "paperlessdiary://grades?period=2&mark=0", "paperlessdiary://grades?period=x&mark=3"] {
+            XCTAssertEqual(URL(string: address).flatMap(DiaryDeepLink.parse), .grades)
+        }
+        XCTAssertEqual(DiaryDeepLink.grade(periodKey: "final", markID: 3), "paperlessdiary://grades")
+    }
+
+    func testPublishedMarkIDsSurviveRefreshWithoutDoubleCounting() throws {
+        let older = MarkItemDTO(id: 5, subjectName: "Химия", date: "11.12.2026", estimateValueCode: "4")
+        let newer = MarkItemDTO(id: 10, subjectName: "Химия", date: "12.12.2026", estimateValueCode: "5")
+        let original = try XCTUnwrap(GradeCalculator.groupBySubject([older]).first?.evaluatedMarks.first)
+        let updated = try XCTUnwrap(GradeCalculator.groupBySubject([newer, older, older]).first)
+        XCTAssertEqual(updated.evaluatedMarks.map(\.sourceID), [10, 5])
+        XCTAssertEqual(updated.evaluatedMarks.last?.id, original.id)
+        XCTAssertEqual(updated.weightedAverage, 4.5)
+        var simulation = GradeSimulationState()
+        simulation.setGrade(3, for: original)
+        let modified = GradeCalculator.projectedMarks(baseMarks: updated.evaluatedMarks, state: simulation)
+        XCTAssertEqual(modified.map(\.numericValue), [5, 3])
+        XCTAssertEqual(modified.last?.sourceID, 5)
     }
 
     func testSaturdayWithLessonsGetsARefreshWindow() {

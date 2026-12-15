@@ -464,12 +464,20 @@ public enum DiaryDeepLink {
         case diary(CalendarDay?)
         case planner
         case grades
+        case grade(periodID: Int, markID: Int)
         case schedule
         case scheduleDay(CalendarDay)
         case food
         case gateway
         case more
         case toggleLiveActivity
+    }
+
+    /// Avoid including the pupil's name, scores and teacher comments in the URL.
+    public static func grade(periodKey: String, markID: Int) -> String {
+        guard periodKey.hasPrefix("p_"), let periodID = Int(periodKey.dropFirst(2)),
+              periodID > 0, markID > 0 else { return "paperlessdiary://grades" }
+        return "paperlessdiary://grades?period=\(periodID)&mark=\(markID)"
     }
 
     public static func parse(_ url: URL) -> Route? {
@@ -491,6 +499,12 @@ public enum DiaryDeepLink {
         case "planner":
             return .planner
         case "grades":
+            if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+               let period = query.first(where: { $0.name == "period" })?.value.flatMap(Int.init),
+               let mark = query.first(where: { $0.name == "mark" })?.value.flatMap(Int.init),
+               period > 0, mark > 0 {
+                return .grade(periodID: period, markID: mark)
+            }
             return .grades
         case "schedule":
             if let date = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "date" })?.value,

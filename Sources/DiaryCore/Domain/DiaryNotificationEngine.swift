@@ -182,7 +182,7 @@ public enum DiaryNotificationEngine {
                 title: title,
                 subtitle: subtitle,
                 body: body,
-                deepLink: "paperlessdiary://grades",
+                deepLink: DiaryDeepLink.grade(periodKey: periodKey, markID: changes.last?.id ?? mark.id),
                 isTimeSensitive: false
             ))
         }

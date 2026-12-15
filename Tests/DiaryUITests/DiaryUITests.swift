@@ -69,6 +69,19 @@ final class DiaryUITests: XCTestCase {
         capture("39-second-student")
     }
 
+    func testGradeNotificationOpensTheExactWorkAndPeriod() {
+        launch("grade-link")
+        let row = app.descendants(matching: .any)["grade.focused"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.navigationBars["Физика"].exists)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(row.label.contains("Контрольная работа"))
+        capture("40-grade-notification")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["grades.subject.Алгебра"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.segmentedControls.buttons.element(boundBy: 1).isSelected)
+    }
+
     func testNativeEntryAndCancellation() {
         launch("login")
         let login = app.buttons["Войти через Госуслуги"]

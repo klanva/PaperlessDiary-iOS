@@ -23,6 +23,7 @@ public struct WorkWeightOption: Hashable, Identifiable, Sendable {
 public struct EvaluatedMark: Identifiable, Hashable, Sendable {
     public let id: String
     public let numericValue: Int
+    public let sourceID: Int?
     public let weight: Double
     public let workTypeName: String
     public let dateText: String
@@ -36,9 +37,11 @@ public struct EvaluatedMark: Identifiable, Hashable, Sendable {
         workTypeName: String,
         dateText: String = "",
         comment: String = "",
-        isHypothetical: Bool = false
+        isHypothetical: Bool = false,
+        sourceID: Int? = nil
     ) {
         self.id = id
+        self.sourceID = sourceID
         self.numericValue = numericValue
         self.weight = weight
         self.workTypeName = workTypeName
@@ -205,12 +208,14 @@ public enum GradeCalculator {
         excludePeriodSummaries: Bool = true
     ) -> [SubjectGradesSummary] {
         var grouped: [String: [MarkItemDTO]] = [:]
+        var seenBySubject: [String: Set<Int>] = [:]
         for mark in marks {
             if excludePeriodSummaries && mark.isPeriodSummaryGrade {
                 continue
             }
             let name = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { continue }
+            if mark.id > 0, !seenBySubject[name, default: []].insert(mark.id).inserted { continue }
             grouped[name, default: []].append(mark)
         }
 
@@ -224,7 +229,7 @@ public enum GradeCalculator {
             let evaluated: [EvaluatedMark] = sortedMarks.enumerated().compactMap { offset, m in
                 guard let val = m.numericValue else { return nil }
                 let typeName = (m.estimateTypeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let stableId = m.id != 0 ? "m_\(m.id)_\(offset)" : "idx_\(offset)|\(m.date)|\(typeName)|\(val)"
+                let stableId = m.id > 0 ? "m_\(m.id)" : "idx_\(offset)|\(m.date)|\(typeName)|\(val)"
                 return EvaluatedMark(
                     id: stableId,
                     numericValue: val,
@@ -232,7 +237,8 @@ public enum GradeCalculator {
                     workTypeName: typeName.isEmpty ? "Оценка" : typeName,
                     dateText: m.date,
                     comment: (m.estimateComment ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                    isHypothetical: false
+                    isHypothetical: false,
+                    sourceID: m.id > 0 ? m.id : nil
                 )
             }
             let wAvg = computeAverage(evaluated, useWeights: true)
@@ -279,7 +285,8 @@ public enum GradeCalculator {
                     workTypeName: mark.workTypeName,
                     dateText: mark.dateText,
                     comment: mark.comment,
-                    isHypothetical: true
+                    isHypothetical: true,
+                    sourceID: mark.sourceID
                 ))
             } else {
                 effective.append(mark)

@@ -203,9 +203,19 @@ final class DiaryUITests: XCTestCase {
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "100 ₽")).firstMatch.exists)
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "730,50")).firstMatch.exists)
+        capture("28-transfer-review")
         alert.buttons["Отмена"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
         XCTAssertTrue(review.isEnabled)
+        app.buttons["Поменять счета местами"].firstMatch.tap()
+        XCTAssertFalse(review.isEnabled)
+        app.buttons["Всё"].firstMatch.tap()
+        XCTAssertTrue(review.isEnabled)
+        review.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "225 ₽")).firstMatch.exists)
+        alert.buttons["Отмена"].tap()
     }
 
     func testProfileAndCalendar() {

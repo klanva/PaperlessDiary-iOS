@@ -394,13 +394,19 @@ public final class DiaryAPIClient: @unchecked Sendable {
             ("sum", formattedSum),
             ("paymentKey", paymentKey)
         ])
-        let (data, _) = try await performAuthenticated(
-            url: url,
-            method: "POST",
-            contentType: "application/x-www-form-urlencoded; charset=UTF-8",
-            body: body
-        )
-        try FoodTransfer.checkResponse(data)
+        try Task.checkCancellation()
+        do {
+            let (data, _) = try await performAuthenticated(
+                url: url, method: "POST",
+                contentType: "application/x-www-form-urlencoded; charset=UTF-8",
+                body: body, allowRetry: false
+            )
+            try FoodTransfer.checkResponse(data)
+        } catch DiaryAPIError.transport {
+            throw FoodTransferIssue.statusUnknown
+        } catch DiaryAPIError.httpStatus {
+            throw FoodTransferIssue.statusUnknown
+        }
     }
 
     private func loadFoodPaymentKey(regId: String) async throws -> String {
@@ -432,31 +438,11 @@ public final class DiaryAPIClient: @unchecked Sendable {
     private func ensureFoodAgreement(regId: String, paymentKey: String) async throws {
         let getURL = Self.fpsBaseURL.appendingPathComponent("getagreement")
         let body = formBody([("RegId", regId), ("paymentKey", paymentKey)])
-        if let (data, _) = try? await performAuthenticated(
-            url: getURL,
-            method: "POST",
-            contentType: "application/x-www-form-urlencoded; charset=UTF-8",
-            body: body
-        ),
-           let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            let payload = (root["data"] as? [String: Any]) ?? root
-            if (payload["agreed"] as? Bool) == true || (payload["result"] as? Bool) == true {
-                return
-            }
-        }
-        let setURL = Self.fpsBaseURL.appendingPathComponent("setagreement")
-        let (setData, _) = try await performAuthenticated(
-            url: setURL,
-            method: "POST",
-            contentType: "application/x-www-form-urlencoded; charset=UTF-8",
-            body: body
+        let (data, _) = try await performAuthenticated(
+            url: getURL, method: "POST",
+            contentType: "application/x-www-form-urlencoded; charset=UTF-8", body: body
         )
-        if let root = (try? JSONSerialization.jsonObject(with: setData)) as? [String: Any] {
-            let payload = (root["data"] as? [String: Any]) ?? root
-            if let err = Self.extractNetrikaError(payload) {
-                throw DiaryAPIError.serverMessage(err)
-            }
-        }
+        try FoodTransfer.requireAgreement(data)
     }
 
     // MARK: - HTTP Core & Bounded Pagination
@@ -532,6 +518,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
         method: String,
         contentType: String = "text/plain",
         body: Data? = nil,
+        allowRetry: Bool = true,
         retriedOnAuth: Bool = false
     ) async throws -> (Data, HTTPURLResponse) {
         guard let token = await tokenManager.validToken(forceRefresh: retriedOnAuth) else {
@@ -550,7 +537,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
         }
 
         let (data, http) = try await performRaw(req)
-        if (http.statusCode == 401 || http.statusCode == 403), !retriedOnAuth {
+        if (http.statusCode == 401 || http.statusCode == 403), allowRetry, !retriedOnAuth {
             if let _ = await tokenManager.forceRefreshToken() {
                 return try await performAuthenticated(
                     url: url,

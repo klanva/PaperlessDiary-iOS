@@ -438,7 +438,16 @@ private struct FoodTransferSheet: View {
     @State private var sliderValue: Double = 0
     @State private var localError: String?
     @State private var showConfirm = false
-    @State private var parsedAmount: Decimal?
+    @State private var review: FoodTransferReview?
+    @State private var needsAgreement = false
+    @FocusState private var editingAmount: Bool
+
+    private var amountError: String? {
+        guard !amountText.isEmpty else { return nil }
+        guard let amount = FoodTransfer.parseAmount(amountText) else { return "Введите сумму от 0,01 до 1 000 000 ₽ с точностью до копеек." }
+        guard let available = fromAccount?.numericBalance else { return "Обновите баланс." }
+        return amount > available ? "На счёте недостаточно средств." : nil
+    }
 
     private var fromAccount: FoodAccountDTO? { vm.foodAccounts.first(where: { $0.id == fromId }) }
     private var toAccount: FoodAccountDTO? { vm.foodAccounts.first(where: { $0.id == toId }) }
@@ -532,9 +541,12 @@ private struct FoodTransferSheet: View {
                 Section("Сумма перевода (₽)") {
                     TextField("0,00", text: $amountText)
                         .keyboardType(.decimalPad)
+                        .focused($editingAmount)
                         .font(.title2.weight(.semibold).monospacedDigit())
                         .accessibilityLabel("Сумма в рублях")
                         .onChange(of: amountText) { _, txt in
+                            localError = nil
+                            needsAgreement = false
                             let clean = txt.trimmingCharacters(in: .whitespacesAndNewlines)
                                 .replacingOccurrences(of: ",", with: ".")
                             if let parsed = Double(clean), parsed >= 0 {
@@ -592,11 +604,14 @@ private struct FoodTransferSheet: View {
                     }
                 }
 
-                if let err = localError {
+                if let err = localError ?? amountError {
                     Section {
                         Text(err)
                             .font(.footnote)
                             .foregroundStyle(.red)
+                        if needsAgreement {
+                            Link("Открыть школьный портал", destination: DiaryAPIClient.rootBaseURL)
+                        }
                     }
                 }
 
@@ -618,7 +633,7 @@ private struct FoodTransferSheet: View {
                     }
                     .adaptiveGlassButton(prominent: true)
                     .controlSize(.large)
-                    .disabled(!vm.canTransfer || amountText.isEmpty)
+                    .disabled(!vm.canTransfer || amountText.isEmpty || amountError != nil)
                     .accessibilityIdentifier("transfer.review")
                     .listRowBackground(Color.clear)
                 }
@@ -629,6 +644,10 @@ private struct FoodTransferSheet: View {
             .navigationTitle("Перевод")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Готово") { editingAmount = false }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }.disabled(vm.isTransferring)
                 }
@@ -649,23 +668,25 @@ private struct FoodTransferSheet: View {
                 sliderValue = 0
                 localError = nil
             }
-            .alert("Подтвердить перевод?", isPresented: $showConfirm) {
+            .alert("Подтвердить перевод?", isPresented: $showConfirm, presenting: review) { details in
                 Button("Отмена", role: .cancel) {}
                 Button("Перевести") {
-                    guard let amount = parsedAmount else { return }
                     Task {
                         do {
-                            try await vm.transferFoodMoney(fromId: fromId, toId: toId, amount: amount)
+                            try await vm.transferFoodMoney(details)
                             dismiss()
                         } catch {
+                            needsAgreement = (error as? FoodTransferIssue) == .needsAgreement
                             localError = error.localizedDescription
+                            vm.haptics.trigger(.warning)
                         }
                     }
                 }
-            } message: {
-                let fromName = fromAccount?.displayTitle ?? fromId
-                let toName = toAccount?.displayTitle ?? toId
-                Text("Со счёта: \(fromName)\nНа счёт: \(toName)\nСумма: \(amountText) ₽")
+            } message: { details in
+                let source = details.source.displayTitle
+                let destination = details.destination.displayTitle
+                let amount = formatInputAmount(NSDecimalNumber(decimal: details.amount).doubleValue)
+                Text("\(source) → \(destination) · \(amount) ₽\n\nПосле перевода\n\(source) — \(formatDecimalRubles(details.sourceAfter)) ₽\n\(destination) — \(formatDecimalRubles(details.destinationAfter)) ₽")
             }
         }
     }
@@ -678,18 +699,16 @@ private struct FoodTransferSheet: View {
     }
 
     private func validateAndConfirm() {
+        editingAmount = false
         localError = nil
-        guard let amount = FoodTransfer.parseAmount(amountText) else {
-            localError = "Введите сумму от 0,01 ₽ до 1 000 000 ₽ с точностью до копеек."
-            return
-        }
+        needsAgreement = false
+        guard let amount = FoodTransfer.parseAmount(amountText), let id = vm.selectedStudent?.educationId else { return }
         do {
-            try FoodTransfer.validate(from: fromId, to: toId, amount: amount, accounts: vm.foodAccounts)
+            review = try FoodTransferReview(educationId: id, from: fromId, to: toId, amount: amount, accounts: vm.foodAccounts)
         } catch {
             localError = error.localizedDescription
             return
         }
-        parsedAmount = amount
         vm.haptics.trigger(.confirm)
         showConfirm = true
     }

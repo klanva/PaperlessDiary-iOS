@@ -167,6 +167,32 @@ final class SchoolDayTests: XCTestCase {
         }
     }
 
+    func testAgreementIsReadOnlyAndRequiresExplicitApproval() throws {
+        for json in [#"{"data":{"agreed":true}}"#, #"{"result":true,"errorCode":0}"#] {
+            try FoodTransfer.requireAgreement(Data(json.utf8))
+        }
+        for json in ["{}", "not JSON", #"{"errorCode":0}"#, #"{"data":{"result":false}}"#,
+                     #"{"agreed":false,"result":true}"#, #"{"agreed":true,"data":{"agreed":false}}"#,
+                     #"{"errorCode":17,"data":{"agreed":true}}"#, #"{"result":true,"success":false}"#] {
+            XCTAssertThrowsError(try FoodTransfer.requireAgreement(Data(json.utf8)), json)
+        }
+    }
+
+    func testReviewKeepsExactBalancesAndRejectsChangedAccounts() throws {
+        func account(_ id: String, _ amount: String) -> FoodAccountDTO {
+            FoodAccountDTO(id: id, accountTypeId: id, accountTypeName: id, customerName: "Саша", balanceText: amount)
+        }
+        let accounts = [account("A", "830,50"), account("B", "225,00")]
+        let review = try FoodTransferReview(educationId: 11, from: "A", to: "B", amount: Decimal(10001)/100, accounts: accounts)
+        XCTAssertEqual(review.sourceAfter, Decimal(73049)/100)
+        XCTAssertEqual(review.destinationAfter, Decimal(32501)/100)
+        XCTAssertNoThrow(try review.validateCurrent(educationId: 11, accounts: accounts.reversed()))
+        XCTAssertThrowsError(try review.validateCurrent(educationId: 12, accounts: accounts))
+        XCTAssertThrowsError(try review.validateCurrent(educationId: 11, accounts: [accounts[0], account("B","225,01")]))
+        XCTAssertThrowsError(try review.validateCurrent(educationId: 11, accounts: accounts + [accounts[0]]))
+        XCTAssertThrowsError(try review.validateCurrent(educationId: 11, accounts: [accounts[0], account("B","")]))
+    }
+
     func testMoneyAndConflictingServerResponses() throws {
         let accounts = ["A", "B"].map { FoodAccountDTO(id: $0, accountTypeId: "1", accountTypeName: $0, customerName: "", balanceText: "25,50") }
         let amount = try XCTUnwrap(FoodTransfer.parseAmount("25,50"))

@@ -1154,21 +1154,21 @@ public final class AppViewModel {
         haptics.trigger(.refreshSnap)
     }
 
-    public func transferFoodMoney(fromId: String, toId: String, amount: Decimal) async throws {
+    public func transferFoodMoney(_ review: FoodTransferReview) async throws {
         guard let profile = selectedStudent else {
             throw DiaryAPIError.serverMessage("Ученик не выбран")
         }
         guard canTransfer else {
             throw DiaryAPIError.serverMessage("Дождитесь обновления баланса.")
         }
-        try FoodTransfer.validate(from: fromId, to: toId, amount: amount, accounts: foodAccounts)
+        try review.validateCurrent(educationId: profile.educationId, accounts: foodAccounts)
         let ticket = scopeGuard.epoch
         isTransferring = true
         hasCurrentBalance = false
         defer { isTransferring = false }
         do {
-            try await api.transferBetweenFoodWallets(regId: profile.regId, fromAccountId: fromId,
-                                                    toAccountId: toId, amount: amount)
+            try await api.transferBetweenFoodWallets(regId: profile.regId, fromAccountId: review.source.id,
+                                                    toAccountId: review.destination.id, amount: review.amount)
         } catch {
             await loadFoodAndGateway(for: profile, ticket: ticket)
             throw error

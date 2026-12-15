@@ -1,5 +1,56 @@
 import Foundation
 
+/// Immutable details reviewed on the confirmation screen. A refresh or a profile switch
+/// between review and submission must not silently change either side of the transfer.
+public struct FoodTransferReview: Equatable, Sendable {
+    public let educationId: Int
+    public let source: FoodAccountDTO
+    public let destination: FoodAccountDTO
+    public let amount: Decimal
+    public let sourceAfter: Decimal
+    public let destinationAfter: Decimal
+
+    public init(educationId: Int, from: String, to: String, amount: Decimal, accounts: [FoodAccountDTO]) throws {
+        try FoodTransfer.validate(from: from, to: to, amount: amount, accounts: accounts)
+        guard educationId > 0, accounts.filter({ $0.id == from || $0.id == to }).count == 2,
+              let source = accounts.first(where: { $0.id == from }),
+              let destination = accounts.first(where: { $0.id == to }),
+              let available = source.numericBalance, let receiving = destination.numericBalance else {
+            throw DiaryAPIError.serverMessage("Обновите оба счёта перед переводом.")
+        }
+        self.educationId = educationId
+        self.source = source
+        self.destination = destination
+        self.amount = amount
+        self.sourceAfter = available - amount
+        self.destinationAfter = receiving + amount
+    }
+
+    public func validateCurrent(educationId: Int, accounts: [FoodAccountDTO]) throws {
+        guard let current = try? Self(educationId: educationId, from: source.id, to: destination.id,
+                                      amount: amount, accounts: accounts), current == self else {
+            throw DiaryAPIError.serverMessage("Данные изменились. Проверьте счета и подтвердите перевод ещё раз.")
+        }
+    }
+}
+
+public enum FoodTransferIssue: LocalizedError, Equatable, Sendable {
+    case needsAgreement
+    case agreementUnavailable
+    case statusUnknown
+
+    public var errorDescription: String? {
+        switch self {
+        case .needsAgreement:
+            return "Проверьте условия сервиса питания на школьном портале. Перевод не отправлен."
+        case .agreementUnavailable:
+            return "Не удалось проверить согласие с условиями питания. Перевод не отправлен."
+        case .statusUnknown:
+            return "Нет подтверждения от сервиса. Сначала проверьте остатки на обоих счетах."
+        }
+    }
+}
+
 public enum FoodTransfer {
     static func checkStatus(code: FlexibleString?, message: String?) throws {
         let value = code?.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
@@ -30,15 +81,42 @@ public enum FoodTransfer {
         guard amount <= available else { throw DiaryAPIError.serverMessage("Недостаточно средств на счёте.") }
     }
 
+    /// Never change the user's agreement settings. Only an unambiguous positive
+    /// status from the service permits the separate, already reviewed request.
+    static func requireAgreement(_ data: Data) throws {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw FoodTransferIssue.agreementUnavailable
+        }
+        var levels = [root]
+        if let nested = root["data"] as? [String: Any] { levels.append(nested) }
+        var approved = false
+        for level in levels {
+            if let code = level["errorCode"], !(code is NSNull),
+               !["0", "ok", "success", "error_success"].contains(String(describing: code).lowercased()) {
+                throw FoodTransferIssue.agreementUnavailable
+            }
+            if let text = level["errorMessage"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw FoodTransferIssue.agreementUnavailable
+            }
+            if let success = level["success"], (success as? Bool) != true { throw FoodTransferIssue.agreementUnavailable }
+            for field in ["agreed", "result"] where level[field] != nil {
+                guard let value = level[field] as? Bool else { throw FoodTransferIssue.agreementUnavailable }
+                guard value else { throw FoodTransferIssue.needsAgreement }
+                approved = true
+            }
+        }
+        guard approved else { throw FoodTransferIssue.agreementUnavailable }
+    }
+
     static func checkResponse(_ data: Data) throws {
-        let unknown = DiaryAPIError.serverMessage("Сервер не подтвердил перевод. Проверьте баланс перед повтором.")
+        let unknown = FoodTransferIssue.statusUnknown
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw unknown }
         var confirmed = false
         var levels = [root]
         if let nested = root["data"] as? [String: Any] { levels.append(nested) }
         for level in levels {
             let message = (level["errorMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let rejected = message.isEmpty ? unknown : DiaryAPIError.serverMessage(message)
+            let rejected: any Error = message.isEmpty ? unknown : DiaryAPIError.serverMessage(message)
             if let code = level["errorCode"], !(code is NSNull) {
                 let value = String(describing: code).lowercased()
                 guard ["0", "ok", "success", "error_success"].contains(value) else { throw rejected }

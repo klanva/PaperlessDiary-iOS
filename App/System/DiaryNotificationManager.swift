@@ -320,7 +320,7 @@ public final class DiaryNotificationManager {
 #endif
     }
 
-    public func scheduleNextBackgroundRefresh(enabled: Bool) {
+    public func scheduleNextBackgroundRefresh(enabled: Bool, extraSchoolDays: Set<CalendarDay>) {
 #if canImport(BackgroundTasks) && !targetEnvironment(simulator)
         let scheduler = BGTaskScheduler.shared
         guard enabled else {
@@ -328,7 +328,7 @@ public final class DiaryNotificationManager {
             return
         }
         let request = BGAppRefreshTaskRequest(identifier: Self.backgroundRefreshTaskID)
-        request.earliestBeginDate = DiaryNotificationEngine.nextBackgroundRefreshDate(from: Date())
+        request.earliestBeginDate = DiaryNotificationEngine.nextBackgroundRefreshDate(from: Date(), extraSchoolDays: extraSchoolDays)
         try? scheduler.submit(request)
 #endif
     }

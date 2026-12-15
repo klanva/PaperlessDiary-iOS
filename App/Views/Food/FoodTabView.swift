@@ -477,7 +477,7 @@ private struct FoodTransferSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Направление перевода") {
+                Section("Счета") {
                     if vm.foodAccounts.count == 2, let fromAcc = fromAccount, let toAcc = toAccount {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -538,7 +538,7 @@ private struct FoodTransferSheet: View {
                     }
                 }
 
-                Section("Сумма перевода (₽)") {
+                Section("Сумма, ₽") {
                     TextField("0,00", text: $amountText)
                         .keyboardType(.decimalPad)
                         .focused($editingAmount)
@@ -619,7 +619,7 @@ private struct FoodTransferSheet: View {
                             if vm.isTransferring {
                                 ProgressView()
                             } else {
-                                Text("Перевести")
+                                Text("Проверить перевод")
                                     .fontWeight(.semibold)
                             }
                             Spacer()

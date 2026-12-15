@@ -50,6 +50,8 @@ public struct DiaryScheduledReminder: Equatable, Sendable {
 
 public struct DiaryNotificationState: Codable, Equatable, Sendable {
     public var markBaselines: [String: Set<Int>]
+    /// Optional so a pre-upgrade baseline decodes silently, without replaying the old grades.
+    public var markValues: [String: [Int: Int]]?
     public var hasGatewayBaseline: Bool
     public var seenGatewayIDs: Set<String>
     public var lastLowBalanceAlertDay: String?
@@ -85,6 +87,12 @@ public enum DiaryNotificationEngine {
             $0.id > 0 && $0.numericValue != nil && !$0.isPeriodSummaryGrade && ids.insert($0.id).inserted
         }
         let currentIDs = ids
+        let previousValues = previousState.markValues?[periodKey] ?? [:]
+        var observed = previousValues
+        for mark in marks { observed[mark.id] = mark.numericValue }
+        var values = previousState.markValues ?? [:]
+        values[periodKey] = observed
+        nextState.markValues = values
 
         // First load for this period establishes a silent baseline (zero historical spam).
         guard let seenIDs = previousState.markBaselines[periodKey] else {
@@ -92,25 +100,32 @@ public enum DiaryNotificationEngine {
             return (nextState, [])
         }
 
+        let corrections = previousValues.filter { id, value in
+            seenIDs.contains(id) && currentIDs.contains(id) && observed[id] != value
+        }
         let newMarks = marks
-            .filter { !seenIDs.contains($0.id) && $0.numericValue != nil }
+            .filter { !seenIDs.contains($0.id) || corrections[$0.id] != nil }
             .sorted { ($0.day ?? .today, $0.id) < ($1.day ?? .today, $1.id) }
 
         nextState.markBaselines[periodKey] = seenIDs.union(currentIDs)
         guard !newMarks.isEmpty else { return (nextState, []) }
 
-        // Batch 3+ simultaneous grades into one clean digest instead of spamming Lock Screen.
+        func displayGrade(_ mark: MarkItemDTO) -> String {
+            guard let value = mark.numericValue else { return "—" }
+            return corrections[mark.id].map { "\($0) → \(value)" } ?? String(value)
+        }
+
+        // Batch 3+ simultaneous grades into one digest.
         if newMarks.count >= 3 {
-            let summaryLine = newMarks.prefix(6).compactMap { mark -> String? in
-                guard let val = mark.numericValue else { return nil }
-                return "\(shortSubject(mark.subjectName)) \(val)"
+            let summaryLine = newMarks.prefix(6).map { mark in
+                "\(shortSubject(mark.subjectName)) \(displayGrade(mark))"
             }.joined(separator: " · ")
             let extra = newMarks.count > 6 ? " и ещё \(newMarks.count - 6)" : ""
             let digest = DiaryNotificationPayload(
                 id: "grades-batch-\(periodKey)-\(newMarks.map(\.id).sorted().last ?? 0)",
                 category: .grade,
                 threadIdentifier: "diary.grades",
-                title: "Новые оценки (\(newMarks.count))",
+                title: corrections.isEmpty ? "Новые оценки (\(newMarks.count))" : "Обновлены оценки (\(newMarks.count))",
                 subtitle: nil,
                 body: summaryLine + extra,
                 deepLink: "paperlessdiary://grades",
@@ -119,20 +134,32 @@ public enum DiaryNotificationEngine {
             return (nextState, [digest])
         }
 
-        let oldMarks = marks.filter { seenIDs.contains($0.id) }
+        let oldMarks = marks.filter { seenIDs.contains($0.id) }.map { mark -> MarkItemDTO in
+            guard let original = corrections[mark.id] else { return mark }
+            return MarkItemDTO(id: mark.id, subjectId: mark.subjectId, subjectName: mark.subjectName,
+                               date: mark.date, estimateValueCode: String(original), estimateTypeName: mark.estimateTypeName)
+        }
         let oldGrouped = Dictionary(uniqueKeysWithValues: GradeCalculator.groupBySubject(oldMarks).map { ($0.subjectName, $0) })
         let newGrouped = Dictionary(uniqueKeysWithValues: GradeCalculator.groupBySubject(marks).map { ($0.subjectName, $0) })
 
+        // A pair of grades from one subject should only announce the change in average once.
         var alerts: [DiaryNotificationPayload] = []
+        var announced = Set<String>()
         for mark in newMarks {
-            guard let val = mark.numericValue else { continue }
-            let weight = GradeCalculator.weight(for: mark.estimateTypeName)
-            let weightBadge = (useWeights && weight > 1.001) ? " (×\(GradeCalculator.formatCoefficient(weight)))" : ""
-            let title = "\(mark.subjectName) · \(val)\(weightBadge)"
+            let subject = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard announced.insert(subject).inserted else { continue }
+            let changes = newMarks.filter { $0.subjectName.trimmingCharacters(in: .whitespacesAndNewlines) == subject }
+            let scores = changes.map { item -> String in
+                let weight = GradeCalculator.weight(for: item.estimateTypeName)
+                let badge = (useWeights && weight > 1.001) ? " (×\(GradeCalculator.formatCoefficient(weight)))" : ""
+                return displayGrade(item) + badge
+            }.joined(separator: ", ")
+            let title = subject.isEmpty ? "Оценки · \(scores)" : "\(subject) · \(scores)"
 
             let workType = mark.estimateTypeName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let comment = mark.estimateComment?.trimmingCharacters(in: .whitespacesAndNewlines)
             let subtitle: String? = {
+                if changes.count > 1 { return nil }
                 switch (workType?.isEmpty == false ? workType : nil, comment?.isEmpty == false ? comment : nil) {
                 case (let w?, let c?): return "\(w) — \(c)"
                 case (let w?, nil): return w
@@ -142,8 +169,8 @@ public enum DiaryNotificationEngine {
             }()
 
             let body = gradeImpactText(
-                oldSummary: oldGrouped[mark.subjectName],
-                newSummary: newGrouped[mark.subjectName],
+                oldSummary: oldGrouped[subject],
+                newSummary: newGrouped[subject],
                 useWeights: useWeights,
                 thresholds: thresholds
             )
@@ -177,6 +204,11 @@ public enum DiaryNotificationEngine {
         if let oldAvg = oldSummary?.displayedAverage(useWeights: useWeights) {
             let oldText = GradeCalculator.formatAverage(oldAvg)
             let oldRounded = thresholds.roundedGrade(for: oldAvg)
+            if newSummary.evaluatedMarks.count == 1 { return "Оценка за работу изменена" }
+            if oldText == newText {
+                if oldRounded != newRounded { return "Прогноз за период — «\(newRounded)»" }
+                return "Средний балл остался \(newText)"
+            }
 
             if newRounded > oldRounded {
                 return "Вышел на «\(newRounded)»! Средний: \(oldText) → \(newText)"
@@ -200,7 +232,8 @@ public enum DiaryNotificationEngine {
             }
             return "Средний балл: \(oldText) → \(newText) (идёт на «\(newRounded)»)"
         }
-        return "Средний балл: \(newText) (идёт на «\(newRounded)»)"
+        if newSummary.evaluatedMarks.count == 1 { return "Первая оценка за период" }
+        return "Средний балл \(newText) · прогноз «\(newRounded)»"
     }
 
     // MARK: - 2. Turnstile / Gateway Notifications (Entry & Exit — Today Only)
@@ -224,7 +257,8 @@ public enum DiaryNotificationEngine {
             return (nextState, [])
         }
 
-        let freshEvents = events.filter { !previousState.seenGatewayIDs.contains($0.id) && exitStatus($0.direction) != nil }
+        let known = Set(previousState.seenGatewayIDs.map(gatewayKey))
+        let freshEvents = events.filter { !known.contains(gatewayKey($0.id)) && exitStatus($0.direction) != nil }
         // Keep only today's IDs even when the server temporarily returns a partial page.
         let priorToday = previousState.seenGatewayIDs.filter {
             guard let stamp = $0.split(separator: "|").first else { return false }
@@ -247,7 +281,7 @@ public enum DiaryNotificationEngine {
                     if tomorrowRemainingCount > 0 {
                         return "На \(tomorrowTitle) осталось \(russianTaskCount(tomorrowRemainingCount))"
                     }
-                    return "На \(tomorrowTitle) заданий нет"
+                    return "На \(tomorrowTitle) всё готово"
                 } else {
                     let eventMinutes = parseClockMinutes(timeLabel)
                     if let next = todayLessons.first(where: { slot in
@@ -365,16 +399,13 @@ public enum DiaryNotificationEngine {
 
     // MARK: - 5. Adaptive BGAppRefresh Cadence (Maximizes iOS Daytime Priority)
 
-    /// Schedules 15-min windows during Moscow school hours, 30-min in evening, and sleeps overnight/weekends
-    /// so iOS rewards the app with higher daytime BGTask execution budget.
-    public static func nextBackgroundRefreshDate(from now: Date) -> Date {
+    /// This is a lower bound for iOS. Use a known weekend class in addition to the weekday fallback.
+    public static func nextBackgroundRefreshDate(from now: Date, extraSchoolDays: Set<CalendarDay> = []) -> Date {
         let cal = DiaryDates.moscowCalendar
         let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: now)
         let day = CalendarDay(date: now)
         let minutes = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-        let isWeekday = (1...5).contains(day.isoWeekday)
-
-        if isWeekday {
+        if day.isoWeekday <= 5 || extraSchoolDays.contains(day) {
             if minutes >= 7 * 60 + 30 && minutes < 18 * 60 + 30 {
                 return now.addingTimeInterval(15 * 60)
             }
@@ -386,9 +417,8 @@ public enum DiaryNotificationEngine {
             }
         }
 
-        // Jump cleanly to 07:30 on the next school weekday (Mon–Fri).
         var candidate = day.addingDays(1)
-        while candidate.isoWeekday > 5 {
+        while candidate.isoWeekday > 5 && !extraSchoolDays.contains(candidate) {
             candidate = candidate.addingDays(1)
         }
         return candidate.toDate(hour: 7, minute: 30)
@@ -405,9 +435,18 @@ public enum DiaryNotificationEngine {
         }
     }
 
+    /// The portal can return a Moscow timestamp and an ISO timestamp for the same passage.
+    /// Keep the persisted raw ID format readable by older versions, comparing instants and directions.
+    private static func gatewayKey(_ id: String) -> String {
+        let fields = id.split(separator: "|", maxSplits: 1)
+        guard fields.count == 2, let moment = DiaryDates.parseServerDateTime(String(fields[0])),
+              let exit = exitStatus(String(fields[1])) else { return id }
+        return "\(Int(moment.timeIntervalSince1970))|\(exit)"
+    }
+
     public static func gatewayTimeline(_ events: [GatewayItemDTO]) -> [GatewayItemDTO] {
         var seen = Set<String>()
-        return events.filter { seen.insert($0.id).inserted }
+        return events.filter { seen.insert(gatewayKey($0.id)).inserted }
             .map { ($0, DiaryDates.parseServerDateTime($0.datetime) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
             .map { $0.0 }

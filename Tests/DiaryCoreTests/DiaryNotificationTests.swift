@@ -51,6 +51,63 @@ final class DiaryNotificationTests: XCTestCase {
         XCTAssertTrue(third.notifications.isEmpty)
     }
 
+    func testCorrectionOfAnExistingGradeUsesOriginalAverageOnlyOnce() throws {
+        func evaluate(_ state: DiaryNotificationState, _ score: String) -> (state: DiaryNotificationState, notifications: [DiaryNotificationPayload]) {
+            let marks = [
+                MarkItemDTO(id: 1, subjectName: "Физика", date: "11.12.2026", estimateValueCode: "5"),
+                MarkItemDTO(id: 2, subjectName: "Физика", date: "12.12.2026", estimateValueCode: score)
+            ]
+            return DiaryNotificationEngine.evaluateNewMarks(previousState: state, periodKey: "p", marks: marks,
+                                                            useWeights: true, thresholds: GradeThresholds())
+        }
+        let legacy = Data(#"{"markBaselines":{"p":[1,2]},"hasGatewayBaseline":false,"seenGatewayIDs":[]}"#.utf8)
+        let first = evaluate(try JSONDecoder().decode(DiaryNotificationState.self, from: legacy), "3")
+        XCTAssertTrue(first.notifications.isEmpty)
+        let corrected = evaluate(first.state, "5")
+        XCTAssertEqual(corrected.notifications.count, 1)
+        XCTAssertEqual(corrected.notifications.first?.title, "Физика · 3 → 5")
+        XCTAssertTrue(corrected.notifications.first?.body.contains("4,00 → 5,00") == true)
+        let restored = try JSONDecoder().decode(DiaryNotificationState.self, from: JSONEncoder().encode(corrected.state))
+        XCTAssertTrue(evaluate(restored, "5").notifications.isEmpty)
+    }
+
+    func testTwoMarksInSameSubjectAnnounceOneAverageWithoutRepeatingIt() {
+        let marks = (1...3).map { MarkItemDTO(id: $0, subjectName: "История", date: "14.12.2026", estimateValueCode: "5") }
+        let pair = DiaryNotificationEngine.evaluateNewMarks(previousState: DiaryNotificationState(markBaselines: ["p": [1]]),
+            periodKey: "p", marks: marks, useWeights: false, thresholds: GradeThresholds())
+        XCTAssertEqual(pair.notifications.count, 1)
+        XCTAssertEqual(pair.notifications.first?.title, "История · 5, 5")
+        XCTAssertEqual(pair.notifications.first?.body, "Средний балл остался 5,00")
+        let empty = DiaryNotificationEngine.evaluateNewMarks(previousState: pair.state,
+            periodKey: "p", marks: [], useWeights: false, thresholds: GradeThresholds())
+        XCTAssertTrue(DiaryNotificationEngine.evaluateNewMarks(previousState: empty.state, periodKey: "p", marks: marks,
+            useWeights: false, thresholds: GradeThresholds()).notifications.isEmpty)
+    }
+
+    func testGatewayTimeFormatAndSpellingCannotReplayAnEntry() {
+        let today = CalendarDay(year: 2026, month: 12, day: 14)
+        let a = GatewayItemDTO(datetime: "2026-12-14T05:42:00Z", direction: "entry")
+        let b = GatewayItemDTO(datetime: "14.12.2026 08:42:00", direction: " ВХОД ")
+        let exit = GatewayItemDTO(datetime: "14.12.2026 08:42:00", direction: "out")
+        XCTAssertEqual(DiaryNotificationEngine.gatewayTimeline([a, b, exit]).count, 2)
+        let state = DiaryNotificationState(hasGatewayBaseline: true, seenGatewayIDs: [a.id])
+        let update = DiaryNotificationEngine.evaluateNewGatewayEvents(previousState: state, events: [b, exit], today: today,
+            schoolName: "", todayLessons: [], tomorrowRemainingCount: 0, tomorrowTitle: "15 декабря")
+        XCTAssertEqual(update.notifications.count, 1)
+        XCTAssertTrue(update.notifications.first?.body.contains("всё готово") == true)
+    }
+
+    func testSaturdayWithLessonsGetsARefreshWindow() {
+        let friday = CalendarDay(year: 2026, month: 12, day: 18)
+        let saturday = friday.addingDays(1)
+        let night = friday.toDate(hour: 23, minute: 0)
+        let schoolHour = saturday.toDate(hour: 9, minute: 0)
+        XCTAssertEqual(DiaryNotificationEngine.nextBackgroundRefreshDate(from: night, extraSchoolDays: [saturday]),
+                       saturday.toDate(hour: 7, minute: 30))
+        XCTAssertEqual(DiaryNotificationEngine.nextBackgroundRefreshDate(from: schoolHour, extraSchoolDays: [saturday]),
+                       schoolHour.addingTimeInterval(900))
+    }
+
     func testThreeOrMoreNewMarksCollapseIntoSingleDigest() {
         let baseline = DiaryNotificationState(markBaselines: ["p_2": [1]])
         let batch = [

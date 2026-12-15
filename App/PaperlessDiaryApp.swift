@@ -87,7 +87,7 @@ struct PaperlessDiaryApp: App {
                             Task { await vm.biometricLock.authenticate() }
                         }
                     case .background:
-                        vm.notifications.scheduleNextBackgroundRefresh(enabled: vm.isAuthenticated && vm.hasBackgroundAlertsEnabled)
+                        vm.scheduleNextSchoolRefresh()
                         vm.biometricLock.lockIfEnabled(enabled: vm.isAuthenticated && vm.preferences.biometricLockEnabled)
                     default:
                         break

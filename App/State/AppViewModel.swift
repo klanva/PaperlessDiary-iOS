@@ -71,6 +71,15 @@ public final class AppViewModel {
         latestSnapshot?.tomorrowRemainingCount ?? 0
     }
 
+    public func scheduleNextSchoolRefresh() {
+        let start = CalendarDay.today
+        let extra = (0...7).map { start.addingDays($0) }.filter { day in
+            day.isoWeekday > 5 && !slots(on: day).isEmpty
+        }
+        notifications.scheduleNextBackgroundRefresh(enabled: isAuthenticated && hasBackgroundAlertsEnabled,
+                                                    extraSchoolDays: Set(extra))
+    }
+
     public var hasBackgroundAlertsEnabled: Bool {
         preferences.notifyNewGrades || preferences.notifyGateway || preferences.notifyLowBalance || preferences.notifyHomeworkReminder
     }
@@ -242,7 +251,7 @@ public final class AppViewModel {
             consumePendingRouteIfNeeded()
             liveActivity.syncStatus()
             await refreshAll(forceNetwork: true)
-            notifications.scheduleNextBackgroundRefresh(enabled: hasBackgroundAlertsEnabled)
+            scheduleNextSchoolRefresh()
         }
     }
 
@@ -686,7 +695,7 @@ public final class AppViewModel {
             isAuthenticated = true
             if selectedStudent == nil { await loadCachedStudentsFirst() }
         }
-        notifications.scheduleNextBackgroundRefresh(enabled: isAuthenticated && hasBackgroundAlertsEnabled)
+        scheduleNextSchoolRefresh()
         guard isAuthenticated, hasBackgroundAlertsEnabled, !isRefreshingAll, !isTransferring else { return }
         syncPendingWidgetOverridesIfNeeded()
         if CalendarDay.today != today {
@@ -703,8 +712,8 @@ public final class AppViewModel {
             if preferences.notifyHomeworkReminder && !isLoadingDiary && !isRefreshingAll {
                 group.addTask { await self.refreshUpcomingLessons(for: profile, ticket: ticket) }
             }
-            if preferences.notifyGateway || preferences.notifyLowBalance {
-                group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
+            if (preferences.notifyGateway || preferences.notifyLowBalance) && !isLoadingFood {
+                group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket, alertsOnly: true) }
             }
         }
         await syncEveningHomeworkReminder()
@@ -1073,42 +1082,53 @@ public final class AppViewModel {
         if preferences.notifyNewGrades { await notifications.deliver(result.notifications) }
     }
 
-    public func loadFoodAndGateway(for profile: StudentProfile, ticket: UInt64) async {
+    public func loadFoodAndGateway(for profile: StudentProfile, ticket: UInt64, alertsOnly: Bool = false) async {
         guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
         let request = UUID()
         foodID = request
         isLoadingFood = true
-        foodError = nil
+        if !alertsOnly { foodError = nil }
         defer { if request == foodID { isLoadingFood = false } }
 
+        // A background gateway check should not fetch two months of purchases.
+        let checkAccounts = !alertsOnly || preferences.notifyLowBalance
+        let checkGateway = !alertsOnly || preferences.notifyGateway
         let toDay = CalendarDay.today
         let fromDay = toDay.addingDays(-59)
-
-        async let accTask: Result<[FoodAccountDTO], Error> = {
+        let api = self.api
+        async let accTask: Result<[FoodAccountDTO], Error>? = {
+            guard checkAccounts else { return nil }
             do { return .success(try await api.fetchFoodAccounts(regId: profile.regId)) }
             catch { return .failure(error) }
         }()
-        async let salesTask = try? api.fetchFoodSales(regId: profile.regId, fromDay: fromDay, toDay: toDay)
-        async let gwTask = try? api.fetchGatewayEvents(educationId: profile.educationId, limit: 30)
+        async let salesTask: [FoodSaleDTO]? = {
+            guard !alertsOnly else { return nil }
+            return try? await api.fetchFoodSales(regId: profile.regId, fromDay: fromDay, toDay: toDay)
+        }()
+        async let gwTask: [GatewayItemDTO]? = {
+            guard checkGateway else { return nil }
+            return try? await api.fetchGatewayEvents(educationId: profile.educationId, limit: 30)
+        }()
 
         let (accResult, sales, gw) = await (accTask, salesTask, gwTask)
         guard request == foodID, !Task.isCancelled,
               scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket) else { return }
 
         switch accResult {
-        case .success(let accs):
+        case nil: break
+        case .success(let accs)?:
             foodAccounts = accs
             foodError = nil
             hasCurrentBalance = !accs.isEmpty && accs.allSatisfy { $0.numericBalance != nil }
-        case .failure(let err):
+        case .failure(let err)?:
             foodError = err.localizedDescription
             hasCurrentBalance = false
         }
-        salesUnavailable = sales == nil
+        if !alertsOnly { salesUnavailable = sales == nil }
         if let sales { foodSales = sales.filter { !$0.isRemoved } }
-        gatewayUnavailable = gw == nil
+        if checkGateway { gatewayUnavailable = gw == nil }
         if let gw { gatewayEvents = DiaryNotificationEngine.gatewayTimeline(gw) }
-        if case .success(let accs) = accResult { await cache.saveFoodAccounts(accs, educationId: profile.educationId) }
+        if case .success(let accs)? = accResult { await cache.saveFoodAccounts(accs, educationId: profile.educationId) }
         if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
         if let gw, request == foodID { await cache.saveGateway(gw, educationId: profile.educationId) }
 
@@ -1130,7 +1150,7 @@ public final class AppViewModel {
                 if preferences.notifyGateway { outgoing.append(contentsOf: eval.notifications) }
             }
 
-            if case .success(let accs) = accResult, preferences.notifyLowBalance {
+            if case .success(let accs)? = accResult, preferences.notifyLowBalance {
                 let eval = DiaryNotificationEngine.evaluateLowBalance(
                     previousState: state,
                     accounts: accs,

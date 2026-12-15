@@ -60,7 +60,7 @@ struct NotificationsSettingsView: View {
                                 let granted = await vm.notifications.requestAuthorizationIfNeeded()
                                 if granted {
                                     await vm.syncEveningHomeworkReminder()
-                                    vm.notifications.scheduleNextBackgroundRefresh(enabled: vm.hasBackgroundAlertsEnabled)
+                                    vm.scheduleNextSchoolRefresh()
                                 }
                             }
                         } label: {
@@ -74,8 +74,8 @@ struct NotificationsSettingsView: View {
             Section {
                 Toggle(isOn: $prefs.notifyNewGrades) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Новые оценки")
-                        Text("Оценка, вес и влияние на средний балл")
+                        Text("Оценки")
+                        Text("Новые и исправленные оценки, изменения среднего балла")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -190,7 +190,7 @@ struct NotificationsSettingsView: View {
                 _ = await vm.notifications.requestAuthorizationIfNeeded()
             }
             await vm.syncEveningHomeworkReminder()
-            vm.notifications.scheduleNextBackgroundRefresh(enabled: vm.hasBackgroundAlertsEnabled)
+            vm.scheduleNextSchoolRefresh()
         }
     }
 }

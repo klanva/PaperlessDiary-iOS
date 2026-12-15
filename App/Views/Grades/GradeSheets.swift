@@ -1,8 +1,7 @@
 import SwiftUI
 import DiaryCore
 
-// MARK: - What-If Calculator Sheet
-
+/// A single in-memory scenario for additions, changes and exclusions.
 struct GradeCalculatorSheet: View {
     let subject: SubjectGradesSummary
     let useWeights: Bool
@@ -10,33 +9,35 @@ struct GradeCalculatorSheet: View {
     let haptics: HapticsManager
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedWork: WorkWeightOption = GradeCalculator.menuWorks[0]
-    @State private var addedMarks: [EvaluatedMark] = []
+    @State private var selectedWork = GradeCalculator.menuWorks[0]
+    @State private var simulation = GradeSimulationState()
     @State private var targetAverage: Double
+    @State private var showingMarks = false
 
     init(subject: SubjectGradesSummary, useWeights: Bool, thresholds: GradeThresholds, haptics: HapticsManager) {
         self.subject = subject
         self.useWeights = useWeights
         self.thresholds = thresholds
         self.haptics = haptics
-        let base = GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
-        self._targetAverage = State(initialValue: thresholds.suggestedTarget(from: base))
-    }
-
-    private var baseAvg: Double? {
-        GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
+        let base = subject.displayedAverage(useWeights: useWeights)
+        _targetAverage = State(initialValue: thresholds.suggestedTarget(from: base))
     }
 
     private var currentMarks: [EvaluatedMark] {
-        subject.evaluatedMarks + addedMarks
+        GradeCalculator.projectedMarks(baseMarks: subject.evaluatedMarks, state: simulation)
     }
 
-    private var projectedAvg: Double? {
+    private var projectedAverage: Double? {
         GradeCalculator.computeAverage(currentMarks, useWeights: useWeights)
     }
 
-    private var sliderTicks: [Double] {
-        [2, thresholds.minForThree, thresholds.minForFour, thresholds.minForFive, 5]
+    private func change(_ update: (inout GradeSimulationState) -> Void) {
+        let before = projectedAverage
+        var state = simulation
+        update(&state)
+        simulation = state
+        let rises = before.map { (projectedAverage ?? 0) > $0 + 1e-6 } ?? false
+        haptics.trigger(rises ? .gradeUpgrade : .tap)
     }
 
     var body: some View {
@@ -44,148 +45,55 @@ struct GradeCalculatorSheet: View {
             List {
                 Section {
                     GradeForecastHeroRow(
-                        baseAvg: baseAvg,
-                        projectedAvg: projectedAvg,
+                        baseAverage: subject.displayedAverage(useWeights: useWeights),
+                        projectedAverage: projectedAverage,
                         thresholds: thresholds,
-                        canReset: !addedMarks.isEmpty,
+                        canReset: !simulation.isEmpty,
                         onReset: {
                             haptics.trigger(.tap)
-                            addedMarks.removeAll()
+                            simulation.reset()
                         }
                     )
                 }
 
                 Section("Добавить оценку") {
-                    Picker("Тип работы", selection: $selectedWork) {
-                        ForEach(GradeCalculator.menuWorks) { option in
-                            Text(option.labelText).tag(option)
-                        }
-                    }
-
-                    GlassControlGroup(spacing: 8) {
-                        HStack(spacing: 8) {
-                            ForEach([5, 4, 3, 2], id: \.self) { val in
-                                Button {
-                                    let prevAvg = projectedAvg ?? 0
-                                    addedMarks.append(EvaluatedMark(
-                                        id: UUID().uuidString,
-                                        numericValue: val,
-                                        weight: selectedWork.weight,
-                                        workTypeName: selectedWork.name,
-                                        isHypothetical: true
-                                    ))
-                                    let nextAvg = GradeCalculator.computeAverage(subject.evaluatedMarks + addedMarks, useWeights: useWeights) ?? 0
-                                    haptics.trigger(nextAvg > prevAvg && val >= 4 ? .gradeUpgrade : .tap)
-                                } label: {
-                                    Text("\(val)")
-                                        .font(.headline.bold())
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 36)
-                                }
-                                .adaptiveGlassButton(prominent: false)
-                                .accessibilityIdentifier("forecast.add.\(val)")
+                    if useWeights {
+                        Picker("Тип работы", selection: $selectedWork) {
+                            ForEach(GradeCalculator.menuWorks) { work in
+                                Text(work.labelText).tag(work)
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    addButtons
+                    if !simulation.addedWorks.isEmpty { addedWorks }
+                }
 
-                    if !addedMarks.isEmpty {
-                        FlowWrapStack(spacing: 6) {
-                            ForEach(addedMarks) { mark in
-                                Button {
-                                    haptics.trigger(.tap)
-                                    addedMarks.removeAll { $0.id == mark.id }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text("\(mark.numericValue) (×\(GradeCalculator.formatCoefficient(mark.weight)))")
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.caption2)
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.accentColor.opacity(0.15), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
+                if !subject.evaluatedMarks.isEmpty {
+                    Section {
+                        DisclosureGroup(isExpanded: $showingMarks) {
+                            ForEach(subject.evaluatedMarks) { mark in
+                                markMenu(mark)
                             }
+                        } label: {
+                            let changes = simulation.excludedMarkIds.count + simulation.editedMarks.count
+                            Text(changes == 0 ? "Изменить оценки в расчёте" : "Изменено в расчёте: \(changes)")
                         }
+                        .accessibilityIdentifier("forecast.edit")
+                    } footer: {
+                        if showingMarks { Text("Пробные изменения видны только в калькуляторе.") }
                     }
                 }
 
-                Section("Сколько оценок нужно до цели") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledContent("Целевой балл") {
-                            Text(GradeCalculator.formatAverage(targetAverage))
-                                .font(.headline.bold())
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .foregroundStyle(Color.accentColor)
-                        }
-
-                        AdaptiveTickSlider(
-                            title: "Целевой балл",
-                            value: $targetAverage,
-                            in: 2.0...5.0,
-                            step: 0.05,
-                            ticks: sliderTicks,
-                            minIcon: "chart.line.flattrend.xyaxis",
-                            maxIcon: "star.fill",
-                            onTickChange: {
-                                haptics.trigger(.sliderDetent)
-                            }
-                        )
-
-                        FlowWrapStack(spacing: 8) {
-                            ForEach(thresholds.quickPresets, id: \.self) { preset in
-                                let isSelected = abs(targetAverage - preset) < 0.03
-                                Button(GradeCalculator.formatAverage(preset)) {
-                                    haptics.trigger(.navigation)
-                                    withAnimation(.spring(duration: 0.2)) {
-                                        targetAverage = preset
-                                    }
-                                }
-                                .font(.caption.weight(.semibold))
-                                .adaptiveGlassButton(prominent: isSelected)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-
-                    let needed5 = GradeCalculator.countNeeded(
-                        currentMarks: currentMarks,
-                        addingGrade: 5,
-                        workWeight: selectedWork.weight,
-                        targetAverage: targetAverage,
-                        useWeights: useWeights
-                    )
-                    let needed4 = GradeCalculator.countNeeded(
-                        currentMarks: currentMarks,
-                        addingGrade: 4,
-                        workWeight: selectedWork.weight,
-                        targetAverage: targetAverage,
-                        useWeights: useWeights
-                    )
-
-                    HStack {
-                        Text(useWeights ? "Пятёрок (\(selectedWork.coefficientText))" : "Пятёрок")
-                        Spacer()
-                        Text(forecast(needed5, grade: 5))
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .foregroundStyle(needed5 == 0 ? .green : .primary)
-                    }
-                    HStack {
-                        Text(useWeights ? "Четвёрок (\(selectedWork.coefficientText))" : "Четвёрок")
-                        Spacer()
-                        Text(forecast(needed4, grade: 4))
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .foregroundStyle(needed4 == 0 ? .green : .primary)
+                if !currentMarks.isEmpty {
+                    Section {
+                        goalPicker
+                        goalResult
                     }
                 }
             }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(16)
+            .adaptiveSoftScrollEdge()
             .navigationTitle("Калькулятор · \(subject.subjectName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -196,275 +104,220 @@ struct GradeCalculatorSheet: View {
         }
     }
 
-    private func forecast(_ count: Int?, grade: Int) -> String {
-        if let count { return count == 0 ? "Цель достигнута" : "\(count) шт." }
-        if currentMarks.isEmpty { return "Нет оценок" }
-        return targetAverage >= Double(grade) ? "Недостижимо" : "Больше 25"
-    }
-}
-
-// MARK: - Multi-Correction & Exclusion Simulator Sheet
-
-struct GradeCorrectionSheet: View {
-    let subject: SubjectGradesSummary
-    let useWeights: Bool
-    let thresholds: GradeThresholds
-    let haptics: HapticsManager
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var sim = GradeSimulationState()
-    @State private var newWorkType: WorkWeightOption = GradeCalculator.menuWorks[0]
-
-    private var baseAvg: Double? {
-        GradeCalculator.computeAverage(subject.evaluatedMarks, useWeights: useWeights)
-    }
-
-    private var projectedAvg: Double? {
-        GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights)
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    GradeForecastHeroRow(
-                        baseAvg: baseAvg,
-                        projectedAvg: projectedAvg,
-                        thresholds: thresholds,
-                        canReset: !sim.isEmpty,
-                        onReset: {
-                            haptics.trigger(.tap)
-                            sim.reset()
-                        }
-                    )
-                }
-
-                Section("Исправить существующие оценки") {
-                    if subject.evaluatedMarks.isEmpty {
-                        Text("Оценок пока нет")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(subject.evaluatedMarks) { mark in
-                            let isExcluded = sim.excludedMarkIds.contains(mark.id)
-                            let override = sim.editedMarks[mark.id]
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(mark.workTypeName)\u{00A0}·\u{00A0}×\(GradeCalculator.formatCoefficient(mark.weight))")
-                                            .font(.subheadline.weight(.medium))
-                                            .strikethrough(isExcluded)
-                                            .foregroundStyle(isExcluded ? .secondary : .primary)
-                                        Text(mark.dateText)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        let prev = projectedAvg ?? 0
-                                        if isExcluded {
-                                            sim.excludedMarkIds.remove(mark.id)
-                                        } else {
-                                            sim.excludedMarkIds.insert(mark.id)
-                                            sim.editedMarks.removeValue(forKey: mark.id)
-                                        }
-                                        let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
-                                        haptics.trigger(next > prev ? .gradeUpgrade : .toggle)
-                                    } label: {
-                                        Text(isExcluded ? "Вернуть" : "Исключить")
-                                            .font(.caption.weight(.medium))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color(.tertiarySystemFill), in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                if !isExcluded {
-                                    HStack(spacing: 6) {
-                                        Text("Было \(mark.numericValue) →")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        ForEach([5, 4, 3, 2], id: \.self) { targetVal in
-                                            let selected = override == targetVal
-                                            Button {
-                                                let prev = projectedAvg ?? 0
-                                                if selected {
-                                                    sim.editedMarks.removeValue(forKey: mark.id)
-                                                } else {
-                                                    sim.editedMarks[mark.id] = targetVal
-                                                }
-                                                let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
-                                                haptics.trigger(next > prev ? .gradeUpgrade : .tap)
-                                            } label: {
-                                                Text("\(targetVal)")
-                                                    .font(.subheadline.bold())
-                                                    .frame(width: 36, height: 32)
-                                                    .foregroundStyle(selected ? .white : .primary)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: 8)
-                                                            .fill(selected ? Color.accentColor : Color(.tertiarySystemFill))
-                                                    )
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                        Spacer()
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
+    private var addButtons: some View {
+        GlassControlGroup(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach([5, 4, 3, 2], id: \.self) { value in
+                    Button {
+                        let mark = EvaluatedMark(
+                            id: UUID().uuidString, numericValue: value,
+                            weight: useWeights ? selectedWork.weight : 1,
+                            workTypeName: useWeights ? selectedWork.name : "Оценка",
+                            isHypothetical: true
+                        )
+                        change { $0.addedWorks.append(mark) }
+                    } label: {
+                        Text("\(value)").font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                     }
-                }
-
-                Section("Добавить новые работы в прогноз") {
-                    Picker("Вид работы", selection: $newWorkType) {
-                        ForEach(GradeCalculator.menuWorks) { option in
-                            Text(option.labelText).tag(option)
-                        }
-                    }
-
-                    GlassControlGroup(spacing: 8) {
-                        HStack(spacing: 8) {
-                            ForEach([5, 4, 3, 2], id: \.self) { val in
-                                Button {
-                                    let prev = projectedAvg ?? 0
-                                    sim.addedWorks.append(EvaluatedMark(
-                                        id: UUID().uuidString,
-                                        numericValue: val,
-                                        weight: newWorkType.weight,
-                                        workTypeName: newWorkType.name,
-                                        isHypothetical: true
-                                    ))
-                                    let next = GradeCalculator.simulate(baseMarks: subject.evaluatedMarks, state: sim, useWeights: useWeights) ?? 0
-                                    haptics.trigger(next > prev && val >= 4 ? .gradeUpgrade : .tap)
-                                } label: {
-                                    Text("+\(val)")
-                                        .font(.headline.bold())
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 34)
-                                }
-                                .adaptiveGlassButton(prominent: false)
-                            }
-                        }
-                    }
-
-                    if !sim.addedWorks.isEmpty {
-                        ForEach(sim.addedWorks) { item in
-                            HStack {
-                                Text("\(item.workTypeName) · ×\(GradeCalculator.formatCoefficient(item.weight))")
-                                    .font(.subheadline)
-                                Spacer()
-                                Text("\(item.numericValue)")
-                                    .font(.headline.bold())
-                                    .foregroundStyle(Color.accentColor)
-                                Button {
-                                    haptics.trigger(.tap)
-                                    sim.addedWorks.removeAll { $0.id == item.id }
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .foregroundStyle(.red)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    .adaptiveGlassButton(prominent: false)
+                    .accessibilityLabel("Добавить \(value)")
+                    .accessibilityIdentifier("forecast.add.\(value)")
                 }
             }
-            .navigationTitle("Исправление · \(subject.subjectName)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var addedWorks: some View {
+        FlowWrapStack(spacing: 6) {
+            ForEach(simulation.addedWorks) { mark in
+                let label = useWeights && mark.weight != 1
+                    ? "\(mark.numericValue) ×\(GradeCalculator.formatCoefficient(mark.weight))"
+                    : "\(mark.numericValue)"
+                Button {
+                    change { state in state.addedWorks.removeAll { $0.id == mark.id } }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(label).font(.subheadline.weight(.semibold))
+                        Image(systemName: "xmark.circle.fill").font(.caption)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.10), in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Убрать \(label), \(mark.workTypeName)")
+            }
+        }
+    }
+
+    private func markMenu(_ mark: EvaluatedMark) -> some View {
+        let excluded = simulation.excludedMarkIds.contains(mark.id)
+        let replacement = simulation.editedMarks[mark.id]
+        let date = CalendarDay.parse(mark.dateText)?.ruShortDateTitle ?? mark.dateText
+        let subtitle = useWeights && mark.weight != 1
+            ? "\(date) · ×\(GradeCalculator.formatCoefficient(mark.weight))" : date
+        return Menu {
+            if excluded || replacement != nil {
+                Button("Вернуть \(mark.numericValue)", systemImage: "arrow.uturn.backward") {
+                    change { $0.setGrade(mark.numericValue, for: mark) }
                 }
             }
+            ForEach([5, 4, 3, 2, 1].filter { $0 != mark.numericValue && $0 != replacement }, id: \.self) { grade in
+                Button("Заменить на \(grade)") {
+                    change { $0.setGrade(grade, for: mark) }
+                }
+            }
+            if !excluded {
+                Divider()
+                Button("Исключить из расчёта", systemImage: "minus.circle") {
+                    change { $0.setGrade(nil, for: mark) }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mark.workTypeName)
+                        .font(.subheadline.weight(.medium))
+                        .strikethrough(excluded)
+                        .foregroundStyle(excluded ? .secondary : .primary)
+                    if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if excluded {
+                    Text("Исключена").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    if replacement != nil {
+                        Text("\(mark.numericValue)").strikethrough().foregroundStyle(.secondary)
+                    }
+                    GradeBadgePill(valueText: "\(replacement ?? mark.numericValue)", highlight: true)
+                }
+                Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("forecast.mark.\(mark.id)")
+    }
+
+    private var goalPicker: some View {
+        VStack(spacing: 8) {
+            LabeledContent("Целевой балл") {
+                Menu {
+                    ForEach(thresholds.quickPresets, id: \.self) { preset in
+                        Button {
+                            targetAverage = preset
+                        } label: {
+                            if abs(targetAverage - preset) < 0.001 {
+                                Label(GradeCalculator.formatAverage(preset), systemImage: "checkmark")
+                            } else {
+                                Text(GradeCalculator.formatAverage(preset))
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(GradeCalculator.formatAverage(targetAverage))
+                            .font(.headline.monospacedDigit())
+                            .contentTransition(.numericText())
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                    }
+                    .frame(minHeight: 44)
+                }
+                .accessibilityLabel("Выбрать целевой балл")
+                .accessibilityValue(GradeCalculator.formatAverage(targetAverage))
+            }
+            AdaptiveTickSlider(
+                title: "Целевой балл", value: $targetAverage, in: 2...5, step: 0.05,
+                ticks: [2, thresholds.minForThree, thresholds.minForFour, thresholds.minForFive, 5],
+                onTickChange: { haptics.trigger(.sliderDetent) }
+            )
+            .accessibilityValue(GradeCalculator.formatAverage(targetAverage))
+        }
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var goalResult: some View {
+        if let average = projectedAverage, average + 1e-6 >= targetAverage {
+            Label("Цель достигнута", systemImage: "checkmark.circle")
+                .foregroundStyle(GradeColorPalette.color(forGrade: 5))
+                .accessibilityIdentifier("forecast.reached")
+        } else if targetAverage >= 5 {
+            Text("При текущих оценках средний балл 5,00 недостижим.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            neededRow(5, title: "Нужно пятёрок")
+            if targetAverage < 4 { neededRow(4, title: "Или четвёрок") }
+        }
+    }
+
+    private func neededRow(_ grade: Int, title: String) -> some View {
+        let count = GradeCalculator.countNeeded(currentMarks: currentMarks, addingGrade: grade,
+            workWeight: selectedWork.weight, targetAverage: targetAverage, useWeights: useWeights)
+        return LabeledContent(title) {
+            Text(count.map(String.init) ?? "Больше 25")
+                .fontWeight(.semibold)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .foregroundStyle(.primary)
+                .accessibilityIdentifier("forecast.needed.\(grade)")
         }
     }
 }
 
 private struct GradeForecastHeroRow: View {
-    let baseAvg: Double?
-    let projectedAvg: Double?
+    let baseAverage: Double?
+    let projectedAverage: Double?
     let thresholds: GradeThresholds
     let canReset: Bool
     let onReset: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var delta: Double? {
-        guard let base = baseAvg, let proj = projectedAvg else { return nil }
-        let d = proj - base
-        return abs(d) >= 0.005 ? d : nil
-    }
-
     var body: some View {
-        let accent = GradeColorPalette.color(for: projectedAvg ?? baseAvg, thresholds: thresholds)
-        let progress = min(1.0, max(0.0, (projectedAvg ?? baseAvg ?? 0) / 5.0))
-
-        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        let accent = GradeColorPalette.color(for: projectedAverage, thresholds: thresholds)
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
         layout {
-            ZStack {
-                Circle()
-                    .stroke(accent.opacity(0.16), lineWidth: 6)
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(accent.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.spring(duration: 0.35), value: progress)
-
-                if let proj = projectedAvg ?? baseAvg {
-                    Text("\(thresholds.roundedGrade(for: proj))")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(accent)
-                        .contentTransition(.numericText())
+            VStack(alignment: .leading, spacing: 5) {
+                if let projectedAverage {
+                    Text("Прогноз за период · \(thresholds.roundedGrade(for: projectedAverage))")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    let base = GradeCalculator.formatAverage(baseAverage)
+                    let value = GradeCalculator.formatAverage(projectedAverage)
+                    FlowWrapStack(spacing: 8) {
+                        if baseAverage != nil && base != value {
+                            HStack(spacing: 8) {
+                                Text(base).font(.title3.monospacedDigit())
+                                Image(systemName: "arrow.right").font(.subheadline)
+                            }
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Было \(base)")
+                        }
+                        Text(value)
+                            .font(.system(.title, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(accent)
+                            .accessibilityIdentifier("forecast.average")
+                    }
                 } else {
-                    Text("—")
-                        .font(.headline)
+                    Text("Нет оценок для расчёта")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 50, height: 50)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("Порог «5»: \(GradeCalculator.formatAverage(thresholds.minForFive))")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let delta {
-                        let sign = delta > 0 ? "+" : "−"
-                        Text("\(sign)\(GradeCalculator.formatAverage(abs(delta)))")
-                            .font(.caption2.monospacedDigit().bold())
-                            .lineLimit(1).fixedSize()
-                            .foregroundStyle(delta > 0 ? Color(red: 0.12, green: 0.65, blue: 0.34) : .red)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background((delta > 0 ? Color.green : Color.red).opacity(0.14), in: Capsule())
-                            .contentTransition(.numericText())
-                    }
-                }
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if GradeCalculator.formatAverage(baseAvg) != GradeCalculator.formatAverage(projectedAvg) {
-                        Text(GradeCalculator.formatAverage(baseAvg))
-                            .font(.subheadline.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "arrow.right")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Text(GradeCalculator.formatAverage(projectedAvg))
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(accent)
-
-                }
-                .lineLimit(1).minimumScaleFactor(0.8)
-            }
-
-            if typeSize < .xxLarge { Spacer(minLength: 0) }
-
+            .frame(maxWidth: .infinity, alignment: .leading)
             if canReset {
                 Button("Сброс", action: onReset)
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .adaptiveGlassButton(prominent: false)
+                    .fixedSize()
             }
         }
         .padding(.vertical, 4)

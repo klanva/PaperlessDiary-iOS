@@ -158,6 +158,41 @@ final class SchoolDayTests: XCTestCase {
         XCTAssertEqual(GradeCalculator.countNeeded(currentMarks: marks, addingGrade: 5, workWeight: 1.5, targetAverage: 4.6, useWeights: true), 1)
     }
 
+    func testForecastUsesReplacementsExclusionsAndNewWorksInTheSamePlan() throws {
+        let control = EvaluatedMark(id: "c", numericValue: 3, weight: 1.5, workTypeName: "Контрольная")
+        let homework = EvaluatedMark(id: "h", numericValue: 2, weight: 1, workTypeName: "ДЗ")
+        let added = EvaluatedMark(id: "a", numericValue: 4, weight: 1, workTypeName: "Тест", isHypothetical: true)
+        let original = [control, homework]
+        var state = GradeSimulationState()
+        state.setGrade(5, for: control)
+        state.setGrade(nil, for: homework)
+        state.addedWorks.append(added)
+        let current = GradeCalculator.projectedMarks(baseMarks: original, state: state)
+        XCTAssertEqual(current.map(\.numericValue), [5, 4])
+        XCTAssertEqual(current.map(\.weight), [1.5, 1])
+        XCTAssertTrue(current.allSatisfy(\.isHypothetical))
+        XCTAssertEqual(try XCTUnwrap(GradeCalculator.simulate(baseMarks: original, state: state, useWeights: true)), 4.60, accuracy: 1e-6)
+        XCTAssertEqual(GradeCalculator.countNeeded(currentMarks: current, addingGrade: 5, workWeight: 1, targetAverage: 4.60, useWeights: true), 0)
+        XCTAssertEqual(GradeCalculator.countNeeded(currentMarks: current, addingGrade: 5, workWeight: 1, targetAverage: 4.60, useWeights: false), 1)
+        XCTAssertEqual(original.map(\.numericValue), [3, 2])
+        state.reset()
+        XCTAssertTrue(state.isEmpty)
+        XCTAssertEqual(GradeCalculator.projectedMarks(baseMarks: original, state: state), original)
+    }
+
+    func testExcludingAllMarksDoesNotShowOldGradeAndRestoreRemovesEdits() {
+        let mark = EvaluatedMark(id: "one", numericValue: 4, weight: 1, workTypeName: "Тест")
+        var state = GradeSimulationState()
+        state.setGrade(5, for: mark)
+        state.setGrade(nil, for: mark)
+        XCTAssertTrue(state.editedMarks.isEmpty)
+        XCTAssertNil(GradeCalculator.simulate(baseMarks: [mark], state: state, useWeights: true))
+        state.setGrade(4, for: mark)
+        state.setGrade(6, for: mark)
+        XCTAssertTrue(state.isEmpty)
+        XCTAssertEqual(GradeCalculator.simulate(baseMarks: [mark], state: state, useWeights: false), 4.0)
+    }
+
     func testUnreportedBalanceIsNotZeroAndCannotTriggerAnAlert() throws {
         for raw in [#"{"id":"a"}"#, #"{"id":"b","sum":"20oops"}"#] {
             let account = try JSONDecoder().decode(FoodAccountDTO.self, from: Data(raw.utf8))

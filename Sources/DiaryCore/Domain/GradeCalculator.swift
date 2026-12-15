@@ -112,6 +112,18 @@ public struct GradeSimulationState: Equatable, Sendable {
         editedMarks.isEmpty && excludedMarkIds.isEmpty && addedWorks.isEmpty
     }
 
+    /// A nil value excludes the mark. Restoring its original value removes both kinds of override.
+    public mutating func setGrade(_ grade: Int?, for mark: EvaluatedMark) {
+        if let grade {
+            guard (1...5).contains(grade) else { return }
+            excludedMarkIds.remove(mark.id)
+            editedMarks[mark.id] = grade == mark.numericValue ? nil : grade
+        } else {
+            excludedMarkIds.insert(mark.id)
+            editedMarks.removeValue(forKey: mark.id)
+        }
+    }
+
     public mutating func reset() {
         editedMarks.removeAll()
         excludedMarkIds.removeAll()
@@ -249,12 +261,11 @@ public enum GradeCalculator {
         return totalWeighted / totalWeight
     }
 
-    /// Simulates multiple edits, exclusions, and new hypothetical works without mutating original marks.
-    public static func simulate(
+    /// Keep the average and the number of works needed for the target on the same set of marks.
+    public static func projectedMarks(
         baseMarks: [EvaluatedMark],
-        state: GradeSimulationState,
-        useWeights: Bool
-    ) -> Double? {
+        state: GradeSimulationState
+    ) -> [EvaluatedMark] {
         var effective: [EvaluatedMark] = []
         for mark in baseMarks {
             if state.excludedMarkIds.contains(mark.id) {
@@ -275,7 +286,15 @@ public enum GradeCalculator {
             }
         }
         effective.append(contentsOf: state.addedWorks)
-        return computeAverage(effective, useWeights: useWeights)
+        return effective
+    }
+
+    public static func simulate(
+        baseMarks: [EvaluatedMark],
+        state: GradeSimulationState,
+        useWeights: Bool
+    ) -> Double? {
+        computeAverage(projectedMarks(baseMarks: baseMarks, state: state), useWeights: useWeights)
     }
 
     /// Computes minimum count of grade `targetGrade` (with given `workWeight`) needed to reach `targetAverage`.
@@ -295,11 +314,11 @@ public enum GradeCalculator {
         var sumVal = 0.0
         var sumW = 0.0
         for m in currentMarks {
-            let w = useWeights ? m.weight : 1.0
+            let w = useWeights ? max(0.01, m.weight) : 1.0
             sumVal += Double(m.numericValue) * w
             sumW += w
         }
-        let addW = useWeights ? workWeight : 1.0
+        let addW = useWeights ? max(0.01, workWeight) : 1.0
         for count in 1...maxCount {
             let cand = (sumVal + Double(count * addingGrade) * addW) / (sumW + Double(count) * addW)
             if cand >= targetAverage - 1e-6 {

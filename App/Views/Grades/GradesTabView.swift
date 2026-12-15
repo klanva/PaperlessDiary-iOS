@@ -16,7 +16,6 @@ struct GradesTabView: View {
     var embedInNavigationStack: Bool = true
 
     @State private var calculatorSubject: SubjectGradesSummary?
-    @State private var correctionSubject: SubjectGradesSummary?
     @State private var searchText = ""
     @State private var sortOrder: GradesSortOrder = .alphabetical
     @Namespace private var periodNamespace
@@ -134,15 +133,6 @@ struct GradesTabView: View {
         }
         .sheet(item: $calculatorSubject) { subject in
             GradeCalculatorSheet(
-                subject: subject,
-                useWeights: vm.preferences.isUsedWeight,
-                thresholds: thresholds,
-                haptics: vm.haptics
-            )
-            .adaptiveSheetChrome(detents: [.large])
-        }
-        .sheet(item: $correctionSubject) { subject in
-            GradeCorrectionSheet(
                 subject: subject,
                 useWeights: vm.preferences.isUsedWeight,
                 thresholds: thresholds,
@@ -297,14 +287,6 @@ struct GradesTabView: View {
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button {
                                     vm.haptics.trigger(.tap)
-                                    correctionSubject = summary
-                                } label: {
-                                    Label("Исправить", systemImage: "wand.and.stars")
-                                }
-                                .tint(.indigo)
-
-                                Button {
-                                    vm.haptics.trigger(.tap)
                                     calculatorSubject = summary
                                 } label: {
                                     Label("Калькулятор", systemImage: "plus.forwardslash.minus")
@@ -317,12 +299,6 @@ struct GradesTabView: View {
                                     calculatorSubject = summary
                                 } label: {
                                     Label("Калькулятор оценок", systemImage: "plus.forwardslash.minus")
-                                }
-                                Button {
-                                    vm.haptics.trigger(.tap)
-                                    correctionSubject = summary
-                                } label: {
-                                    Label("Симулятор исправления", systemImage: "wand.and.stars")
                                 }
                             }
                         }
@@ -343,7 +319,7 @@ struct GradesTabView: View {
         }
     }
 
-    // MARK: - Apple Health Circular GPA Hero Card
+    // MARK: - Overall average for the selected period
 
     private func gradeSummary(overall: Double) -> some View {
         let count = vm.subjectGrades.filter { !$0.evaluatedMarks.isEmpty }.count
@@ -402,7 +378,7 @@ private struct SubjectStocksRow: View {
 
     var body: some View {
         let color = GradeColorPalette.color(for: avg, thresholds: thresholds)
-        let recent = Array(summary.evaluatedMarks.prefix(typeSize.isAccessibilitySize ? 3 : 5))
+        let recent = Array(summary.evaluatedMarks.prefix(typeSize >= .xxLarge ? 3 : 5))
         let points = typeSize >= .xLarge || hint != nil ? [] : trend
         let minVal = points.map(\.runningAverage).min() ?? 2.0
         let maxVal = points.map(\.runningAverage).max() ?? 5.0
@@ -430,7 +406,7 @@ private struct SubjectStocksRow: View {
                         } else {
                             ForEach(recent) { mark in
                                 Text("\(mark.numericValue)")
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .font(.system(.caption, design: .rounded, weight: .semibold))
                                     .foregroundStyle(highlightMarks ? GradeColorPalette.color(forGrade: mark.numericValue) : .secondary)
                             }
                             if summary.evaluatedMarks.count > recent.count {

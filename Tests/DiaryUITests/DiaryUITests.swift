@@ -291,6 +291,7 @@ final class DiaryUITests: XCTestCase {
         algebra.tap()
         let calculator = app.buttons["Калькулятор"].firstMatch
         XCTAssertTrue(calculator.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Исправить"].exists)
         capture("14-subject")
         calculator.tap()
         let add = app.buttons["forecast.add.5"].firstMatch
@@ -298,8 +299,30 @@ final class DiaryUITests: XCTestCase {
         add.tap()
         let reset = app.buttons["Сброс"].firstMatch
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        let average = app.staticTexts["forecast.average"].firstMatch
+        XCTAssertTrue(average.waitForExistence(timeout: 5))
+        XCTAssertEqual(average.label, "4,65")
         capture("15-forecast")
+        let disclosure = app.descendants(matching: .any)["forecast.edit"].firstMatch
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
+        disclosure.tap()
+        let mark = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'forecast.mark.'")).firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        mark.tap()
+        let change = app.buttons["Заменить на 3"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        change.tap()
+        XCTAssertTrue(change.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(average.label, "4,41")
+        capture("29-forecast-edit")
         reset.tap()
         XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(average.label, "4,60")
+        app.buttons["Готово"].firstMatch.tap()
+        XCTAssertTrue(calculator.waitForExistence(timeout: 5))
+        calculator.tap()
+        XCTAssertTrue(average.waitForExistence(timeout: 5))
+        XCTAssertEqual(average.label, "4,60")
+        XCTAssertFalse(reset.exists)
     }
 }

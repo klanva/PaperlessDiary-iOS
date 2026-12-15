@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import UIKit
 import DiaryCore
 
 struct GradeTrendPoint: Identifiable, Hashable {
@@ -14,21 +15,25 @@ struct GradeTrendPoint: Identifiable, Hashable {
 enum GradeColorPalette {
     static func color(for average: Double?, thresholds: GradeThresholds) -> Color {
         guard let average else { return .secondary }
-        switch thresholds.roundedGrade(for: average) {
-        case 5: return Color(red: 0.12, green: 0.65, blue: 0.34)
-        case 4: return Color(red: 0.18, green: 0.48, blue: 0.88)
-        case 3: return Color(red: 0.88, green: 0.56, blue: 0.12)
-        default: return Color(red: 0.84, green: 0.24, blue: 0.22)
-        }
+        return color(forGrade: thresholds.roundedGrade(for: average))
     }
 
+    /// Keep small numbers readable against both the list and the tinted grade badges.
     static func color(forGrade grade: Int) -> Color {
+        let light: UInt32
+        let dark: UInt32
         switch grade {
-        case 5: return Color(red: 0.12, green: 0.65, blue: 0.34)
-        case 4: return Color(red: 0.18, green: 0.48, blue: 0.88)
-        case 3: return Color(red: 0.88, green: 0.56, blue: 0.12)
-        default: return Color(red: 0.84, green: 0.24, blue: 0.22)
+        case 5: light = 0x086936; dark = 0x68E69F
+        case 4: light = 0x1359AA; dark = 0x86C3FF
+        case 3: light = 0x884A00; dark = 0xFFC26B
+        default: light = 0xA5222A; dark = 0xFF9191
         }
+        return Color(uiColor: UIColor { traits in
+            let code = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((code >> 16) & 255) / 255,
+                           green: CGFloat((code >> 8) & 255) / 255,
+                           blue: CGFloat(code & 255) / 255, alpha: 1)
+        })
     }
 
     static func trendPoints(for summary: SubjectGradesSummary, useWeights: Bool) -> [GradeTrendPoint] {
@@ -51,7 +56,6 @@ struct SubjectDetailView: View {
 
     @State private var selectedPointIndex: Int?
     @State private var showCalculator = false
-    @State private var showCorrection = false
     @Namespace private var sheetMorphNamespace
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -88,38 +92,16 @@ struct SubjectDetailView: View {
                         interactiveStocksChart(accent: accent, points: trendPoints, selected: activePoint)
                     }
 
-                    let canFix = (currentAverage ?? 5.0) + 1e-6 < thresholds.minForFive
-                        && summary.evaluatedMarks.contains { $0.numericValue < 5 }
-                    GlassControlGroup(spacing: 10) {
-                        let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-                        layout {
-                            Button {
-                                vm.haptics.trigger(.tap)
-                                showCalculator = true
-                            } label: {
-                                Text("Калькулятор")
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1).minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity, minHeight: 30)
-                            }
-                            .adaptiveGlassButton(prominent: !canFix)
-                            .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
-
-                            if canFix {
-                                Button {
-                                    vm.haptics.trigger(.tap)
-                                    showCorrection = true
-                                } label: {
-                                    Text("Исправить")
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1).minimumScaleFactor(0.85)
-                                        .frame(maxWidth: .infinity, minHeight: 30)
-                                }
-                                .adaptiveGlassButton(prominent: true)
-                                .adaptiveZoomTransitionSource("corrSheet", in: sheetMorphNamespace)
-                            }
-                        }
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        showCalculator = true
+                    } label: {
+                        Text("Калькулятор")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 32)
                     }
+                    .adaptiveGlassButton(prominent: true)
+                    .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
                     .padding(.top, 2)
                 }
                 .padding(.vertical, 6)
@@ -216,16 +198,6 @@ struct SubjectDetailView: View {
             .adaptiveSheetChrome(detents: [.large])
             .adaptiveZoomSheetTransition(sourceID: "calcSheet", in: sheetMorphNamespace)
         }
-        .sheet(isPresented: $showCorrection) {
-            GradeCorrectionSheet(
-                subject: summary,
-                useWeights: useWeights,
-                thresholds: thresholds,
-                haptics: vm.haptics
-            )
-            .adaptiveSheetChrome(detents: [.large])
-            .adaptiveZoomSheetTransition(sourceID: "corrSheet", in: sheetMorphNamespace)
-        }
     }
 
     // MARK: - Hero Header (Zero vertical jump during chart scrubbing)
@@ -266,7 +238,9 @@ struct SubjectDetailView: View {
                         .foregroundStyle(.primary)
                     Text("·")
                         .foregroundStyle(.tertiary)
-                    Text("\(point.workTypeName) (×\(GradeCalculator.formatCoefficient(point.weight)))")
+                    Text(useWeights && point.weight != 1
+                         ? "\(point.workTypeName) (×\(GradeCalculator.formatCoefficient(point.weight)))"
+                         : point.workTypeName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -445,7 +419,7 @@ struct SubjectDetailView: View {
             }
             .frame(height: 10)
 
-            HStack(spacing: 14) {
+            FlowWrapStack(spacing: 12) {
                 ForEach(nonZero, id: \.grade) { item in
                     HStack(spacing: 5) {
                         Circle()
@@ -459,7 +433,6 @@ struct SubjectDetailView: View {
                             .foregroundStyle(.primary)
                     }
                 }
-                Spacer(minLength: 0)
             }
         }
         .padding(.vertical, 4)

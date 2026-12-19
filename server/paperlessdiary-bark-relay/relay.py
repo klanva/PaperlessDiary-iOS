@@ -271,6 +271,7 @@ class Config:
     password: str
     jwt_token: str
     sso_key: str
+    diary_proxy: str
     education_id: int | None
     grade_cutoff: float
     use_weights: bool
@@ -305,6 +306,7 @@ class Config:
             password=(os.getenv("DIARY_PASSWORD") or "").strip(),
             jwt_token=(os.getenv("DIARY_JWT_TOKEN") or "").strip(),
             sso_key=(os.getenv("DIARY_SSO_KEY") or "").strip(),
+            diary_proxy=(os.getenv("DIARY_PROXY") or "").strip(),
             education_id=edu_id,
             grade_cutoff=cutoff,
             use_weights=env_bool("USE_WEIGHTS", True),
@@ -374,6 +376,8 @@ class DiaryPortalClient:
         self.cfg = cfg
         self.http = requests.Session()
         self.http.headers.update({"User-Agent": USER_AGENT})
+        if cfg.diary_proxy:
+            self.http.proxies.update({"http": cfg.diary_proxy, "https": cfg.diary_proxy})
         saved_auth = state.get("auth") or {}
         self.jwt_token: str = saved_auth.get("jwt_token") or cfg.jwt_token
         self.sso_key: str = saved_auth.get("sso_key") or cfg.sso_key
@@ -997,6 +1001,7 @@ def main() -> int:
     parser.add_argument("--env", default=".env", help="Path to .env file")
     parser.add_argument("--once", action="store_true", help="Run a single poll cycle and exit")
     parser.add_argument("--test", action="store_true", help="Send a test Bark push and exit")
+    parser.add_argument("--doctor", action="store_true", help="Check Bark and dnevnik2 reachability")
     args = parser.parse_args()
 
     if Path(args.env).exists():
@@ -1004,6 +1009,35 @@ def main() -> int:
 
     cfg = Config.from_env()
     bark = BarkClient(cfg)
+
+    if args.doctor:
+        ok = True
+        try:
+            r = requests.get(f"{cfg.bark_server}/ping", timeout=10)
+            print(f"[OK] Bark {cfg.bark_server}/ping -> HTTP {r.status_code} {r.text.strip()[:80]}")
+        except Exception as exc:
+            ok = False
+            print(f"[FAIL] Bark {cfg.bark_server}/ping -> {exc}")
+
+        proxies = {"http": cfg.diary_proxy, "https": cfg.diary_proxy} if cfg.diary_proxy else None
+        via = f" via {cfg.diary_proxy}" if cfg.diary_proxy else " (direct)"
+        try:
+            r = requests.get(
+                f"{PORTAL_BASE}/api/journal/esa/sso-key-url",
+                params={"p_redirect_url": PORTAL_BASE},
+                headers={"User-Agent": USER_AGENT},
+                proxies=proxies,
+                timeout=10,
+            )
+            print(f"[OK] Portal dnevnik2.petersburgedu.ru{via} -> HTTP {r.status_code}")
+        except Exception as exc:
+            ok = False
+            print(f"[FAIL] Portal dnevnik2.petersburgedu.ru{via} -> {exc}")
+
+        print(f"[INFO] BARK_DEVICE_KEY: {'configured' if cfg.bark_key and not cfg.bark_key.startswith('PASTE_') else 'NOT SET'}")
+        has_auth = bool((cfg.email and cfg.password and not cfg.email.startswith('your_')) or cfg.jwt_token)
+        print(f"[INFO] Portal auth: {'configured' if has_auth else 'NOT SET'}")
+        return 0 if ok else 1
 
     if args.test:
         bark.send(

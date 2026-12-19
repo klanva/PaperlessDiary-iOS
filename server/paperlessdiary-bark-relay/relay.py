@@ -21,9 +21,10 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urlencode, urljoin, urlparse
 
 import requests
 
@@ -272,6 +273,8 @@ class Config:
     jwt_token: str
     sso_key: str
     diary_proxy: str
+    diary_relay_url: str
+    diary_relay_secret: str
     education_id: int | None
     grade_cutoff: float
     use_weights: bool
@@ -307,6 +310,8 @@ class Config:
             jwt_token=(os.getenv("DIARY_JWT_TOKEN") or "").strip(),
             sso_key=(os.getenv("DIARY_SSO_KEY") or "").strip(),
             diary_proxy=(os.getenv("DIARY_PROXY") or "").strip(),
+            diary_relay_url=(os.getenv("DIARY_RELAY_URL") or "").strip(),
+            diary_relay_secret=(os.getenv("DIARY_RELAY_SECRET") or "").strip(),
             education_id=edu_id,
             grade_cutoff=cutoff,
             use_weights=env_bool("USE_WEIGHTS", True),
@@ -371,13 +376,36 @@ class BarkClient:
         log.info("Bark push delivered: %s -> %s", title, deep_link)
 
 
+@dataclass
+class PortalResponse:
+    status_code: int
+    headers: dict[str, str]
+    set_cookies: list[str]
+    text: str
+
+    def header(self, name: str) -> str | None:
+        low = name.lower()
+        for k, v in self.headers.items():
+            if k.lower() == low:
+                return v
+        return None
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}: {self.text[:200]}")
+
+
 class DiaryPortalClient:
     def __init__(self, cfg: Config, state: dict[str, Any]) -> None:
         self.cfg = cfg
         self.http = requests.Session()
         self.http.headers.update({"User-Agent": USER_AGENT})
-        if cfg.diary_proxy:
+        if cfg.diary_proxy and not cfg.diary_relay_url:
             self.http.proxies.update({"http": cfg.diary_proxy, "https": cfg.diary_proxy})
+        self.relay_http = requests.Session()
         saved_auth = state.get("auth") or {}
         self.jwt_token: str = saved_auth.get("jwt_token") or cfg.jwt_token
         self.sso_key: str = saved_auth.get("sso_key") or cfg.sso_key
@@ -410,31 +438,136 @@ class DiaryPortalClient:
             return val
         return quote(val, safe="-._~!$&'()*+/:@?")
 
-    def _absorb_cookies(self, resp: requests.Response) -> None:
-        for cookie in resp.cookies:
-            if not cookie.value:
+    def _absorb_cookies(self, resp: PortalResponse) -> None:
+        for raw_cookie in resp.set_cookies:
+            jar = SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+            except Exception:
                 continue
-            if cookie.name == "X-JWT-Token":
-                self.jwt_token = cookie.value
-                self.auth_changed = True
-            elif cookie.name == "sso-key":
-                self.sso_key = cookie.value
-                self.auth_changed = True
-            else:
-                self.extra_cookies[cookie.name] = cookie.value
-                self.auth_changed = True
-        hdr_jwt = resp.headers.get("X-JWT-Token")
+            for name, morsel in jar.items():
+                val = morsel.value
+                if not val:
+                    continue
+                if name == "X-JWT-Token":
+                    self.jwt_token = val
+                    self.auth_changed = True
+                elif name == "sso-key":
+                    self.sso_key = val
+                    self.auth_changed = True
+                else:
+                    self.extra_cookies[name] = val
+                    self.auth_changed = True
+        hdr_jwt = resp.header("X-JWT-Token")
         if hdr_jwt and hdr_jwt.strip().startswith("eyJ"):
             self.jwt_token = hdr_jwt.strip()
             self.auth_changed = True
+
+    def _send_raw(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | list[tuple[str, Any]] | None = None,
+        headers: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
+        form_data: dict[str, Any] | None = None,
+        timeout: int = 20,
+        allow_redirects: bool = False,
+    ) -> PortalResponse:
+        full_url = url
+        if params:
+            sep = "&" if "?" in full_url else "?"
+            full_url = f"{full_url}{sep}{urlencode(params, doseq=True)}"
+
+        req_headers = {"User-Agent": USER_AGENT, **(headers or {})}
+        body_str: str | None = None
+        if json_body is not None:
+            body_str = json.dumps(json_body, ensure_ascii=False)
+            req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
+        elif form_data is not None:
+            body_str = urlencode(form_data, doseq=True)
+            req_headers.setdefault("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+
+        if self.cfg.diary_relay_url:
+            relay_payload: dict[str, Any] = {
+                "method": method.upper(),
+                "url": full_url,
+                "headers": req_headers,
+                "timeout": min(max(float(timeout), 5.0), 25.0),
+            }
+            if body_str is not None:
+                relay_payload["body"] = body_str
+            relay_headers = {"Content-Type": "application/json; charset=utf-8"}
+            if self.cfg.diary_relay_secret:
+                relay_headers["X-Relay-Secret"] = self.cfg.diary_relay_secret
+
+            last_exc: Exception | None = None
+            for attempt in range(3):
+                try:
+                    rr = self.relay_http.post(
+                        self.cfg.diary_relay_url,
+                        json=relay_payload,
+                        headers=relay_headers,
+                        timeout=timeout + 8,
+                    )
+                    if rr.status_code in (429, 502, 503, 504) and attempt < 2:
+                        time.sleep(1.0 * (attempt + 1))
+                        continue
+                    rr.raise_for_status()
+                    env = rr.json()
+                    if "error" in env and "status" not in env:
+                        raise RuntimeError(f"Relay error: {env['error']}")
+                    raw_body = env.get("body") or ""
+                    if env.get("is_base64"):
+                        text = base64.b64decode(raw_body).decode("utf-8", errors="replace")
+                    else:
+                        text = str(raw_body)
+                    return PortalResponse(
+                        status_code=int(env.get("status") or 0),
+                        headers={str(k): str(v) for k, v in (env.get("headers") or {}).items()},
+                        set_cookies=[str(c) for c in (env.get("set_cookies") or [])],
+                        text=text,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt < 2:
+                        self.relay_http.close()
+                        self.relay_http = requests.Session()
+                        time.sleep(1.0 * (attempt + 1))
+                        continue
+                    raise
+            raise last_exc or RuntimeError("Relay request failed")
+
+        r = self.http.request(
+            method.upper(),
+            full_url,
+            headers=req_headers,
+            data=body_str.encode("utf-8") if body_str is not None else None,
+            allow_redirects=allow_redirects,
+            timeout=timeout,
+        )
+        set_cookies: list[str] = []
+        raw_headers = getattr(r.raw, "headers", None)
+        if raw_headers is not None and hasattr(raw_headers, "getlist"):
+            set_cookies = list(raw_headers.getlist("Set-Cookie"))
+        elif "Set-Cookie" in r.headers:
+            set_cookies = [r.headers["Set-Cookie"]]
+        return PortalResponse(
+            status_code=r.status_code,
+            headers=dict(r.headers),
+            set_cookies=set_cookies,
+            text=r.text,
+        )
 
     def login_with_email(self) -> bool:
         if not self.cfg.email or not self.cfg.password:
             return False
         log.info("Logging into dnevnik2.petersburgedu.ru via email/password...")
-        resp = self.http.post(
+        resp = self._send_raw(
+            "POST",
             f"{PORTAL_BASE}/api/user/auth/login",
-            json={
+            json_body={
                 "type": "email",
                 "login": self.cfg.email,
                 "activation_code": None,
@@ -464,14 +597,10 @@ class DiaryPortalClient:
         if not self.jwt_token and not self.sso_key:
             return False
         log.info("Attempting silent SSO token refresh...")
-        jar = dict(self.extra_cookies)
-        if self.jwt_token:
-            jar["X-JWT-Token"] = self.jwt_token
-        if self.sso_key:
-            jar["sso-key"] = self.sso_key
         old_jwt = self.jwt_token
 
-        resp = self.http.get(
+        resp = self._send_raw(
+            "GET",
             f"{PORTAL_BASE}/api/journal/esa/sso-key-url",
             params={"p_redirect_url": PORTAL_BASE},
             headers={
@@ -499,7 +628,8 @@ class DiaryPortalClient:
             parsed = urlparse(next_url)
             if "gosuslugi.ru" in (parsed.hostname or "").lower():
                 break
-            hop = self.http.get(
+            hop = self._send_raw(
+                "GET",
                 next_url,
                 headers={"Cookie": self._cookie_header()},
                 allow_redirects=False,
@@ -509,7 +639,7 @@ class DiaryPortalClient:
             if self.jwt_token and self.jwt_token != old_jwt and not jwt_is_expired(self.jwt_token, 60):
                 log.info("Silent SSO refresh succeeded.")
                 return True
-            loc = hop.headers.get("Location")
+            loc = hop.header("Location")
             if 300 <= hop.status_code < 400 and loc:
                 next_url = urljoin(next_url, loc)
             else:
@@ -536,7 +666,7 @@ class DiaryPortalClient:
                 "Cookie": self._cookie_header(),
                 "X-JWT-Token": self.jwt_token,
             }
-            resp = self.http.get(url, params=params, headers=headers, timeout=25)
+            resp = self._send_raw("GET", url, params=params, headers=headers, timeout=22)
             self._absorb_cookies(resp)
             if resp.status_code in (401, 403) and attempt == 0:
                 if self.refresh_sso() or self.login_with_email():
@@ -639,9 +769,10 @@ class DiaryPortalClient:
         if not reg_id:
             return []
         self.ensure_session()
-        resp = self.http.post(
+        resp = self._send_raw(
+            "POST",
             f"{PORTAL_BASE}/fps/api/netrika/mobile/v1/accounts/",
-            data={"RegId": reg_id},
+            form_data={"RegId": reg_id},
             headers={
                 "Accept": "application/json, text/plain, */*",
                 "X-Requested-With": "XMLHttpRequest",
@@ -1019,15 +1150,19 @@ def main() -> int:
             ok = False
             print(f"[FAIL] Bark {cfg.bark_server}/ping -> {exc}")
 
-        proxies = {"http": cfg.diary_proxy, "https": cfg.diary_proxy} if cfg.diary_proxy else None
-        via = f" via {cfg.diary_proxy}" if cfg.diary_proxy else " (direct)"
+        portal_probe = DiaryPortalClient(cfg, {})
+        via = (
+            f" via Yandex Cloud relay ({urlparse(cfg.diary_relay_url).hostname})"
+            if cfg.diary_relay_url
+            else (f" via {cfg.diary_proxy}" if cfg.diary_proxy else " (direct)")
+        )
         try:
-            r = requests.get(
+            r = portal_probe._send_raw(
+                "GET",
                 f"{PORTAL_BASE}/api/journal/esa/sso-key-url",
                 params={"p_redirect_url": PORTAL_BASE},
-                headers={"User-Agent": USER_AGENT},
-                proxies=proxies,
-                timeout=10,
+                headers={"Accept": "application/json, text/plain, */*", "X-Requested-With": "XMLHttpRequest"},
+                timeout=12,
             )
             print(f"[OK] Portal dnevnik2.petersburgedu.ru{via} -> HTTP {r.status_code}")
         except Exception as exc:

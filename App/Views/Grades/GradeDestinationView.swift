@@ -16,7 +16,9 @@ struct GradeDestinationView: View {
     private var subject: SubjectGradesSummary? {
         switch target {
         case .subject(let name):
-            return vm.subjectGrades.first { $0.subjectName == name }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return vm.subjectGrades.first { $0.subjectName == trimmed }
+                ?? vm.subjectGrades.first { $0.subjectName.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
         case .work(let periodID, let markID):
             guard case .period(let period) = vm.selectedGradeMode, period.id == periodID else { return nil }
             return vm.subjectGrades.first { $0.evaluatedMarks.contains { $0.sourceID == markID } }

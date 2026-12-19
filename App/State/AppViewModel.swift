@@ -59,6 +59,7 @@ public final class AppViewModel {
     public var activeTab: DiaryTabID = .diary
     public var diaryViewMode: DiaryViewMode = .day
     public var showSettingsSheet = false
+    public var openNotificationsOnSettingsAppear = false
     public var globalBannerError: String?
     public var isRefreshingAll = false
     public var presentedTab: DiaryTabID?
@@ -90,7 +91,17 @@ public final class AppViewModel {
     }
 
     public var hasAnyAlertsEnabled: Bool {
-        hasBackgroundAlertsEnabled
+        hasBackgroundAlertsEnabled || preferences.barkConfig.isConfigured
+    }
+
+    public var notificationsStatusLabel: String {
+        if preferences.barkConfig.isConfigured {
+            return "Bark"
+        }
+        if !hasAnyAlertsEnabled || notifications.isDenied {
+            return "Выкл"
+        }
+        return notifications.isAuthorized ? "Вкл" : "Настроить"
     }
 
     // Student Scope
@@ -780,17 +791,29 @@ public final class AppViewModel {
             if let date {
                 Task { await ensureWeek(date) }
             }
+            refreshFromDeepLinkIfNeeded()
         case .planner:
             openHomeworkFocus(on: preparationDay)
+            refreshFromDeepLinkIfNeeded()
         case .grades:
             openTab(.grades)
             if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
                 Task { await selectGradeMode(.period(period)) }
             }
+            refreshFromDeepLinkIfNeeded()
         case .grade(let periodID, let markID):
             openTab(.grades)
             gradePath = [.work(periodID: periodID, markID: markID)]
-        case .schedule: openTab(.schedule, date: today)
+            refreshFromDeepLinkIfNeeded()
+        case .gradeSubject(let subjectName):
+            openTab(.grades)
+            if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+                Task { await selectGradeMode(.period(period)) }
+            }
+            gradePath = [.subject(subjectName)]
+            refreshFromDeepLinkIfNeeded()
+        case .schedule:
+            openTab(.schedule, date: today)
         case .scheduleDay(let date):
             let chosen = selectableDates.contains(date) ? date : today
             openTab(.schedule, date: chosen)
@@ -799,13 +822,49 @@ public final class AppViewModel {
             showSettingsSheet = false
             presentedTab = nil
             showGatewayHistory = true
-        case .food: openTab(.food)
+            refreshFromDeepLinkIfNeeded()
+        case .food:
+            openTab(.food)
+            refreshFromDeepLinkIfNeeded()
         case .more:
+            showSettingsSheet = true
+        case .notifications:
+            showGatewayHistory = false
+            openNotificationsOnSettingsAppear = true
             showSettingsSheet = true
         case .toggleLiveActivity:
             openTab(.schedule, date: today)
             Task { await toggleLiveLessonActivity() }
         }
+    }
+
+    private func refreshFromDeepLinkIfNeeded() {
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+        guard isAuthenticated, !isRefreshingAll, !isTransferring, !needsSignIn,
+              Date().timeIntervalSince(lastRefresh) >= 15 else { return }
+        Task { await refreshAll(forceNetwork: true) }
+    }
+
+    public func copyBarkRelayEnv(includeSession: Bool) async {
+        let creds = includeSession ? await tokenManager.currentCredentials() : nil
+        let envText = BarkRelayConfigBuilder.envFile(
+            config: preferences.barkConfig,
+            educationId: selectedStudent?.educationId,
+            cutoff: preferences.gradeRoundingCutoff,
+            useWeights: preferences.isUsedWeight,
+            lowBalanceRub: preferences.lowBalanceThresholdRub,
+            notifyGrades: preferences.notifyNewGrades,
+            notifyGateway: preferences.notifyGateway,
+            notifyLowBalance: preferences.notifyLowBalance,
+            credentials: creds
+        )
+        copyHomeworkText(envText, label: includeSession ? "Конфиг с сессией скопирован" : "Конфиг .env скопирован")
+    }
+
+    public func copyBarkRelayInstallCommand() {
+        copyHomeworkText(BarkRelayConfigBuilder.quickInstallCommand, label: "Команда для сервера скопирована")
     }
 
     /// Jumps directly into the unified Diary prepared for homework completion (deep links, Siri, Control Center).
@@ -1118,7 +1177,9 @@ public final class AppViewModel {
             thresholds: preferences.gradeThresholds
         )
         notifications.saveState(result.state, for: profile.educationId)
-        if preferences.notifyNewGrades { await notifications.deliver(result.notifications) }
+        if preferences.notifyNewGrades {
+            await notifications.deliver(result.notifications, bark: preferences.barkConfig)
+        }
     }
 
     public func loadFoodAndGateway(for profile: StudentProfile, ticket: UInt64, alertsOnly: Bool = false) async {
@@ -1205,7 +1266,7 @@ public final class AppViewModel {
 
             notifications.saveState(state, for: profile.educationId)
             if !outgoing.isEmpty {
-                await notifications.deliver(outgoing)
+                await notifications.deliver(outgoing, bark: preferences.barkConfig)
             }
         }
     }

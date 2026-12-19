@@ -1,0 +1,22 @@
+services:
+  paperlessdiary-bark-relay:
+    build: .
+    container_name: paperlessdiary-bark-relay
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - STATE_FILE=/data/state.json
+    volumes:
+      - ./data:/data
+
+  # Необязательный собственный bark-server (запуск: docker compose --profile selfhost-bark up -d)
+  bark-server:
+    image: finab/bark-server:latest
+    container_name: bark-server
+    profiles: ["selfhost-bark"]
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./bark-data:/data

@@ -1,12 +1,17 @@
 import SwiftUI
 import DiaryCore
 
+private enum SettingsRoute: Hashable {
+    case notifications
+}
+
 /// Apple Health / App Store-style Profile & Settings modal sheet.
 struct MoreAndSettingsView: View {
     let vm: AppViewModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLogoutAlert = false
+    @State private var path: [SettingsRoute] = []
 
     private var hiddenTabs: [DiaryTabID] {
         DiaryTabID.allCases.filter { $0.canHide && !vm.preferences.isTabVisible($0) }
@@ -16,7 +21,7 @@ struct MoreAndSettingsView: View {
         @Bindable var prefs = vm.preferences
         let thresholds = prefs.gradeThresholds
 
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 // Apple Account-style Profile Hero Card
                 if let student = vm.selectedStudent {
@@ -55,19 +60,15 @@ struct MoreAndSettingsView: View {
                 }
 
                 Section {
-                    NavigationLink {
-                        NotificationsSettingsView(vm: vm)
-                    } label: {
+                    NavigationLink(value: SettingsRoute.notifications) {
                         HStack {
                             Label("Уведомления", systemImage: "bell.badge")
                             Spacer()
-                            Text(!vm.hasAnyAlertsEnabled || vm.notifications.isDenied ? "Выкл" :
-                                 (vm.notifications.isAuthorized ? "Вкл" : "Настроить"))
+                            Text(vm.notificationsStatusLabel)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
-
                     .accessibilityIdentifier("settings.notifications")
 
                     NavigationLink {
@@ -287,6 +288,28 @@ struct MoreAndSettingsView: View {
             }
             .onChange(of: prefs.hapticsProfile) { _, _ in
                 vm.haptics.trigger(.navigation)
+            }
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .notifications:
+                    NotificationsSettingsView(vm: vm)
+                }
+            }
+            .onAppear {
+                if vm.openNotificationsOnSettingsAppear {
+                    vm.openNotificationsOnSettingsAppear = false
+                    if path != [.notifications] {
+                        path = [.notifications]
+                    }
+                }
+            }
+            .onChange(of: vm.openNotificationsOnSettingsAppear) { _, shouldOpen in
+                if shouldOpen {
+                    vm.openNotificationsOnSettingsAppear = false
+                    if path != [.notifications] {
+                        path = [.notifications]
+                    }
+                }
             }
             .alert("Выйти из аккаунта?", isPresented: $showLogoutAlert) {
                 Button("Остаться", role: .cancel) {}

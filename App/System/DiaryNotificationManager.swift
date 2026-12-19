@@ -61,8 +61,11 @@ public final class DiaryNotificationManager {
     public private(set) var isAuthorized = false
     public private(set) var isDenied = false
     public private(set) var authorizationLoaded = false
+    public private(set) var lastBarkDeliveryError: String?
+    public private(set) var lastBarkDeliveredAt: Date?
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let barkClient = BarkPushClient()
 #if canImport(UserNotifications)
     @ObservationIgnored private let delegateProxy = DiaryNotificationDelegateProxy()
 #endif
@@ -215,17 +218,39 @@ public final class DiaryNotificationManager {
 
     // MARK: - Delivery & Local Scheduling
 
-    public func deliver(_ payloads: [DiaryNotificationPayload]) async {
+    public func deliver(_ payloads: [DiaryNotificationPayload], bark: BarkConfiguration = BarkConfiguration()) async {
 #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
 #endif
         let scope = deliveryScope
         guard !payloads.isEmpty else { return }
+
+        var localQueue: [DiaryNotificationPayload] = []
+        if bark.shouldSendFromApp {
+            for payload in payloads {
+                guard scope == deliveryScope, !Task.isCancelled else { return }
+                do {
+                    try await barkClient.send(payload, config: bark)
+                    lastBarkDeliveredAt = Date()
+                    lastBarkDeliveryError = nil
+                    if bark.deliveryMode == .barkAndLocal {
+                        localQueue.append(payload)
+                    }
+                } catch {
+                    lastBarkDeliveryError = error.localizedDescription
+                    localQueue.append(payload)
+                }
+            }
+        } else {
+            localQueue = payloads
+        }
+
+        guard !localQueue.isEmpty else { return }
         await refreshAuthorizationStatus()
         guard isAuthorized else { return }
 #if canImport(UserNotifications)
         let center = UNUserNotificationCenter.current()
-        for payload in payloads {
+        for payload in localQueue {
             guard scope == deliveryScope, !Task.isCancelled else { return }
             let content = UNMutableNotificationContent()
             content.title = payload.title
@@ -280,6 +305,23 @@ public final class DiaryNotificationManager {
 
         try? await center.add(HomeworkReminderDelivery.request(for: scheduled))
 #endif
+    }
+
+    @discardableResult
+    public func sendTestBarkNotification(config: BarkConfiguration) async -> Result<Void, BarkPushError> {
+        do {
+            try await barkClient.sendTest(config: config)
+            lastBarkDeliveredAt = Date()
+            lastBarkDeliveryError = nil
+            return .success(())
+        } catch let err as BarkPushError {
+            lastBarkDeliveryError = err.localizedDescription
+            return .failure(err)
+        } catch {
+            let wrapped = BarkPushError.transport(error.localizedDescription)
+            lastBarkDeliveryError = wrapped.localizedDescription
+            return .failure(wrapped)
+        }
     }
 
     @discardableResult

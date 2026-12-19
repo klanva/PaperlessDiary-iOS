@@ -495,11 +495,13 @@ public enum DiaryDeepLink {
         case planner
         case grades
         case grade(periodID: Int, markID: Int)
+        case gradeSubject(String)
         case schedule
         case scheduleDay(CalendarDay)
         case food
         case gateway
         case more
+        case notifications
         case toggleLiveActivity
     }
 
@@ -529,11 +531,18 @@ public enum DiaryDeepLink {
         case "planner":
             return .planner
         case "grades":
-            if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-               let period = query.first(where: { $0.name == "period" })?.value.flatMap(Int.init),
-               let mark = query.first(where: { $0.name == "mark" })?.value.flatMap(Int.init),
-               period > 0, mark > 0 {
-                return .grade(periodID: period, markID: mark)
+            if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+                if let period = query.first(where: { $0.name == "period" })?.value.flatMap(Int.init),
+                   let mark = query.first(where: { $0.name == "mark" })?.value.flatMap(Int.init),
+                   period > 0, mark > 0 {
+                    return .grade(periodID: period, markID: mark)
+                }
+                if let rawSubject = query.first(where: { $0.name == "subject" })?.value {
+                    let subject = rawSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !subject.isEmpty {
+                        return .gradeSubject(subject)
+                    }
+                }
             }
             return .grades
         case "schedule":
@@ -546,6 +555,8 @@ public enum DiaryDeepLink {
             return .food
         case "more":
             return .more
+        case "notifications", "bark":
+            return .notifications
         case "live-activity":
             if pathParts.first == "toggle" || pathParts.isEmpty {
                 return .toggleLiveActivity

@@ -6,9 +6,15 @@ import UIKit
 
 struct NotificationsSettingsView: View {
     let vm: AppViewModel
-    @State private var sendingTest = false
-    @State private var testSent = false
-    @State private var testFailed = false
+    @State private var sendingLocalTest = false
+    @State private var localTestSent = false
+    @State private var localTestFailed = false
+
+    @State private var sendingBarkTest = false
+    @State private var barkTestSuccess = false
+    @State private var barkTestError: String?
+    @State private var showAdvancedBark = false
+    @State private var showRelaySetup = false
 
     private var reminderDateBinding: Binding<Date> {
         Binding(
@@ -25,11 +31,220 @@ struct NotificationsSettingsView: View {
         )
     }
 
+    private var barkKeyBinding: Binding<String> {
+        Binding(
+            get: { vm.preferences.barkConfig.deviceKey },
+            set: { newValue in
+                let parsed = BarkConfiguration.parsePastedDestination(newValue)
+                if let server = parsed.serverURL, !server.isEmpty {
+                    vm.preferences.barkConfig.serverURL = server
+                    vm.preferences.barkConfig.deviceKey = parsed.deviceKey
+                } else {
+                    vm.preferences.barkConfig.deviceKey = newValue
+                }
+                barkTestSuccess = false
+                barkTestError = nil
+            }
+        )
+    }
+
+    private var needsLocalAuthorizationBanner: Bool {
+        guard vm.notifications.authorizationLoaded && !vm.notifications.isAuthorized else { return false }
+        if vm.preferences.barkConfig.isConfigured && !vm.preferences.notifyHomeworkReminder {
+            return vm.preferences.barkConfig.deliveryMode == .barkAndLocal
+        }
+        return true
+    }
+
     var body: some View {
         @Bindable var prefs = vm.preferences
+        let bark = prefs.barkConfig
 
         List {
-            if vm.notifications.authorizationLoaded && !vm.notifications.isAuthorized {
+            Section {
+                Toggle(isOn: $prefs.barkConfig.isEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Доставка через Bark")
+                        Text("Мгновенные пуши на спящий iPhone за 0 ₽")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("notifications.bark.toggle")
+
+                if bark.isEnabled {
+                    HStack(spacing: 8) {
+                        TextField("Ключ или ссылка из Bark", text: barkKeyBinding)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .submitLabel(.done)
+                            .accessibilityIdentifier("notifications.bark.key")
+
+#if canImport(UIKit)
+                        Button {
+                            if let raw = UIPasteboard.general.string, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                if prefs.applyPastedBarkDestination(raw) {
+                                    vm.haptics.trigger(.copySuccess)
+                                    barkTestSuccess = false
+                                    barkTestError = nil
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "doc.on.clipboard")
+                                .font(.body)
+                                .foregroundStyle(Color.accentColor)
+                                .frame(minWidth: 36, minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Вставить ключ из буфера")
+#endif
+                    }
+
+                    if bark.isConfigured, let host = bark.normalizedServerURL?.host {
+                        HStack(spacing: 8) {
+                            Image(systemName: vm.notifications.lastBarkDeliveryError == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(vm.notifications.lastBarkDeliveryError == nil ? .green : .orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Канал Bark активен · \(host)")
+                                    .font(.footnote.weight(.medium))
+                                if let err = vm.notifications.lastBarkDeliveryError {
+                                    Text(err)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } else {
+                        Link(destination: BarkConfiguration.appStoreURL) {
+                            Label("Открыть Bark в App Store", systemImage: "arrow.up.right.square")
+                        }
+                    }
+
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        sendingBarkTest = true
+                        barkTestSuccess = false
+                        barkTestError = nil
+                        let configSnapshot = prefs.barkConfig
+                        Task {
+                            let result = await vm.notifications.sendTestBarkNotification(config: configSnapshot)
+                            sendingBarkTest = false
+                            switch result {
+                            case .success:
+                                barkTestSuccess = true
+                                vm.haptics.trigger(.success)
+                            case .failure(let err):
+                                barkTestError = err.localizedDescription
+                                vm.haptics.trigger(.warning)
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Label("Проверить пуш через Bark", systemImage: "bolt.horizontal.circle.fill")
+                            Spacer()
+                            if sendingBarkTest {
+                                ProgressView().controlSize(.small)
+                            } else if barkTestSuccess {
+                                Text("Отправлено")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                    }
+                    .disabled(sendingBarkTest || !bark.isConfigured)
+                    .accessibilityIdentifier("notifications.bark.test")
+
+                    if let barkTestError {
+                        Text(barkTestError)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+
+                    DisclosureGroup("Сервер и параметры", isExpanded: $showAdvancedBark) {
+                        LabeledContent("Сервер") {
+                            TextField(BarkConfiguration.defaultServerURL, text: $prefs.barkConfig.serverURL)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                        }
+
+                        Picker("Приоритет", selection: $prefs.barkConfig.level) {
+                            ForEach(BarkNotificationLevel.allCases) { level in
+                                Text(level.title).tag(level)
+                            }
+                        }
+
+                        Picker("Режим в приложении", selection: $prefs.barkConfig.deliveryMode) {
+                            ForEach(BarkDeliveryMode.allCases) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+
+                        LabeledContent("Группа") {
+                            TextField(BarkConfiguration.defaultGroup, text: $prefs.barkConfig.group)
+                                .multilineTextAlignment(.trailing)
+                        }
+
+                        LabeledContent("Иконка") {
+                            TextField("URL PNG-иконки", text: $prefs.barkConfig.iconURL)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                        }
+
+                        LabeledContent("Звук") {
+                            TextField("По умолчанию", text: $prefs.barkConfig.sound)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+
+                        Link(destination: BarkConfiguration.appStoreURL) {
+                            Label("Страница Bark в App Store", systemImage: "arrow.up.right.square")
+                        }
+                    }
+
+                    DisclosureGroup("Сервер 24/7 (Linux)", isExpanded: $showRelaySetup) {
+                        Text("Фоновый скрипт на вашем Linux-сервере проверяет оценки, проходную и баланс и шлёт пуш в Bark за <1 сек даже на спящий iPhone.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        Button {
+                            vm.copyBarkRelayInstallCommand()
+                        } label: {
+                            Label("Скопировать команду установки", systemImage: "terminal")
+                        }
+
+                        Button {
+                            Task { await vm.copyBarkRelayEnv(includeSession: false) }
+                        } label: {
+                            Label("Скопировать .env (логин и пароль)", systemImage: "doc.on.doc")
+                        }
+
+                        if vm.isAuthenticated {
+                            Button {
+                                Task { await vm.copyBarkRelayEnv(includeSession: true) }
+                            } label: {
+                                Label("Скопировать .env с текущей сессией", systemImage: "key.fill")
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Мгновенные пуши (Bark)")
+            } footer: {
+                if bark.isEnabled {
+                    Text("Нажатие на пуш в Bark сразу открывает нужный экран по схеме paperlessdiary:// и подгружает свежие данные. \(bark.deliveryMode.summary)")
+                } else {
+                    Text("Подключите официальное приложение Bark из App Store (или свой bark-server), чтобы получать пуши мгновенно и переходить сразу к оценке, проходной или ДЗ.")
+                }
+            }
+
+            if needsLocalAuthorizationBanner {
                 Section {
                     if vm.notifications.isDenied {
                         HStack(spacing: 12) {
@@ -37,9 +252,9 @@ struct NotificationsSettingsView: View {
                                 .font(.title3)
                                 .foregroundStyle(.orange)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Уведомления отключены в iOS")
+                                Text("Локальные уведомления отключены в iOS")
                                     .font(.subheadline.weight(.semibold))
-                                Text("Разрешите их в Настройках iPhone, чтобы получать новости из школы.")
+                                Text("Нужны для вечернего напоминания о ДЗ и резервной доставки.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -64,7 +279,7 @@ struct NotificationsSettingsView: View {
                                 }
                             }
                         } label: {
-                            Label("Разрешить уведомления", systemImage: "bell.badge.fill")
+                            Label("Разрешить локальные уведомления", systemImage: "bell.badge.fill")
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
@@ -102,7 +317,11 @@ struct NotificationsSettingsView: View {
             } header: {
                 Text("События школы")
             } footer: {
-                Text("Данные обновляются при открытии дневника и в фоне. Время фоновой проверки выбирает iOS, поэтому уведомления могут приходить с задержкой.")
+                if bark.isConfigured {
+                    Text("Обнаруженные события отправляются через Bark. Чтобы уведомления приходили 24/7 без ожидания фоновых пробуждений iOS, запустите релей из блока «Сервер 24/7 (Linux)».")
+                } else {
+                    Text("Данные обновляются при открытии дневника и в фоне. Время фоновой проверки выбирает iOS, поэтому локальные уведомления могут приходить с задержкой.")
+                }
             }
 
             Section {
@@ -131,14 +350,14 @@ struct NotificationsSettingsView: View {
             Section {
                 Button {
                     vm.haptics.trigger(.tap)
-                    sendingTest = true
-                    testSent = false
-                    testFailed = false
+                    sendingLocalTest = true
+                    localTestSent = false
+                    localTestFailed = false
                     Task {
                         let ok = await vm.notifications.sendTestNotification()
-                        sendingTest = false
-                        testSent = ok
-                        testFailed = !ok
+                        sendingLocalTest = false
+                        localTestSent = ok
+                        localTestFailed = !ok
                         if ok {
                             vm.haptics.trigger(.success)
                         } else {
@@ -147,19 +366,22 @@ struct NotificationsSettingsView: View {
                     }
                 } label: {
                     HStack {
-                        Label("Проверить уведомление", systemImage: "paperplane.fill")
+                        Label("Проверить локальное уведомление", systemImage: "paperplane.fill")
                         Spacer()
-                        if sendingTest {
+                        if sendingLocalTest {
                             ProgressView().controlSize(.small)
-                        } else if testSent {
+                        } else if localTestSent {
                             Text("Через 2 сек")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.green)
                         }
                     }
                 }
-                .disabled(sendingTest)
-                if testFailed { Text("Не удалось отправить. Проверьте разрешение в настройках iPhone.").font(.footnote) }
+                .disabled(sendingLocalTest)
+                if localTestFailed {
+                    Text("Не удалось отправить. Проверьте разрешение в настройках iPhone.")
+                        .font(.footnote)
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -168,6 +390,11 @@ struct NotificationsSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await vm.notifications.refreshAuthorizationStatus()
+        }
+        .onChange(of: prefs.barkConfig.isEnabled) { _, enabled in
+            vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
+            barkTestSuccess = false
+            barkTestError = nil
         }
         .onChange(of: prefs.notifyNewGrades) { _, enabled in
             handleToggleChange(enabled: enabled)
@@ -187,7 +414,7 @@ struct NotificationsSettingsView: View {
     private func handleToggleChange(enabled: Bool) {
         vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
         Task {
-            if enabled {
+            if enabled && !vm.preferences.barkConfig.isConfigured {
                 _ = await vm.notifications.requestAuthorizationIfNeeded()
             }
             await vm.syncEveningHomeworkReminder()

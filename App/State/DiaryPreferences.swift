@@ -182,6 +182,9 @@ public final class DiaryPreferences {
             defaults.set(clamped, forKey: "lowBalanceThresholdRub")
         }
     }
+    public var barkConfig: BarkConfiguration {
+        didSet { saveBarkConfig() }
+    }
     public var selectedEducationId: Int {
         didSet { defaults.set(selectedEducationId, forKey: "selectedEducationId") }
     }
@@ -242,6 +245,12 @@ public final class DiaryPreferences {
         self.notifyLowBalance = defaults.object(forKey: "notifyLowBalance") as? Bool ?? true
         let storedThreshold = defaults.object(forKey: "lowBalanceThresholdRub") as? Int
         self.lowBalanceThresholdRub = storedThreshold.map { min(1000, max(50, $0)) } ?? 200
+        if let barkData = defaults.data(forKey: "barkConfigurationV1"),
+           let decodedBark = try? JSONDecoder().decode(BarkConfiguration.self, from: barkData) {
+            self.barkConfig = decodedBark
+        } else {
+            self.barkConfig = BarkConfiguration()
+        }
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")
 
         if let rawTabs = defaults.stringArray(forKey: "visiblePrimaryTabsV3") ?? defaults.stringArray(forKey: "visiblePrimaryTabsV2") {
@@ -304,6 +313,32 @@ public final class DiaryPreferences {
             }
         } else {
             visiblePrimaryTabs.removeAll { $0 == tab }
+        }
+    }
+
+    @discardableResult
+    public func applyPastedBarkDestination(_ raw: String) -> Bool {
+        let parsed = BarkConfiguration.parsePastedDestination(raw)
+        var next = barkConfig
+        var changed = false
+        if let server = parsed.serverURL, !server.isEmpty {
+            next.serverURL = server
+            changed = true
+        }
+        if !parsed.deviceKey.isEmpty {
+            next.deviceKey = parsed.deviceKey
+            next.isEnabled = true
+            changed = true
+        }
+        if changed {
+            barkConfig = next
+        }
+        return changed
+    }
+
+    private func saveBarkConfig() {
+        if let data = try? JSONEncoder().encode(barkConfig) {
+            defaults.set(data, forKey: "barkConfigurationV1")
         }
     }
 

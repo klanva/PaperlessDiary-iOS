@@ -720,7 +720,10 @@ public final class DiaryAPIClient: @unchecked Sendable {
                     overrideToken: refreshed
                 )
             }
-            if http.statusCode == 401 || http.statusCode == 403 || await tokenManager.isCurrentTokenExpired(leewaySeconds: 0) {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw DiaryAPIError.unauthenticated
+            }
+            if await tokenManager.isCurrentTokenExpired(leewaySeconds: 0) {
                 throw DiaryAPIError.unauthenticated
             }
         }

@@ -1,25 +1,18 @@
-# PaperlessDiary-iOS -> Bark 24/7 Push Relay v2
+# PaperlessDiary-iOS Sync Hub v3 + Bark 24/7 Push Relay
 
-Быстрый исходящий Linux-демон (не открывает входящих портов) для мгновенных iOS-уведомлений через **Bark** (`id1403753865`) с прямыми диплинками `paperlessdiary://`.
+Асинхронный (`asyncio` + `aiohttp`) Linux-хаб на **SQLite WAL** с мгновенным HTTPS Sync & Proxy API для iOS-приложения и 24/7 APNs-уведомлениями через **Bark** (`id1403753865`).
 
-## Возможности v2
-- **Умный двойной транспорт (`DIARY_TRANSPORT=auto|direct|relay|proxy`)** — постоянный пул HTTP keep-alive соединений, прямой запрос с коротким таймаутом и автоматическим fallback на Yandex Cloud Function (с circuit-breaker backoff при геоблокировке/сбоях сети).
-- **Надёжная сессия Петербургского дневника** — обработка HTTP 500 `{"data":null,...}` при истечении `X-JWT-Token`, тихий SSO-рефреш со строгой изоляцией кук (`esa_cookies` только на `esa.petersburgedu.ru`, свежие куки `dnevnik2` обратно на `dnevnik2.petersburgedu.ru`) и защита от отката JWT по `exp`.
-- **Ноль батчинга (1 событие = 1 отдельный пуш)**:
-  - **Новые, исправленные и удалённые оценки** — название предмета (группа `Оценки · <Предмет>`), тип работы и точный вес (`×1,0`..`×1,5`), точное изменение взвешенного среднего (`Средний: 4,71 → 4,50`), переход через порог округления (`DIARY_ROUNDING_THRESHOLD=4.6`) и защита от ложных удалений при сбоях API.
-  - **Домашние задания** — новые и обновлённые задания на ближайшие уроки (`paperlessdiary://diary?date=YYYY-MM-DD`) без спама при первом запуске.
-  - **Проходная (турникет)** (`paperlessdiary://gateway`) и **низкий баланс питания** (`paperlessdiary://food`).
-- **Параллельный опрос эндпоинтов** и атомарная запись `state.json`.
-
-## Быстрый запуск на Linux VPS
-```bash
-bash install.sh
-nano .env
-.venv/bin/python relay.py --env .env --doctor
-.venv/bin/python relay.py --env .env --once
-.venv/bin/python relay.py --env .env --test
-sudo systemctl restart paperlessdiary-bark-relay
-```
+## Возможности v3
+- **True Async (`asyncio` + `aiohttp`) + IPv4-pinned Keep-Alive пулы (`AF_INET`, `ttl_dns_cache=300`)**: полностью исключает 5-секундные IPv6 DNS-таймауты для Yandex Cloud Function и Bark APNs.
+- **SQLite WAL (`hub.db`)**: хранит KV-состояние, прогретый снапшот + ETag (с предсжатым `gzip`) и постоянный 24/7 журнал изменений оценок (`grade_changes`: добавленные, исправленные, удалённые).
+- **Аутентифицированный HTTPS Sync & Proxy API (`0.0.0.0:443`)**:
+  - `GET /v1/health` — статус демона, время и задержка последнего опроса, транспорт, срок TLS-сертификата.
+  - `GET /v1/snapshot` — прогретый снапшот всех данных дневника (`If-None-Match` → `304`, `gzip`).
+  - `POST /v1/refresh` — single-flight принудительный опрос портала.
+  - `GET /v1/changes?limit=200` — журнал изменений оценок 24/7.
+  - `POST /v1/proxy` — безопасный прокси с allowlist (`dnevnik2.petersburgedu.ru`, `esa.petersburgedu.ru`) и серверной сессией.
+  - `404` stealth на `/` и неизвестных путях; `401` без валидного `Authorization: Bearer <token>`; горячая перезагрузка TLS-сертификата по `SIGHUP` (`paperlessdiary-cert-sync.path`).
+- **Ноль батчинга (1 событие = 1 пуш)**: отдельные пуши в Bark для новых, исправленных и удалённых оценок (с точным коэффициентом `×1,0`..`×1,5`, изменением взвешенного среднего и порогом округления), проходной, баланса питания и нового/обновлённого ДЗ.
 
 ## Тесты
 ```bash

@@ -7,6 +7,7 @@ services:
       - .env
     environment:
       - STATE_FILE=/data/state.json
+      - HUB_DB_FILE=/data/hub.db
     volumes:
       - ./data:/data
 

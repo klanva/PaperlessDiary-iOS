@@ -215,6 +215,9 @@ public final class DiaryPreferences {
     public var barkConfig: BarkConfiguration {
         didSet { saveBarkConfig() }
     }
+    public var syncHub: SyncHubConfig {
+        didSet { saveSyncHubConfig() }
+    }
     public var selectedEducationId: Int {
         didSet { defaults.set(selectedEducationId, forKey: "selectedEducationId") }
     }
@@ -288,6 +291,12 @@ public final class DiaryPreferences {
             self.barkConfig = decodedBark
         } else {
             self.barkConfig = BarkConfiguration()
+        }
+        if let syncData = defaults.data(forKey: "syncHubConfigurationV1"),
+           let decodedSync = try? JSONDecoder().decode(SyncHubConfig.self, from: syncData) {
+            self.syncHub = decodedSync
+        } else {
+            self.syncHub = SyncHubConfig()
         }
         self.selectedEducationId = defaults.integer(forKey: "selectedEducationId")
 
@@ -377,6 +386,12 @@ public final class DiaryPreferences {
     private func saveWorkWeights() {
         if let data = try? JSONEncoder().encode(workWeights) {
             defaults.set(data, forKey: "workWeightConfigurationV1")
+        }
+    }
+
+    private func saveSyncHubConfig() {
+        if let data = try? JSONEncoder().encode(syncHub) {
+            defaults.set(data, forKey: "syncHubConfigurationV1")
         }
     }
 

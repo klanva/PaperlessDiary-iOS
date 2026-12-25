@@ -1,0 +1,7 @@
+[Unit]
+Description=Sync Let's Encrypt IP TLS certificate to PaperlessDiary Sync Hub v3
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'install -d -m 0750 -o andrey -g andrey /etc/paperlessdiary-sync/tls && install -m 0644 -o andrey -g andrey /root/cert/ip/fullchain.pem /etc/paperlessdiary-sync/tls/fullchain.pem && install -m 0600 -o andrey -g andrey /root/cert/ip/privkey.pem /etc/paperlessdiary-sync/tls/privkey.pem'
+ExecStartPost=/bin/sh -c 'systemctl reload-or-restart --no-block paperlessdiary-bark-relay.service || true'

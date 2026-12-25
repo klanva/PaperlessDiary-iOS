@@ -1,5 +1,5 @@
 [Unit]
-Description=PaperlessDiary-iOS 24/7 Bark Push Relay v2
+Description=PaperlessDiary-iOS Sync Hub v3 + Bark 24/7 Push Relay
 After=network-online.target
 Wants=network-online.target
 
@@ -7,10 +7,13 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/paperlessdiary-bark-relay
 ExecStart=/opt/paperlessdiary-bark-relay/.venv/bin/python -u /opt/paperlessdiary-bark-relay/relay.py --env /opt/paperlessdiary-bark-relay/.env
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=5
-MemoryMax=192M
+MemoryMax=256M
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 PrivateTmp=true
 

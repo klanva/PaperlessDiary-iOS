@@ -4,6 +4,7 @@ import DiaryCore
 private enum SettingsRoute: Hashable {
     case notifications
     case workWeights
+    case syncHub
 }
 
 /// Apple Health / App Store-style Profile & Settings modal sheet.
@@ -194,6 +195,17 @@ struct MoreAndSettingsView: View {
                         }()
                         Label("Защита (\(vm.biometricLock.biometryDisplayName))", systemImage: icon)
                     }
+
+                    NavigationLink(value: SettingsRoute.syncHub) {
+                        HStack {
+                            Label("Сервер синхронизации", systemImage: "bolt.horizontal.icloud")
+                            Spacer()
+                            Text(vm.syncHubStatusLabel)
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.syncHub")
                 }
 
                 Section("Оформление и вкладки") {
@@ -323,6 +335,8 @@ struct MoreAndSettingsView: View {
                     NotificationsSettingsView(vm: vm)
                 case .workWeights:
                     WorkWeightsSettingsView(vm: vm)
+                case .syncHub:
+                    SyncHubSettingsView(vm: vm)
                 }
             }
             .onAppear {

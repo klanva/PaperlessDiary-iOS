@@ -69,31 +69,36 @@ public final class DiaryAPIClient: @unchecked Sendable {
 
     private let tokenManager: SessionTokenManager
     private let transport: any DiaryHTTPTransport
+    private let routedTransport: RoutedDiaryHTTPTransport?
     private let decoder: JSONDecoder
 
     public init(tokenManager: SessionTokenManager, session: URLSession? = nil) {
         self.tokenManager = tokenManager
-        let resolvedSession: URLSession
-        if let session {
-            resolvedSession = session
-        } else {
-            let cfg = URLSessionConfiguration.default
-            cfg.httpShouldSetCookies = false
-            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-            cfg.urlCache = nil
-            cfg.httpMaximumConnectionsPerHost = 6
-            cfg.timeoutIntervalForRequest = 20
-            cfg.timeoutIntervalForResource = 45
-            resolvedSession = URLSession(configuration: cfg)
-        }
-        self.transport = URLSessionDiaryTransport(session: resolvedSession)
+        let router = RoutedDiaryHTTPTransport(session: session)
+        self.routedTransport = router
+        self.transport = router
         self.decoder = JSONDecoder()
     }
 
     public init(tokenManager: SessionTokenManager, transport: any DiaryHTTPTransport) {
         self.tokenManager = tokenManager
+        self.routedTransport = transport as? RoutedDiaryHTTPTransport
         self.transport = transport
         self.decoder = JSONDecoder()
+    }
+
+    /// Dynamically enables or disables routing interactive portal requests through Sync Hub `/v1/proxy`
+    /// without recreating `DiaryAPIClient`.
+    public func configureSyncHubProxy(
+        config: SyncHubConfig,
+        token: String?,
+        useServerSession: Bool = true
+    ) {
+        routedTransport?.configureSyncHub(config: config, token: token, useServerSession: useServerSession)
+    }
+
+    public var isUsingSyncHubProxy: Bool {
+        routedTransport?.isProxyEnabled ?? false
     }
 
     // MARK: - Auth
@@ -526,8 +531,11 @@ public final class DiaryAPIClient: @unchecked Sendable {
         today: CalendarDay = .today
     ) async throws -> DiaryDashboardBatch {
         // Warm session once before fanning out concurrent requests so an expired JWT triggers a single SSO refresh.
-        guard await tokenManager.validToken(forceRefresh: false) != nil else {
-            throw DiaryAPIError.unauthenticated
+        let hubServerAuth = routedTransport?.isProxyingWithServerSession ?? false
+        if !hubServerAuth {
+            guard await tokenManager.validToken(forceRefresh: false) != nil else {
+                throw DiaryAPIError.unauthenticated
+            }
         }
 
         let initialMarksPeriod = targetMarksPeriod ?? Self.activePeriod(from: knownPeriods, on: today)
@@ -685,9 +693,12 @@ public final class DiaryAPIClient: @unchecked Sendable {
         retriedOnAuth: Bool = false,
         overrideToken: String? = nil
     ) async throws -> (Data, HTTPURLResponse) {
-        let token: String
+        let hubServerAuth = routedTransport?.isProxyingWithServerSession ?? false
+        let token: String?
         if let overrideToken, !overrideToken.isEmpty {
             token = overrideToken
+        } else if hubServerAuth {
+            token = await tokenManager.currentToken()
         } else if let valid = await tokenManager.validToken(forceRefresh: false) {
             token = valid
         } else {
@@ -701,14 +712,16 @@ public final class DiaryAPIClient: @unchecked Sendable {
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        req.setValue(token, forHTTPHeaderField: "X-JWT-Token")
+        if let token, !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-JWT-Token")
+        }
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
-        if let cookieHeader = await tokenManager.cookieHeaderValue() {
+        if !hubServerAuth, let cookieHeader = await tokenManager.cookieHeaderValue() {
             req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
         let (data, http) = try await performRaw(req)
-        if Self.isExpiredSessionResponse(statusCode: http.statusCode, data: data), allowRetry, !retriedOnAuth {
+        if !hubServerAuth, Self.isExpiredSessionResponse(statusCode: http.statusCode, data: data), allowRetry, !retriedOnAuth {
             if let refreshed = await tokenManager.forceRefreshToken() {
                 return try await performAuthenticated(
                     url: url,
@@ -728,10 +741,15 @@ public final class DiaryAPIClient: @unchecked Sendable {
             }
         }
         guard (200...299).contains(http.statusCode) else {
+            if hubServerAuth && (http.statusCode == 401 || http.statusCode == 403) {
+                throw DiaryAPIError.unauthenticated
+            }
             let text = String(data: data, encoding: .utf8)
             throw DiaryAPIError.httpStatus(http.statusCode, text?.prefix(200).description)
         }
-        await tokenManager.absorbResponseCookies(from: http)
+        if !hubServerAuth {
+            await tokenManager.absorbResponseCookies(from: http)
+        }
         return (data, http)
     }
 

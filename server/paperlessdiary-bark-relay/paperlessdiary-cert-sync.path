@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch Let's Encrypt IP certificate for PaperlessDiary Sync Hub v3
+
+[Path]
+PathChanged=/root/cert/ip/fullchain.pem
+Unit=paperlessdiary-cert-sync.service
+
+[Install]
+WantedBy=multi-user.target

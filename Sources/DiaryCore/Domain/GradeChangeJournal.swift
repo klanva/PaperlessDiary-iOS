@@ -166,6 +166,17 @@ public struct GradeChangeEvent: Codable, Hashable, Identifiable, Sendable {
         Int(markID)
     }
 
+    /// Logical deduplication signature shared across local diffing and remote Sync Hub events.
+    public var logicalSignature: String {
+        let subject = HomeworkTransferEngine.normalizeName(subjectName)
+        let cleanedPeriod = periodKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanedMarkID = markID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedVal = markValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedPrev = previousMarkValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanedDate = lessonDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "\(cleanedPeriod)|\(kind.rawValue)|\(subject)|\(cleanedMarkID)|\(cleanedVal)|\(cleanedPrev)|\(cleanedDate)"
+    }
+
     public var deepLink: String {
         if kind != .removed, let id = numericMarkID, id > 0 {
             let link = DiaryDeepLink.grade(periodKey: periodKey, markID: id)
@@ -201,6 +212,20 @@ public struct GradeChangeJournal: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Merges remote Sync Hub grade-change events into the local journal.
+    /// Deduplicates by both exact `id` and logical signature (`periodKey + kind + subject + markID + markValue + lessonDate`),
+    /// preferring the richer/newer entry while preserving server-caught changes from when the iPhone was offline.
+    public mutating func mergeRemote(_ remoteEvents: [GradeChangeEvent], maxEvents: Int = GradeChangeJournal.defaultMaxEvents) {
+        guard !remoteEvents.isEmpty else { return }
+        events = Self.normalizeMerging(local: events, remote: remoteEvents, maxEvents: maxEvents)
+    }
+
+    public func mergingRemote(_ remoteEvents: [GradeChangeEvent], maxEvents: Int = GradeChangeJournal.defaultMaxEvents) -> GradeChangeJournal {
+        var copy = self
+        copy.mergeRemote(remoteEvents, maxEvents: maxEvents)
+        return copy
+    }
+
     public func events(forPeriod periodKey: String) -> [GradeChangeEvent] {
         events.filter { $0.periodKey == periodKey }
     }
@@ -222,6 +247,69 @@ public struct GradeChangeJournal: Codable, Equatable, Sendable {
         } else {
             events.removeAll()
         }
+    }
+
+    private static func richnessScore(_ event: GradeChangeEvent) -> Int {
+        var score = 0
+        if event.averageBefore != nil { score += 2 }
+        if event.averageAfter != nil { score += 2 }
+        if event.roundedBefore != nil { score += 1 }
+        if event.roundedAfter != nil { score += 1 }
+        if let work = event.workType, !work.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 1 }
+        if let date = event.lessonDate, !date.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 1 }
+        return score
+    }
+
+    private static func prefer(_ candidate: GradeChangeEvent, over existing: GradeChangeEvent) -> GradeChangeEvent {
+        let candScore = richnessScore(candidate)
+        let existScore = richnessScore(existing)
+        if candScore != existScore {
+            return candScore > existScore ? candidate : existing
+        }
+        return candidate.timestamp >= existing.timestamp ? candidate : existing
+    }
+
+    private static func normalizeMerging(
+        local: [GradeChangeEvent],
+        remote: [GradeChangeEvent],
+        maxEvents: Int
+    ) -> [GradeChangeEvent] {
+        var byID: [String: GradeChangeEvent] = [:]
+        var sigToID: [String: String] = [:]
+
+        func ingest(_ event: GradeChangeEvent) {
+            let sig = event.logicalSignature
+            if let existingByID = byID[event.id] {
+                let chosen = prefer(event, over: existingByID)
+                byID[chosen.id] = chosen
+                sigToID[sig] = chosen.id
+                return
+            }
+            if let existingID = sigToID[sig], let existingBySig = byID[existingID] {
+                let chosen = prefer(event, over: existingBySig)
+                byID.removeValue(forKey: existingID)
+                byID[chosen.id] = chosen
+                sigToID[sig] = chosen.id
+                return
+            }
+            byID[event.id] = event
+            sigToID[sig] = event.id
+        }
+
+        for event in local { ingest(event) }
+        for event in remote { ingest(event) }
+
+        let sorted = byID.values.sorted { lhs, rhs in
+            if lhs.timestamp != rhs.timestamp {
+                return lhs.timestamp > rhs.timestamp
+            }
+            return lhs.id > rhs.id
+        }
+        let limit = max(1, maxEvents)
+        if sorted.count > limit {
+            return Array(sorted.prefix(limit))
+        }
+        return sorted
     }
 
     private static func normalize(_ raw: [GradeChangeEvent], maxEvents: Int) -> [GradeChangeEvent] {

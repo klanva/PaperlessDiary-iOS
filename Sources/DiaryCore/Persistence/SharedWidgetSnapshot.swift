@@ -512,6 +512,16 @@ public enum DiaryDeepLink {
         return "paperlessdiary://grades?period=\(periodID)&mark=\(markID)"
     }
 
+    public static func gradeSubject(_ subjectName: String) -> String {
+        let cleaned = subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return "paperlessdiary://grades" }
+        var comps = URLComponents()
+        comps.scheme = "paperlessdiary"
+        comps.host = "grades"
+        comps.queryItems = [URLQueryItem(name: "subject", value: cleaned)]
+        return comps.url?.absoluteString ?? "paperlessdiary://grades"
+    }
+
     public static func parse(_ url: URL) -> Route? {
         guard let scheme = url.scheme?.lowercased(), scheme == "paperlessdiary" else {
             return nil

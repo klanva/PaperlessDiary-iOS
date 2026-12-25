@@ -6,4 +6,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY relay.py .
 
 ENV PYTHONUNBUFFERED=1
-CMD ["python", "relay.py", "--env", "/data/.env"]
+CMD ["python", "-u", "relay.py", "--env", "/data/.env"]

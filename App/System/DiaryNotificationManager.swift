@@ -332,7 +332,7 @@ public final class DiaryNotificationManager {
         let content = UNMutableNotificationContent()
         content.title = "Проверка уведомлений"
         content.subtitle = "Пример · Алгебра"
-        content.body = "Оценка 5 за контрольную работу"
+        content.body = "Оценка 5 · Контрольная работа (×1,5) · средний 4,50 → 4,62 (+0,12)"
         content.sound = .default
         content.threadIdentifier = "diary.grades"
         content.categoryIdentifier = DiaryNotificationCategory.grade.rawValue

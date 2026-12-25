@@ -60,6 +60,9 @@ public struct SubjectGradesSummary: Identifiable, Hashable, Sendable {
     public let weightedAverage: Double?
     public let unweightedAverage: Double?
 
+    public var latestMark: EvaluatedMark? { evaluatedMarks.first }
+    public var latestMarkDay: CalendarDay? { marks.compactMap(\.day).max() }
+
     public func displayedAverage(useWeights: Bool) -> Double? {
         useWeights ? weightedAverage : unweightedAverage
     }
@@ -68,6 +71,7 @@ public struct SubjectGradesSummary: Identifiable, Hashable, Sendable {
 public struct GradeThresholds: Codable, Hashable, Sendable {
     public static let defaultCutoff: Double = 0.60
     public static let choices = (10...16).map { Double($0) / 20 }
+    private static let epsilon: Double = 1e-9
 
     /// Fractional rounding threshold (e.g. `0.60` -> 5 from 4.60, 4 from 3.60, 3 from 2.60).
     public let cutoff: Double
@@ -76,14 +80,20 @@ public struct GradeThresholds: Codable, Hashable, Sendable {
         self.cutoff = min(0.80, max(0.50, (cutoff * 20).rounded() / 20))
     }
 
+    /// Creates thresholds with an arbitrary school cutoff (clamped to `0.01...0.99`),
+    /// e.g. `0.55`, `0.65`, or `0.67`, without snapping to 0.05 increments.
+    public init(exactCutoff: Double) {
+        self.cutoff = min(0.99, max(0.01, exactCutoff))
+    }
+
     public var minForFive: Double { 4.0 + cutoff }
     public var minForFour: Double { 3.0 + cutoff }
     public var minForThree: Double { 2.0 + cutoff }
 
     public func roundedGrade(for average: Double) -> Int {
-        if average + 1e-6 >= minForFive { return 5 }
-        if average + 1e-6 >= minForFour { return 4 }
-        if average + 1e-6 >= minForThree { return 3 }
+        if average + Self.epsilon >= minForFive { return 5 }
+        if average + Self.epsilon >= minForFour { return 4 }
+        if average + Self.epsilon >= minForThree { return 3 }
         return 2
     }
 
@@ -96,7 +106,7 @@ public struct GradeThresholds: Codable, Hashable, Sendable {
         guard actual < 5 else { return formatted }
         let boundary = Double(actual) + cutoff
         guard formatted == GradeCalculator.formatAverage(boundary) else { return formatted }
-        if (value * 1_000).rounded() / 1_000 < boundary - 1e-6 {
+        if (value * 1_000).rounded() / 1_000 < boundary - Self.epsilon {
             return String(format: "%.3f", value).replacingOccurrences(of: ".", with: ",")
         }
         return "<\(formatted)"
@@ -104,15 +114,15 @@ public struct GradeThresholds: Codable, Hashable, Sendable {
 
     public func remainingLabel(from average: Double, to target: Double) -> String {
         let missing = max(0, target - average)
-        if missing > 1e-6 && missing < 0.005 { return "<0,01" }
+        if missing > Self.epsilon && missing < 0.005 { return "<0,01" }
         return "+\(GradeCalculator.formatAverage(missing))"
     }
 
     public func suggestedTarget(from current: Double?) -> Double {
         guard let current else { return minForFive }
-        if current + 1e-6 < minForThree { return minForThree }
-        if current + 1e-6 < minForFour { return minForFour }
-        if current + 1e-6 < minForFive { return minForFive }
+        if current + Self.epsilon < minForThree { return minForThree }
+        if current + Self.epsilon < minForFour { return minForFour }
+        if current + Self.epsilon < minForFive { return minForFive }
         return min(5.0, ((minForFive + 0.15) * 20).rounded() / 20)
     }
 
@@ -198,25 +208,75 @@ public enum GradeCalculator {
         WorkWeightOption(name: "Контрольная работа", weight: 1.5)
     ]
 
-    public static func weight(for workTypeName: String?) -> Double {
+    private static let normalizedWeights: [String: Double] = {
+        var map: [String: Double] = [:]
+        for (key, value) in fullWeights {
+            map[normalizeWorkType(key)] = value
+        }
+        return map
+    }()
+
+    private static func normalizeWorkType(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+    }
+
+    public static func weight(
+        for workTypeName: String?,
+        customWeights: [String: Double] = [:]
+    ) -> Double {
         guard let raw = workTypeName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return 1.0
+        }
+        if !customWeights.isEmpty {
+            if let direct = customWeights[raw], direct.isFinite, direct > 0 {
+                return direct
+            }
+            let normalizedInput = normalizeWorkType(raw)
+            for (k, v) in customWeights where normalizeWorkType(k) == normalizedInput && v.isFinite && v > 0 {
+                return v
+            }
         }
         if let exact = fullWeights[raw] {
             return exact
         }
-        let low = raw.lowercased()
-        for (k, v) in fullWeights where k.lowercased() == low {
-            return v
+        let low = normalizeWorkType(raw)
+        if let normalized = normalizedWeights[low] {
+            return normalized
+        }
+        if low.contains("контрольн") || low.contains("зачет") || low.contains("классное сочинен") {
+            return 1.5
+        }
+        if low.contains("домашн") && low.contains("сочинен") {
+            return 1.4
+        }
+        if low.contains("сочинен") {
+            return 1.5
+        }
+        if low.contains("диктант") || low.contains("изложен") || low.contains("аудирован") {
+            return 1.4
+        }
+        if low.contains("проверочн") || low.contains("лабораторн") || low.contains("практическ") || low.contains("срезов") {
+            return 1.3
+        }
+        if low.contains("самостоятельн") {
+            return 1.2
         }
         return 1.0
     }
 
-    public static func formatCoefficient(_ weight: Double) -> String {
-        if abs(weight - weight.rounded()) < 0.001 {
-            return String(Int(weight.rounded()))
+    public static func formatCoefficient(_ weight: Double, alwaysShowDecimal: Bool = false) -> String {
+        let clamped = weight.isFinite && weight > 0 ? weight : 1.0
+        if !alwaysShowDecimal && abs(clamped - clamped.rounded()) < 0.001 {
+            return String(Int(clamped.rounded()))
         }
-        return String(format: "%.1f", weight).replacingOccurrences(of: ".", with: ",")
+        let tenths = clamped * 10.0
+        if abs(tenths - tenths.rounded()) < 0.01 {
+            return String(format: "%.1f", clamped).replacingOccurrences(of: ".", with: ",")
+        }
+        return String(format: "%.2f", clamped).replacingOccurrences(of: ".", with: ",")
     }
 
     public static func formatAverage(_ avg: Double?) -> String {
@@ -224,28 +284,69 @@ public enum GradeCalculator {
         return String(format: "%.2f", avg).replacingOccurrences(of: ".", with: ",")
     }
 
+    public static func latestMarks(
+        from marks: [MarkItemDTO],
+        excludePeriodSummaries: Bool = true,
+        limit: Int? = nil
+    ) -> [MarkItemDTO] {
+        var seenIDs = Set<Int>()
+        let filtered = marks.filter { mark in
+            if excludePeriodSummaries && mark.isPeriodSummaryGrade { return false }
+            guard mark.numericValue != nil else { return false }
+            let subject = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !subject.isEmpty else { return false }
+            if mark.id > 0 {
+                return seenIDs.insert(mark.id).inserted
+            }
+            return true
+        }
+        let sorted = filtered.sorted { a, b in
+            let da = a.day ?? CalendarDay(year: 1970, month: 1, day: 1)
+            let db = b.day ?? CalendarDay(year: 1970, month: 1, day: 1)
+            if da != db { return da > db }
+            if a.id != b.id { return a.id > b.id }
+            return a.subjectName < b.subjectName
+        }
+        if let limit, limit >= 0 {
+            return Array(sorted.prefix(limit))
+        }
+        return sorted
+    }
+
     public static func groupBySubject(
         _ marks: [MarkItemDTO],
-        excludePeriodSummaries: Bool = true
+        excludePeriodSummaries: Bool = true,
+        customWeights: [String: Double] = [:]
     ) -> [SubjectGradesSummary] {
         var grouped: [String: [MarkItemDTO]] = [:]
+        var displayNames: [String: String] = [:]
         var seenBySubject: [String: Set<Int>] = [:]
         for mark in marks {
             if excludePeriodSummaries && mark.isPeriodSummaryGrade {
                 continue
             }
-            let name = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { continue }
-            if mark.id > 0, !seenBySubject[name, default: []].insert(mark.id).inserted { continue }
-            grouped[name, default: []].append(mark)
+            let cleaned = mark.subjectName
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            guard !cleaned.isEmpty else { continue }
+            let key = HomeworkTransferEngine.normalizeName(cleaned)
+            if displayNames[key] == nil {
+                displayNames[key] = cleaned
+            }
+            if mark.id > 0, !seenBySubject[key, default: []].insert(mark.id).inserted { continue }
+            grouped[key, default: []].append(mark)
         }
 
-        return grouped.keys.sorted().map { subject in
-            let sortedMarks = (grouped[subject] ?? []).sorted { a, b in
+        let orderedKeys = grouped.keys.sorted { (displayNames[$0] ?? $0) < (displayNames[$1] ?? $1) }
+        return orderedKeys.map { key in
+            let subject = displayNames[key] ?? key
+            let sortedMarks = (grouped[key] ?? []).sorted { a, b in
                 let da = a.day ?? CalendarDay(year: 1970, month: 1, day: 1)
                 let db = b.day ?? CalendarDay(year: 1970, month: 1, day: 1)
                 if da != db { return da > db }
-                return a.id > b.id
+                if a.id != b.id { return a.id > b.id }
+                if a.date != b.date { return a.date > b.date }
+                return (a.estimateValueCode ?? "") > (b.estimateValueCode ?? "")
             }
             let evaluated: [EvaluatedMark] = sortedMarks.enumerated().compactMap { offset, m in
                 guard let val = m.numericValue else { return nil }
@@ -254,7 +355,7 @@ public enum GradeCalculator {
                 return EvaluatedMark(
                     id: stableId,
                     numericValue: val,
-                    weight: weight(for: typeName),
+                    weight: weight(for: typeName, customWeights: customWeights),
                     workTypeName: typeName.isEmpty ? "Оценка" : typeName,
                     dateText: m.date,
                     comment: (m.estimateComment ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
@@ -341,7 +442,7 @@ public enum GradeCalculator {
         maxCount: Int = 25
     ) -> Int? {
         guard !currentMarks.isEmpty else { return nil }
-        if let cur = computeAverage(currentMarks, useWeights: useWeights), cur + 1e-6 >= targetAverage {
+        if let cur = computeAverage(currentMarks, useWeights: useWeights), cur + 1e-9 >= targetAverage {
             return 0
         }
         guard maxCount > 0, Double(addingGrade) > targetAverage else { return nil }
@@ -355,7 +456,7 @@ public enum GradeCalculator {
         let addW = useWeights ? max(0.01, workWeight) : 1.0
         for count in 1...maxCount {
             let cand = (sumVal + Double(count * addingGrade) * addW) / (sumW + Double(count) * addW)
-            if cand >= targetAverage - 1e-6 {
+            if cand >= targetAverage - 1e-9 {
                 return count
             }
         }

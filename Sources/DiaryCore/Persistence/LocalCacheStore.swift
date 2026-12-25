@@ -102,6 +102,14 @@ public actor LocalCacheStore {
         return read([MarkItemDTO].self, fileName: "scope_marks_\(educationId)_\(safeKey).json")
     }
 
+    public func saveGradeJournal(_ journal: GradeChangeJournal, educationId: Int) {
+        write(journal, fileName: "scope_grade_journal_\(educationId).json")
+    }
+
+    public func loadGradeJournal(educationId: Int) -> GradeChangeJournal {
+        read(GradeChangeJournal.self, fileName: "scope_grade_journal_\(educationId).json") ?? GradeChangeJournal()
+    }
+
     public func saveFoodAccounts(_ accounts: [FoodAccountDTO], educationId: Int) {
         write(accounts, fileName: "scope_food_accounts_\(educationId).json")
     }

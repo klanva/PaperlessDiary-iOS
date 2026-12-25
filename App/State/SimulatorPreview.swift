@@ -113,6 +113,61 @@ extension AppViewModel {
             }
         }
         subjectGrades = GradeCalculator.groupBySubject(marks)
+        if current.educationId == 42 {
+            let now = Date()
+            let demoEvents: [GradeChangeEvent] = [
+                GradeChangeEvent(
+                    id: "demo_removed_physics",
+                    timestamp: now.addingTimeInterval(-25 * 60),
+                    periodKey: "p_2",
+                    subjectName: "Физика",
+                    kind: .removed,
+                    markID: "9201",
+                    markValue: "4",
+                    workType: "Контрольная работа",
+                    weightCoefficient: 1.5,
+                    lessonDate: date.addingDays(-4).ruShortString,
+                    averageBefore: 4.71,
+                    averageAfter: 4.50,
+                    roundedBefore: 5,
+                    roundedAfter: 4
+                ),
+                GradeChangeEvent(
+                    id: "demo_corrected_russian",
+                    timestamp: now.addingTimeInterval(-3 * 3600),
+                    periodKey: "p_2",
+                    subjectName: "Русский язык",
+                    kind: .corrected,
+                    markID: "11",
+                    markValue: "5",
+                    previousMarkValue: "4",
+                    workType: "Самостоятельная работа",
+                    weightCoefficient: 1.2,
+                    lessonDate: date.addingDays(-2).ruShortString,
+                    averageBefore: 4.46,
+                    averageAfter: 4.61,
+                    roundedBefore: 4,
+                    roundedAfter: 5
+                ),
+                GradeChangeEvent(
+                    id: "demo_added_history",
+                    timestamp: now.addingTimeInterval(-26 * 3600),
+                    periodKey: "p_2",
+                    subjectName: "История",
+                    kind: .added,
+                    markID: "30",
+                    markValue: "5",
+                    workType: "Проверочная работа",
+                    weightCoefficient: 1.3,
+                    lessonDate: date.addingDays(-1).ruShortString,
+                    averageBefore: 4.52,
+                    averageAfter: 4.64,
+                    roundedBefore: 4,
+                    roundedAfter: 5
+                )
+            ]
+            setPreviewGradeChangeJournal(GradeChangeJournal(events: demoEvents))
+        }
         foodAccounts = [FoodAccountDTO(id: "1", accountTypeId: "1", accountTypeName: "Обеды", customerName: "Саша", balanceText: "830,50"),
                         FoodAccountDTO(id: "2", accountTypeId: "2", accountTypeName: "Буфет", customerName: "Саша", balanceText: "225")]
         gatewayEvents = [

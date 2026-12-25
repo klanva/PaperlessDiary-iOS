@@ -32,12 +32,22 @@ final class DiaryNotificationTests: XCTestCase {
             useWeights: true,
             thresholds: thresholds
         )
+        XCTAssertEqual(second.events.count, 1)
         XCTAssertEqual(second.notifications.count, 1)
+        let event = second.events[0]
+        XCTAssertEqual(event.kind, .added)
+        XCTAssertEqual(event.weightCoefficient, 1.5, accuracy: 0.001)
+        XCTAssertEqual(event.coefficientLabel, "×1,5")
+        XCTAssertEqual(event.roundedBefore, 4)
+        XCTAssertEqual(event.roundedAfter, 5)
+        XCTAssertEqual(event.averageDeltaText, "4,50 → 4,71")
+
         let alert = second.notifications[0]
         XCTAssertTrue(alert.title.contains("Алгебра · 5"))
         XCTAssertTrue(alert.title.contains("×1,5"))
-        XCTAssertEqual(alert.subtitle, "Контрольная работа — Отлично")
+        XCTAssertEqual(alert.subtitle, "Контрольная работа · ×1,5 — Отлично")
         XCTAssertTrue(alert.body.contains("Вышел на «5»!"))
+        XCTAssertTrue(alert.body.contains("4,50 → 4,71"))
         XCTAssertEqual(alert.deepLink, "paperlessdiary://grades?period=2&mark=3")
         XCTAssertEqual(URL(string: alert.deepLink).flatMap(DiaryDeepLink.parse), .grade(periodID: 2, markID: 3))
 
@@ -53,7 +63,7 @@ final class DiaryNotificationTests: XCTestCase {
     }
 
     func testCorrectionOfAnExistingGradeUsesOriginalAverageOnlyOnce() throws {
-        func evaluate(_ state: DiaryNotificationState, _ score: String) -> (state: DiaryNotificationState, notifications: [DiaryNotificationPayload]) {
+        func evaluate(_ state: DiaryNotificationState, _ score: String) -> GradeEvaluationResult {
             let marks = [
                 MarkItemDTO(id: 1, subjectName: "Физика", date: "11.12.2026", estimateValueCode: "5"),
                 MarkItemDTO(id: 2, subjectName: "Физика", date: "12.12.2026", estimateValueCode: score)
@@ -65,6 +75,11 @@ final class DiaryNotificationTests: XCTestCase {
         let first = evaluate(try JSONDecoder().decode(DiaryNotificationState.self, from: legacy), "3")
         XCTAssertTrue(first.notifications.isEmpty)
         let corrected = evaluate(first.state, "5")
+        XCTAssertEqual(corrected.events.count, 1)
+        XCTAssertEqual(corrected.events.first?.kind, .corrected)
+        XCTAssertEqual(corrected.events.first?.previousMarkValue, "3")
+        XCTAssertEqual(corrected.events.first?.markValue, "5")
+        XCTAssertEqual(corrected.events.first?.averageDeltaText, "4,00 → 5,00")
         XCTAssertEqual(corrected.notifications.count, 1)
         XCTAssertEqual(corrected.notifications.first?.title, "Физика · 3 → 5")
         XCTAssertTrue(corrected.notifications.first?.body.contains("4,00 → 5,00") == true)
@@ -72,16 +87,24 @@ final class DiaryNotificationTests: XCTestCase {
         XCTAssertTrue(evaluate(restored, "5").notifications.isEmpty)
     }
 
-    func testTwoMarksInSameSubjectAnnounceOneAverageWithoutRepeatingIt() {
+    func testTwoMarksInSameSubjectGenerateTwoSeparateNotificationsAndEmptyFetchPreservesBaseline() {
         let marks = (1...3).map { MarkItemDTO(id: $0, subjectName: "История", date: "14.12.2026", estimateValueCode: "5") }
-        let pair = DiaryNotificationEngine.evaluateNewMarks(previousState: DiaryNotificationState(markBaselines: ["p": [1]]),
-            periodKey: "p", marks: marks, useWeights: false, thresholds: GradeThresholds())
-        XCTAssertEqual(pair.notifications.count, 1)
-        XCTAssertEqual(pair.notifications.first?.title, "История · 5, 5")
-        XCTAssertEqual(pair.notifications.first?.body, "Средний балл остался 5,00")
+        let pair = DiaryNotificationEngine.evaluateNewMarks(previousState: DiaryNotificationState(markBaselines: ["p_2": [1]]),
+            periodKey: "p_2", marks: marks, useWeights: false, thresholds: GradeThresholds())
+        XCTAssertEqual(pair.events.count, 2)
+        XCTAssertEqual(pair.notifications.count, 2)
+        XCTAssertEqual(pair.notifications.map(\.title), ["История · 5", "История · 5"])
+        XCTAssertEqual(pair.notifications.map(\.deepLink), [
+            "paperlessdiary://grades?period=2&mark=2",
+            "paperlessdiary://grades?period=2&mark=3"
+        ])
+        XCTAssertTrue(pair.notifications.allSatisfy { $0.body.contains("Средний балл остался 5,00") })
+
         let empty = DiaryNotificationEngine.evaluateNewMarks(previousState: pair.state,
-            periodKey: "p", marks: [], useWeights: false, thresholds: GradeThresholds())
-        XCTAssertTrue(DiaryNotificationEngine.evaluateNewMarks(previousState: empty.state, periodKey: "p", marks: marks,
+            periodKey: "p_2", marks: [], useWeights: false, thresholds: GradeThresholds())
+        XCTAssertTrue(empty.events.isEmpty)
+        XCTAssertTrue(empty.notifications.isEmpty)
+        XCTAssertTrue(DiaryNotificationEngine.evaluateNewMarks(previousState: empty.state, periodKey: "p_2", marks: marks,
             useWeights: false, thresholds: GradeThresholds()).notifications.isEmpty)
     }
 
@@ -132,13 +155,13 @@ final class DiaryNotificationTests: XCTestCase {
                        schoolHour.addingTimeInterval(900))
     }
 
-    func testThreeOrMoreNewMarksCollapseIntoSingleDigest() {
+    func testThreeOrMoreNewMarksEmitOneSeparateNotificationPerGrade() {
         let baseline = DiaryNotificationState(markBaselines: ["p_2": [1]])
         let batch = [
-            MarkItemDTO(id: 1, subjectName: "Алгебра", date: "10.12.2026", estimateValueCode: "5"),
-            MarkItemDTO(id: 2, subjectName: "Физика", date: "14.12.2026", estimateValueCode: "4"),
-            MarkItemDTO(id: 3, subjectName: "Русский язык", date: "14.12.2026", estimateValueCode: "5"),
-            MarkItemDTO(id: 4, subjectName: "История", date: "14.12.2026", estimateValueCode: "5")
+            MarkItemDTO(id: 1, subjectName: "Алгебра", date: "10.12.2026", estimateValueCode: "5", estimateTypeName: "Работа на уроке"),
+            MarkItemDTO(id: 2, subjectName: "Физика", date: "14.12.2026", estimateValueCode: "4", estimateTypeName: "Самостоятельная работа"),
+            MarkItemDTO(id: 3, subjectName: "Русский язык", date: "14.12.2026", estimateValueCode: "5", estimateTypeName: "Словарный диктант"),
+            MarkItemDTO(id: 4, subjectName: "История", date: "14.12.2026", estimateValueCode: "5", estimateTypeName: "Контрольная работа")
         ]
 
         let result = DiaryNotificationEngine.evaluateNewMarks(
@@ -148,9 +171,14 @@ final class DiaryNotificationTests: XCTestCase {
             useWeights: true,
             thresholds: GradeThresholds(cutoff: 0.60)
         )
-        XCTAssertEqual(result.notifications.count, 1)
-        XCTAssertEqual(result.notifications[0].title, "Новые оценки (3)")
-        XCTAssertTrue(result.notifications[0].body.contains("Русский 5"))
+        XCTAssertEqual(result.events.count, 3)
+        XCTAssertEqual(result.notifications.count, 3)
+        XCTAssertEqual(result.notifications[0].title, "Физика · 4 (×1,2)")
+        XCTAssertEqual(result.notifications[0].deepLink, "paperlessdiary://grades?period=2&mark=2")
+        XCTAssertEqual(result.notifications[1].title, "Русский язык · 5 (×1,4)")
+        XCTAssertEqual(result.notifications[1].deepLink, "paperlessdiary://grades?period=2&mark=3")
+        XCTAssertEqual(result.notifications[2].title, "История · 5 (×1,5)")
+        XCTAssertEqual(result.notifications[2].deepLink, "paperlessdiary://grades?period=2&mark=4")
     }
 
     func testGatewayAlertsOnlyFireForTodayAndIncludeContextualHints() {

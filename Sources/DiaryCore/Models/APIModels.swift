@@ -591,6 +591,14 @@ public struct MarkItemDTO: Codable, Hashable, Identifiable, Sendable {
                (1...5).contains(parsed) {
                 return parsed
             }
+            if raw.count == 2,
+               let first = raw.first,
+               let second = raw.last,
+               second == "+" || second == "-",
+               let parsed = Int(String(first)),
+               (1...5).contains(parsed) {
+                return parsed
+            }
         }
         return nil
     }
@@ -598,14 +606,29 @@ public struct MarkItemDTO: Codable, Hashable, Identifiable, Sendable {
     public var day: CalendarDay? { DiaryDates.schoolDay(date) }
 
     /// Detects quarter, semester, annual, exam, or final summary marks so they do not skew running period averages.
+    /// Regular weighted assignments such as "Итоговая контрольная работа" or "Четвертной диктант" are preserved.
     public var isPeriodSummaryGrade: Bool {
         if let code = estimateTypeCode?.trimmingCharacters(in: .whitespacesAndNewlines),
            let num = Int(code), (3002...3013).contains(num) {
             return true
         }
-        let low = (estimateTypeName ?? "").lowercased()
-        let markers = ["четверт", "полугод", "годов", "итогов", "триместр", "экзамен"]
-        return markers.contains { low.contains($0) }
+        let low = (estimateTypeName ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+        guard !low.isEmpty else { return false }
+
+        let workMarkers = [
+            "контрольн", "работ", "диктант", "тест", "сочинен", "изложен",
+            "практическ", "лабораторн", "проверочн", "самостоятельн", "срезов",
+            "зачет", "аудирован", "тетрад", "чтение", "урок", "домашн"
+        ]
+        if workMarkers.contains(where: { low.contains($0) }) {
+            return false
+        }
+
+        let summaryMarkers = ["четверт", "полугод", "годов", "итогов", "триместр", "экзамен"]
+        return summaryMarkers.contains { low.contains($0) }
     }
 }
 

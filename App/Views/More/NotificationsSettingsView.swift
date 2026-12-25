@@ -209,7 +209,7 @@ struct NotificationsSettingsView: View {
                     }
 
                     DisclosureGroup("Сервер 24/7 (Linux)", isExpanded: $showRelaySetup) {
-                        Text("Фоновый скрипт на вашем Linux-сервере проверяет оценки, проходную и баланс и шлёт пуш в Bark за <1 сек даже на спящий iPhone.")
+                        Text("Фоновый скрипт на вашем Linux-сервере отслеживает каждую новую, исправленную и убранную оценку, проходную и баланс и сразу шлёт отдельное уведомление в Bark даже на спящий iPhone.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
@@ -238,9 +238,9 @@ struct NotificationsSettingsView: View {
                 Text("Мгновенные пуши (Bark)")
             } footer: {
                 if bark.isEnabled {
-                    Text("Нажатие на пуш в Bark сразу открывает нужный экран по схеме paperlessdiary:// и подгружает свежие данные. \(bark.deliveryMode.summary)")
+                    Text("Каждая новая, исправленная или убранная оценка приходит отдельным уведомлением без объединения — с коэффициентом и сдвигом среднего. Нажатие сразу открывает нужный предмет и обновляет данные. \(bark.deliveryMode.summary)")
                 } else {
-                    Text("Подключите официальное приложение Bark из App Store (или свой bark-server), чтобы получать пуши мгновенно и переходить сразу к оценке, проходной или ДЗ.")
+                    Text("Подключите официальное приложение Bark из App Store (или свой bark-server), чтобы получать отдельное мгновенное уведомление по каждой новой, исправленной или убранной оценке с коэффициентом и сдвигом среднего.")
                 }
             }
 
@@ -290,7 +290,7 @@ struct NotificationsSettingsView: View {
                 Toggle(isOn: $prefs.notifyNewGrades) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Оценки")
-                        Text("Новые и исправленные оценки, изменения среднего балла")
+                        Text("Каждая новая, исправленная и убранная оценка отдельным уведомлением с коэффициентом и изменением среднего")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

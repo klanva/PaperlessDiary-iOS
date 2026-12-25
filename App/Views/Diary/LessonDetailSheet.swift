@@ -123,10 +123,26 @@ struct LessonDetailSheet: View {
                     ForEach(Array(card.estimates.enumerated()), id: \.offset) { _, est in
                         let val = est.displayText
                         if !val.isEmpty {
+                            let weight = GradeCalculator.weight(for: est.estimateTypeName)
+                            let isElevated = weight > 1.001
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(est.estimateTypeName ?? "Оценка")
-                                        .font(.subheadline.weight(.medium))
+                                    HStack(spacing: 6) {
+                                        Text(est.estimateTypeName ?? "Оценка")
+                                            .font(.subheadline.weight(.medium))
+                                        if vm.preferences.isUsedWeight {
+                                            Text("×\(GradeCalculator.formatCoefficient(weight, alwaysShowDecimal: true))")
+                                                .font(.caption2.monospacedDigit().weight(isElevated ? .bold : .medium))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    (isElevated ? Color.accentColor : Color.secondary).opacity(isElevated ? 0.12 : 0.10),
+                                                    in: Capsule()
+                                                )
+                                                .foregroundStyle(isElevated ? Color.accentColor : Color.secondary)
+                                                .fixedSize()
+                                        }
+                                    }
                                     if let comment = est.estimateComment?.trimmingCharacters(in: .whitespacesAndNewlines), !comment.isEmpty {
                                         Text(comment)
                                             .font(.caption)

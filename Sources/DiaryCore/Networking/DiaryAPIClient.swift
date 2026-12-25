@@ -32,6 +32,35 @@ public enum DiaryAPIError: LocalizedError, Sendable {
     }
 }
 
+/// Result of a safe parallel dashboard refresh across core diary endpoints and optional auxiliary feeds.
+public struct DiaryDashboardBatch: Sendable {
+    public let periods: [PeriodItemDTO]
+    public let timetable: [TimetableItem]
+    public let lessons: [HomeworkLessonDTO]
+    public let marks: [MarkItemDTO]?
+    public let marksPeriod: PeriodItemDTO?
+    public let gatewayEvents: [GatewayItemDTO]?
+    public let foodAccounts: [FoodAccountDTO]?
+
+    public init(
+        periods: [PeriodItemDTO],
+        timetable: [TimetableItem],
+        lessons: [HomeworkLessonDTO],
+        marks: [MarkItemDTO]? = nil,
+        marksPeriod: PeriodItemDTO? = nil,
+        gatewayEvents: [GatewayItemDTO]? = nil,
+        foodAccounts: [FoodAccountDTO]? = nil
+    ) {
+        self.periods = periods
+        self.timetable = timetable
+        self.lessons = lessons
+        self.marks = marks
+        self.marksPeriod = marksPeriod
+        self.gatewayEvents = gatewayEvents
+        self.foodAccounts = foodAccounts
+    }
+}
+
 /// Complete client for `dnevnik2.petersburgedu.ru` journal, ESIA SSO, attachments, ACS turnstile, and Netrika FPS wallets.
 public final class DiaryAPIClient: @unchecked Sendable {
     public static let journalBaseURL = URL(string: "https://dnevnik2.petersburgedu.ru/api/journal/")!
@@ -39,20 +68,31 @@ public final class DiaryAPIClient: @unchecked Sendable {
     public static let fpsBaseURL = URL(string: "https://dnevnik2.petersburgedu.ru/fps/api/netrika/mobile/v1/")!
 
     private let tokenManager: SessionTokenManager
-    private let session: URLSession
+    private let transport: any DiaryHTTPTransport
     private let decoder: JSONDecoder
 
     public init(tokenManager: SessionTokenManager, session: URLSession? = nil) {
         self.tokenManager = tokenManager
+        let resolvedSession: URLSession
         if let session {
-            self.session = session
+            resolvedSession = session
         } else {
             let cfg = URLSessionConfiguration.default
             cfg.httpShouldSetCookies = false
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            cfg.urlCache = nil
+            cfg.httpMaximumConnectionsPerHost = 6
             cfg.timeoutIntervalForRequest = 20
             cfg.timeoutIntervalForResource = 45
-            self.session = URLSession(configuration: cfg)
+            resolvedSession = URLSession(configuration: cfg)
         }
+        self.transport = URLSessionDiaryTransport(session: resolvedSession)
+        self.decoder = JSONDecoder()
+    }
+
+    public init(tokenManager: SessionTokenManager, transport: any DiaryHTTPTransport) {
+        self.tokenManager = tokenManager
+        self.transport = transport
         self.decoder = JSONDecoder()
     }
 
@@ -68,6 +108,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
 
         var req = URLRequest(url: target)
         req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
 
@@ -85,6 +126,7 @@ public final class DiaryAPIClient: @unchecked Sendable {
         let url = Self.rootBaseURL.appendingPathComponent("api/user/auth/login")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
@@ -445,6 +487,110 @@ public final class DiaryAPIClient: @unchecked Sendable {
         try FoodTransfer.requireAgreement(data)
     }
 
+    // MARK: - Parallel Dashboard Batch Loader
+
+    /// Picks the active non-vacation teaching period for `day` (prefers shortest matching leaf period).
+    public static func activePeriod(from periods: [PeriodItemDTO], on day: CalendarDay = .today) -> PeriodItemDTO? {
+        let teaching = periods.filter { !$0.isVacation }
+        let matching = teaching.filter { period in
+            guard let start = period.startDay, let end = period.endDay else { return false }
+            return day >= start && day <= end
+        }
+        if let leaf = matching.min(by: { lhs, rhs in
+            let lSpan = (lhs.endDay?.toDate().timeIntervalSince(lhs.startDay?.toDate() ?? Date()) ?? .greatestFiniteMagnitude)
+            let rSpan = (rhs.endDay?.toDate().timeIntervalSince(rhs.startDay?.toDate() ?? Date()) ?? .greatestFiniteMagnitude)
+            if lSpan != rSpan { return lSpan < rSpan }
+            return lhs.id > rhs.id
+        }) {
+            return leaf
+        }
+        let past = teaching.filter { ($0.endDay ?? .today) <= day }
+            .sorted { ($0.endDay ?? .today) > ($1.endDay ?? .today) }
+        return past.first ?? teaching.first
+    }
+
+    /// Safely loads periods, timetable, lessons, current period marks, turnstile events, and canteen accounts
+    /// concurrently after warming a single valid JWT. Optional auxiliary feeds (gateway, food) never fail core diary data.
+    public func fetchDashboardData(
+        educationId: Int,
+        groupId: Int,
+        regId: String = "",
+        weekFrom: CalendarDay,
+        weekTo: CalendarDay,
+        lessonsFrom: CalendarDay,
+        lessonsTo: CalendarDay,
+        knownPeriods: [PeriodItemDTO] = [],
+        targetMarksPeriod: PeriodItemDTO? = nil,
+        includeGateway: Bool = true,
+        includeFoodAccounts: Bool = true,
+        today: CalendarDay = .today
+    ) async throws -> DiaryDashboardBatch {
+        // Warm session once before fanning out concurrent requests so an expired JWT triggers a single SSO refresh.
+        guard await tokenManager.validToken(forceRefresh: false) != nil else {
+            throw DiaryAPIError.unauthenticated
+        }
+
+        let initialMarksPeriod = targetMarksPeriod ?? Self.activePeriod(from: knownPeriods, on: today)
+
+        async let periodsTask: [PeriodItemDTO] = {
+            if !knownPeriods.isEmpty { return knownPeriods }
+            return try await self.fetchPeriods(groupId: groupId)
+        }()
+        async let timetableTask: [TimetableItem] = self.fetchWeeklySchedule(
+            educationId: educationId,
+            weekFrom: weekFrom,
+            weekTo: weekTo
+        )
+        async let lessonsTask: [HomeworkLessonDTO] = self.fetchLessons(
+            educationId: educationId,
+            fromDay: lessonsFrom,
+            toDay: lessonsTo
+        )
+        async let initialMarksTask: [MarkItemDTO]? = {
+            guard let period = initialMarksPeriod else { return nil }
+            return try? await self.fetchPeriodMarks(
+                educationId: educationId,
+                fromDateRu: period.dateFrom,
+                toDateRu: period.dateTo
+            )
+        }()
+        async let gatewayTask: [GatewayItemDTO]? = {
+            guard includeGateway else { return nil }
+            return try? await self.fetchGatewayEvents(educationId: educationId, limit: 30)
+        }()
+        async let foodTask: [FoodAccountDTO]? = {
+            guard includeFoodAccounts, !regId.isEmpty else { return nil }
+            return try? await self.fetchFoodAccounts(regId: regId)
+        }()
+
+        let periods = try await periodsTask
+        let timetable = try await timetableTask
+        let lessons = try await lessonsTask
+        var marks = await initialMarksTask
+        var resolvedPeriod = initialMarksPeriod
+        let gateway = await gatewayTask
+        let food = await foodTask
+
+        if resolvedPeriod == nil, let discovered = Self.activePeriod(from: periods, on: today) {
+            resolvedPeriod = discovered
+            marks = try? await fetchPeriodMarks(
+                educationId: educationId,
+                fromDateRu: discovered.dateFrom,
+                toDateRu: discovered.dateTo
+            )
+        }
+
+        return DiaryDashboardBatch(
+            periods: periods,
+            timetable: timetable,
+            lessons: lessons,
+            marks: marks,
+            marksPeriod: resolvedPeriod,
+            gatewayEvents: gateway,
+            foodAccounts: food
+        )
+    }
+
     // MARK: - HTTP Core & Bounded Pagination
 
     private func getJournalAllPages<T: Decodable & Sendable>(
@@ -513,20 +659,45 @@ public final class DiaryAPIClient: @unchecked Sendable {
         }
     }
 
+    /// Detects expired-JWT portal responses including HTTP 401/403 and Phalcon HTTP 500 `{"data":null,...}`.
+    public static func isExpiredSessionResponse(statusCode: Int, data: Data) -> Bool {
+        if statusCode == 401 || statusCode == 403 {
+            return true
+        }
+        guard statusCode == 500 else { return false }
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           obj["data"] is NSNull {
+            return true
+        }
+        if let text = String(data: data, encoding: .utf8),
+           text.range(of: "\"data\"\\s*:\\s*null", options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
     private func performAuthenticated(
         url: URL,
         method: String,
         contentType: String = "text/plain",
         body: Data? = nil,
         allowRetry: Bool = true,
-        retriedOnAuth: Bool = false
+        retriedOnAuth: Bool = false,
+        overrideToken: String? = nil
     ) async throws -> (Data, HTTPURLResponse) {
-        guard let token = await tokenManager.validToken(forceRefresh: retriedOnAuth) else {
+        let token: String
+        if let overrideToken, !overrideToken.isEmpty {
+            token = overrideToken
+        } else if let valid = await tokenManager.validToken(forceRefresh: false) {
+            token = valid
+        } else {
             throw DiaryAPIError.unauthenticated
         }
+
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.httpBody = body
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
@@ -537,32 +708,33 @@ public final class DiaryAPIClient: @unchecked Sendable {
         }
 
         let (data, http) = try await performRaw(req)
-        if (http.statusCode == 401 || http.statusCode == 403), allowRetry, !retriedOnAuth {
-            if let _ = await tokenManager.forceRefreshToken() {
+        if Self.isExpiredSessionResponse(statusCode: http.statusCode, data: data), allowRetry, !retriedOnAuth {
+            if let refreshed = await tokenManager.forceRefreshToken() {
                 return try await performAuthenticated(
                     url: url,
                     method: method,
                     contentType: contentType,
                     body: body,
-                    retriedOnAuth: true
+                    allowRetry: allowRetry,
+                    retriedOnAuth: true,
+                    overrideToken: refreshed
                 )
             }
-            throw DiaryAPIError.unauthenticated
+            if http.statusCode == 401 || http.statusCode == 403 || await tokenManager.isCurrentTokenExpired(leewaySeconds: 0) {
+                throw DiaryAPIError.unauthenticated
+            }
         }
         guard (200...299).contains(http.statusCode) else {
             let text = String(data: data, encoding: .utf8)
             throw DiaryAPIError.httpStatus(http.statusCode, text?.prefix(200).description)
         }
+        await tokenManager.absorbResponseCookies(from: http)
         return (data, http)
     }
 
     private func performRaw(_ req: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await session.data(for: req)
-            guard let http = response as? HTTPURLResponse else {
-                throw DiaryAPIError.transport("Неизвестный ответ сервера")
-            }
-            return (data, http)
+            return try await transport.perform(req)
         } catch let err as DiaryAPIError {
             throw err
         } catch {

@@ -48,21 +48,103 @@ public struct DiaryScheduledReminder: Equatable, Sendable {
     }
 }
 
+public struct PersistedMarkSnapshot: Codable, Hashable, Sendable {
+    public let id: Int
+    public let subjectId: Int?
+    public let subjectName: String
+    public let date: String
+    public let value: Int
+    public let workType: String?
+    public let comment: String?
+    public let weight: Double
+
+    public init(
+        id: Int,
+        subjectId: Int? = nil,
+        subjectName: String,
+        date: String,
+        value: Int,
+        workType: String? = nil,
+        comment: String? = nil,
+        weight: Double = 1.0
+    ) {
+        self.id = id
+        self.subjectId = subjectId
+        self.subjectName = subjectName
+        self.date = date
+        self.value = value
+        self.workType = workType
+        self.comment = comment
+        self.weight = weight
+    }
+
+    public init(from mark: MarkItemDTO, value: Int) {
+        let cleanedSubject = mark.subjectName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        let cleanedWorkType = mark.estimateTypeName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedComment = mark.estimateComment?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = mark.id
+        self.subjectId = mark.subjectId
+        self.subjectName = cleanedSubject
+        self.date = mark.date
+        self.value = value
+        self.workType = (cleanedWorkType?.isEmpty == false) ? cleanedWorkType : nil
+        self.comment = (cleanedComment?.isEmpty == false) ? cleanedComment : nil
+        self.weight = GradeCalculator.weight(for: cleanedWorkType)
+    }
+
+    func toMarkDTO() -> MarkItemDTO {
+        MarkItemDTO(
+            id: id,
+            subjectId: subjectId,
+            subjectName: subjectName,
+            date: date,
+            estimateValueCode: String(value),
+            estimateValueName: String(value),
+            estimateTypeName: workType,
+            estimateComment: comment
+        )
+    }
+}
+
+public struct GradeEvaluationResult: Equatable, Sendable {
+    public let state: DiaryNotificationState
+    public let events: [GradeChangeEvent]
+    public let notifications: [DiaryNotificationPayload]
+
+    public init(
+        state: DiaryNotificationState,
+        events: [GradeChangeEvent],
+        notifications: [DiaryNotificationPayload]
+    ) {
+        self.state = state
+        self.events = events
+        self.notifications = notifications
+    }
+}
+
 public struct DiaryNotificationState: Codable, Equatable, Sendable {
     public var markBaselines: [String: Set<Int>]
-    /// Optional so a pre-upgrade baseline decodes silently, without replaying the old grades.
+    /// Optional so a pre-upgrade baseline decodes silently, without replaying old grades.
     public var markValues: [String: [Int: Int]]?
+    /// Full mark snapshots per period so grade removals and exact average deltas can be computed safely.
+    public var markSnapshots: [String: [Int: PersistedMarkSnapshot]]?
     public var hasGatewayBaseline: Bool
     public var seenGatewayIDs: Set<String>
     public var lastLowBalanceAlertDay: String?
 
     public init(
         markBaselines: [String: Set<Int>] = [:],
+        markValues: [String: [Int: Int]]? = nil,
+        markSnapshots: [String: [Int: PersistedMarkSnapshot]]? = nil,
         hasGatewayBaseline: Bool = false,
         seenGatewayIDs: Set<String> = [],
         lastLowBalanceAlertDay: String? = nil
     ) {
         self.markBaselines = markBaselines
+        self.markValues = markValues
+        self.markSnapshots = markSnapshots
         self.hasGatewayBaseline = hasGatewayBaseline
         self.seenGatewayIDs = seenGatewayIDs
         self.lastLowBalanceAlertDay = lastLowBalanceAlertDay
@@ -72,155 +154,356 @@ public struct DiaryNotificationState: Codable, Equatable, Sendable {
 /// Pure, deterministic notification diffing, threshold-impact copy, and adaptive BGAppRefresh scheduling.
 public enum DiaryNotificationEngine {
 
-    // MARK: - 1. Smart Grade Notifications (with live average & threshold impact)
+    // MARK: - 1. Smart Grade Notifications (1 Event = 1 Notification, with Removal Detection & Average Delta)
 
     public static func evaluateNewMarks(
         previousState: DiaryNotificationState,
         periodKey: String,
         marks: [MarkItemDTO],
         useWeights: Bool,
-        thresholds: GradeThresholds
-    ) -> (state: DiaryNotificationState, notifications: [DiaryNotificationPayload]) {
+        thresholds: GradeThresholds,
+        allowRemovalDetection: Bool = true,
+        isTrustedEmptySnapshot: Bool = false,
+        now: Date = Date()
+    ) -> GradeEvaluationResult {
         var nextState = previousState
-        var ids = Set<Int>()
-        let marks = marks.filter {
-            $0.id > 0 && $0.numericValue != nil && !$0.isPeriodSummaryGrade && ids.insert($0.id).inserted
+        var seenCurrentIDs = Set<Int>()
+        let validMarks = marks.filter {
+            $0.id > 0 && $0.numericValue != nil && !$0.isPeriodSummaryGrade && seenCurrentIDs.insert($0.id).inserted
         }
-        let currentIDs = ids
-        let previousValues = previousState.markValues?[periodKey] ?? [:]
-        var observed = previousValues
-        for mark in marks { observed[mark.id] = mark.numericValue }
-        var values = previousState.markValues ?? [:]
-        values[periodKey] = observed
-        nextState.markValues = values
+
+        var currentValues: [Int: Int] = [:]
+        var currentSnapshots: [Int: PersistedMarkSnapshot] = [:]
+        for mark in validMarks {
+            guard let val = mark.numericValue else { continue }
+            currentValues[mark.id] = val
+            currentSnapshots[mark.id] = PersistedMarkSnapshot(from: mark, value: val)
+        }
 
         // First load for this period establishes a silent baseline (zero historical spam).
         guard let seenIDs = previousState.markBaselines[periodKey] else {
-            nextState.markBaselines[periodKey] = currentIDs
-            return (nextState, [])
+            nextState.markBaselines[periodKey] = seenCurrentIDs
+            var valuesMap = previousState.markValues ?? [:]
+            valuesMap[periodKey] = currentValues
+            nextState.markValues = valuesMap
+            var snapshotsMap = previousState.markSnapshots ?? [:]
+            snapshotsMap[periodKey] = currentSnapshots
+            nextState.markSnapshots = snapshotsMap
+            return GradeEvaluationResult(state: nextState, events: [], notifications: [])
         }
 
-        let corrections = previousValues.filter { id, value in
-            seenIDs.contains(id) && currentIDs.contains(id) && observed[id] != value
+        let previousValues = previousState.markValues?[periodKey] ?? [:]
+        let previousSnapshots = previousState.markSnapshots?[periodKey]
+
+        // Safety guard: an empty fetch when marks previously existed must never wipe the baseline
+        // or report false removals unless the caller explicitly vouches for a trusted empty snapshot.
+        if validMarks.isEmpty && !seenIDs.isEmpty && !isTrustedEmptySnapshot {
+            return GradeEvaluationResult(state: previousState, events: [], notifications: [])
         }
-        let newMarks = marks
-            .filter { !seenIDs.contains($0.id) || corrections[$0.id] != nil }
+
+        let canDetectRemovals = allowRemovalDetection
+            && previousSnapshots != nil
+            && (!validMarks.isEmpty || isTrustedEmptySnapshot)
+
+        let removedSnapshots: [PersistedMarkSnapshot]
+        if canDetectRemovals, let prevSnaps = previousSnapshots {
+            removedSnapshots = prevSnaps.values
+                .filter { !seenCurrentIDs.contains($0.id) }
+                .sorted { lhs, rhs in
+                    let dl = DiaryDates.schoolDay(lhs.date) ?? CalendarDay(year: 1970, month: 1, day: 1)
+                    let dr = DiaryDates.schoolDay(rhs.date) ?? CalendarDay(year: 1970, month: 1, day: 1)
+                    if dl != dr { return dl < dr }
+                    return lhs.id < rhs.id
+                }
+        } else {
+            removedSnapshots = []
+        }
+
+        func previousValue(for id: Int) -> Int? {
+            previousSnapshots?[id]?.value ?? previousValues[id]
+        }
+
+        let correctedMarks: [(mark: MarkItemDTO, previousValue: Int)] = validMarks
+            .compactMap { mark in
+                guard seenIDs.contains(mark.id),
+                      let currentVal = mark.numericValue,
+                      let oldVal = previousValue(for: mark.id),
+                      oldVal != currentVal else {
+                    return nil
+                }
+                return (mark, oldVal)
+            }
+            .sorted { ($0.mark.day ?? .today, $0.mark.id) < ($1.mark.day ?? .today, $1.mark.id) }
+
+        let addedMarks: [MarkItemDTO] = validMarks
+            .filter { !seenIDs.contains($0.id) }
             .sorted { ($0.day ?? .today, $0.id) < ($1.day ?? .today, $1.id) }
 
-        nextState.markBaselines[periodKey] = seenIDs.union(currentIDs)
-        guard !newMarks.isEmpty else { return (nextState, []) }
+        // Update persisted state cleanly.
+        if canDetectRemovals {
+            nextState.markBaselines[periodKey] = seenCurrentIDs
+            var valuesMap = previousState.markValues ?? [:]
+            valuesMap[periodKey] = currentValues
+            nextState.markValues = valuesMap
+            var snapshotsMap = previousState.markSnapshots ?? [:]
+            snapshotsMap[periodKey] = currentSnapshots
+            nextState.markSnapshots = snapshotsMap
+        } else {
+            nextState.markBaselines[periodKey] = seenIDs.union(seenCurrentIDs)
+            var mergedValues = previousValues
+            for (k, v) in currentValues { mergedValues[k] = v }
+            var valuesMap = previousState.markValues ?? [:]
+            valuesMap[periodKey] = mergedValues
+            nextState.markValues = valuesMap
 
-        func displayGrade(_ mark: MarkItemDTO) -> String {
-            guard let value = mark.numericValue else { return "—" }
-            return corrections[mark.id].map { "\($0) → \(value)" } ?? String(value)
+            var mergedSnapshots = previousSnapshots ?? [:]
+            for (k, v) in currentSnapshots { mergedSnapshots[k] = v }
+            var snapshotsMap = previousState.markSnapshots ?? [:]
+            snapshotsMap[periodKey] = mergedSnapshots
+            nextState.markSnapshots = snapshotsMap
         }
 
-        // Batch 3+ simultaneous grades into one digest.
-        if newMarks.count >= 3 {
-            let summaryLine = newMarks.prefix(6).map { mark in
-                "\(shortSubject(mark.subjectName)) \(displayGrade(mark))"
-            }.joined(separator: " · ")
-            let extra = newMarks.count > 6 ? " и ещё \(newMarks.count - 6)" : ""
-            let digest = DiaryNotificationPayload(
-                id: "grades-batch-\(periodKey)-\(newMarks.map(\.id).sorted().last ?? 0)",
-                category: .grade,
-                threadIdentifier: "diary.grades",
-                title: corrections.isEmpty ? "Новые оценки (\(newMarks.count))" : "Обновлены оценки (\(newMarks.count))",
-                subtitle: nil,
-                body: summaryLine + extra,
-                deepLink: "paperlessdiary://grades",
-                isTimeSensitive: false
+        guard !removedSnapshots.isEmpty || !correctedMarks.isEmpty || !addedMarks.isEmpty else {
+            return GradeEvaluationResult(state: nextState, events: [], notifications: [])
+        }
+
+        // Build exact BEFORE state per subject so each event computes accurate sequential before -> after averages.
+        var runningBySubject: [String: [MarkItemDTO]] = [:]
+        if let prevSnaps = previousSnapshots {
+            for snap in prevSnaps.values {
+                let key = HomeworkTransferEngine.normalizeName(snap.subjectName)
+                guard !key.isEmpty else { continue }
+                runningBySubject[key, default: []].append(snap.toMarkDTO())
+            }
+        } else {
+            let correctionsByID = Dictionary(uniqueKeysWithValues: correctedMarks.map { ($0.mark.id, $0.previousValue) })
+            for mark in validMarks where seenIDs.contains(mark.id) {
+                let key = HomeworkTransferEngine.normalizeName(mark.subjectName)
+                guard !key.isEmpty else { continue }
+                if let oldVal = correctionsByID[mark.id] {
+                    let restored = MarkItemDTO(
+                        id: mark.id,
+                        subjectId: mark.subjectId,
+                        subjectName: mark.subjectName,
+                        date: mark.date,
+                        estimateValueCode: String(oldVal),
+                        estimateValueName: String(oldVal),
+                        estimateTypeName: mark.estimateTypeName,
+                        estimateComment: mark.estimateComment
+                    )
+                    runningBySubject[key, default: []].append(restored)
+                } else {
+                    runningBySubject[key, default: []].append(mark)
+                }
+            }
+        }
+
+        var events: [GradeChangeEvent] = []
+        var notifications: [DiaryNotificationPayload] = []
+
+        func cleanSubject(_ raw: String) -> String {
+            raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        }
+
+        func recordEvent(
+            id: String,
+            kind: GradeChangeKind,
+            subjectName: String,
+            markID: Int,
+            markValue: String,
+            previousMarkValue: String?,
+            workType: String?,
+            weight: Double,
+            lessonDate: String?,
+            comment: String?,
+            mutate: (inout [MarkItemDTO]) -> Void
+        ) {
+            let subject = cleanSubject(subjectName)
+            let subjectKey = HomeworkTransferEngine.normalizeName(subject)
+            var subjectList = runningBySubject[subjectKey] ?? []
+            let beforeSummary = GradeCalculator.groupBySubject(subjectList).first
+            mutate(&subjectList)
+            runningBySubject[subjectKey] = subjectList
+            let afterSummary = GradeCalculator.groupBySubject(subjectList).first
+
+            let avgBefore = beforeSummary?.displayedAverage(useWeights: useWeights)
+            let avgAfter = afterSummary?.displayedAverage(useWeights: useWeights)
+            let roundedBefore = avgBefore.map { thresholds.roundedGrade(for: $0) }
+            let roundedAfter = avgAfter.map { thresholds.roundedGrade(for: $0) }
+
+            let cleanedDate = lessonDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let event = GradeChangeEvent(
+                id: id,
+                timestamp: now,
+                periodKey: periodKey,
+                subjectName: subject,
+                kind: kind,
+                markID: String(markID),
+                markValue: markValue,
+                previousMarkValue: previousMarkValue,
+                workType: workType,
+                weightCoefficient: weight,
+                lessonDate: (cleanedDate?.isEmpty == false) ? cleanedDate : nil,
+                averageBefore: avgBefore,
+                averageAfter: avgAfter,
+                roundedBefore: roundedBefore,
+                roundedAfter: roundedAfter
             )
-            return (nextState, [digest])
+            events.append(event)
+            notifications.append(
+                buildGradeNotification(
+                    for: event,
+                    comment: comment,
+                    afterSummary: afterSummary,
+                    useWeights: useWeights,
+                    thresholds: thresholds
+                )
+            )
         }
 
-        let oldMarks = marks.filter { seenIDs.contains($0.id) }.map { mark -> MarkItemDTO in
-            guard let original = corrections[mark.id] else { return mark }
-            return MarkItemDTO(id: mark.id, subjectId: mark.subjectId, subjectName: mark.subjectName,
-                               date: mark.date, estimateValueCode: String(original), estimateTypeName: mark.estimateTypeName)
+        // 1. Removed marks (1 event = 1 separate notification)
+        for snap in removedSnapshots {
+            recordEvent(
+                id: "grade-del-\(periodKey)-\(snap.id)",
+                kind: .removed,
+                subjectName: snap.subjectName,
+                markID: snap.id,
+                markValue: String(snap.value),
+                previousMarkValue: String(snap.value),
+                workType: snap.workType,
+                weight: snap.weight,
+                lessonDate: snap.date,
+                comment: snap.comment
+            ) { list in
+                list.removeAll { $0.id == snap.id }
+            }
         }
-        let oldGrouped = Dictionary(uniqueKeysWithValues: GradeCalculator.groupBySubject(oldMarks).map { ($0.subjectName, $0) })
-        let newGrouped = Dictionary(uniqueKeysWithValues: GradeCalculator.groupBySubject(marks).map { ($0.subjectName, $0) })
 
-        // A pair of grades from one subject should only announce the change in average once.
-        var alerts: [DiaryNotificationPayload] = []
-        var announced = Set<String>()
-        for mark in newMarks {
-            let subject = mark.subjectName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard announced.insert(subject).inserted else { continue }
-            let changes = newMarks.filter { $0.subjectName.trimmingCharacters(in: .whitespacesAndNewlines) == subject }
-            let scores = changes.map { item -> String in
-                let weight = GradeCalculator.weight(for: item.estimateTypeName)
-                let badge = (useWeights && weight > 1.001) ? " (×\(GradeCalculator.formatCoefficient(weight)))" : ""
-                return displayGrade(item) + badge
-            }.joined(separator: ", ")
-            let title = subject.isEmpty ? "Оценки · \(scores)" : "\(subject) · \(scores)"
-
+        // 2. Corrected marks (1 event = 1 separate notification)
+        for item in correctedMarks {
+            let mark = item.mark
+            guard let newVal = mark.numericValue else { continue }
             let workType = mark.estimateTypeName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let comment = mark.estimateComment?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let subtitle: String? = {
-                if changes.count > 1 { return nil }
-                switch (workType?.isEmpty == false ? workType : nil, comment?.isEmpty == false ? comment : nil) {
-                case (let w?, let c?): return "\(w) — \(c)"
-                case (let w?, nil): return w
-                case (nil, let c?): return c
-                case (nil, nil): return nil
+            let weight = GradeCalculator.weight(for: workType)
+            recordEvent(
+                id: "grade-edit-\(periodKey)-\(mark.id)-\(item.previousValue)-\(newVal)",
+                kind: .corrected,
+                subjectName: mark.subjectName,
+                markID: mark.id,
+                markValue: String(newVal),
+                previousMarkValue: String(item.previousValue),
+                workType: (workType?.isEmpty == false) ? workType : nil,
+                weight: weight,
+                lessonDate: mark.date,
+                comment: (comment?.isEmpty == false) ? comment : nil
+            ) { list in
+                if let idx = list.firstIndex(where: { $0.id == mark.id }) {
+                    list[idx] = mark
+                } else {
+                    list.append(mark)
                 }
-            }()
-
-            let body = gradeImpactText(
-                oldSummary: oldGrouped[subject],
-                newSummary: newGrouped[subject],
-                useWeights: useWeights,
-                thresholds: thresholds
-            )
-
-            alerts.append(DiaryNotificationPayload(
-                id: "grade-\(periodKey)-\(mark.id)",
-                category: .grade,
-                threadIdentifier: "diary.grades",
-                title: title,
-                subtitle: subtitle,
-                body: body,
-                deepLink: DiaryDeepLink.grade(periodKey: periodKey, markID: changes.last?.id ?? mark.id),
-                isTimeSensitive: false
-            ))
+            }
         }
-        return (nextState, alerts)
+
+        // 3. Added marks (1 event = 1 separate notification)
+        for mark in addedMarks {
+            guard let val = mark.numericValue else { continue }
+            let workType = mark.estimateTypeName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let comment = mark.estimateComment?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let weight = GradeCalculator.weight(for: workType)
+            recordEvent(
+                id: "grade-add-\(periodKey)-\(mark.id)",
+                kind: .added,
+                subjectName: mark.subjectName,
+                markID: mark.id,
+                markValue: String(val),
+                previousMarkValue: nil,
+                workType: (workType?.isEmpty == false) ? workType : nil,
+                weight: weight,
+                lessonDate: mark.date,
+                comment: (comment?.isEmpty == false) ? comment : nil
+            ) { list in
+                list.removeAll { $0.id == mark.id }
+                list.append(mark)
+            }
+        }
+
+        return GradeEvaluationResult(state: nextState, events: events, notifications: notifications)
+    }
+
+    public static func buildGradeNotification(
+        for event: GradeChangeEvent,
+        comment: String? = nil,
+        afterSummary: SubjectGradesSummary? = nil,
+        useWeights: Bool,
+        thresholds: GradeThresholds
+    ) -> DiaryNotificationPayload {
+        let weightBadge = (useWeights && event.weightCoefficient > 1.001) ? " (\(event.coefficientLabel))" : ""
+        let scorePart = event.markChangeLabel + weightBadge
+        let title = event.subjectName.isEmpty ? "Оценка · \(scorePart)" : "\(event.subjectName) · \(scorePart)"
+
+        let workAndCoef = "\(event.workTypeLabel) · \(event.coefficientLabel)"
+        let cleanComment = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitle: String
+        if let cleanComment, !cleanComment.isEmpty {
+            subtitle = "\(workAndCoef) — \(cleanComment)"
+        } else if event.kind == .removed, let date = event.lessonDate, !date.isEmpty {
+            subtitle = "\(workAndCoef) · \(date)"
+        } else {
+            subtitle = workAndCoef
+        }
+
+        let body = gradeImpactText(
+            event: event,
+            afterSummary: afterSummary,
+            useWeights: useWeights,
+            thresholds: thresholds
+        )
+
+        return DiaryNotificationPayload(
+            id: event.id,
+            category: .grade,
+            threadIdentifier: "diary.grades",
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            deepLink: event.deepLink,
+            isTimeSensitive: false
+        )
     }
 
     private static func gradeImpactText(
-        oldSummary: SubjectGradesSummary?,
-        newSummary: SubjectGradesSummary?,
+        event: GradeChangeEvent,
+        afterSummary: SubjectGradesSummary?,
         useWeights: Bool,
         thresholds: GradeThresholds
     ) -> String {
-        guard let newSummary, let newAvg = newSummary.displayedAverage(useWeights: useWeights) else {
-            return "Новая оценка выставлена в журнале."
-        }
-        let newText = thresholds.averageLabel(newAvg)
-        let newRounded = thresholds.roundedGrade(for: newAvg)
-
-        if let oldAvg = oldSummary?.displayedAverage(useWeights: useWeights) {
+        switch (event.averageBefore, event.averageAfter) {
+        case (let oldAvg?, let newAvg?):
             let oldText = thresholds.averageLabel(oldAvg)
-            let oldRounded = thresholds.roundedGrade(for: oldAvg)
-            if newSummary.evaluatedMarks.count == 1 { return "Оценка за работу изменена" }
-            if oldText == newText {
-                if oldRounded != newRounded { return "Прогноз за период — «\(newRounded)»" }
-                return "Средний балл остался \(newText)"
-            }
+            let newText = thresholds.averageLabel(newAvg)
+            let oldRounded = event.roundedBefore ?? thresholds.roundedGrade(for: oldAvg)
+            let newRounded = event.roundedAfter ?? thresholds.roundedGrade(for: newAvg)
 
+            if oldText == newText {
+                if oldRounded != newRounded {
+                    return "Прогноз за период — «\(newRounded)» (\(oldText) → \(newText))"
+                }
+                return "Средний балл остался \(newText) (идёт на «\(newRounded)»)"
+            }
             if newRounded > oldRounded {
                 return "Вышел на «\(newRounded)»! Средний: \(oldText) → \(newText)"
             }
             if newRounded < oldRounded {
                 return "Средний: \(oldText) → \(newText) · Ниже порога «\(oldRounded)»"
             }
-            if newAvg + 1e-6 < thresholds.minForFive {
+            if let afterSummary, newAvg + 1e-9 < thresholds.minForFive {
                 let target = thresholds.suggestedTarget(from: newAvg)
                 let targetGrade = thresholds.roundedGrade(for: target)
                 if let needed = GradeCalculator.countNeeded(
-                    currentMarks: newSummary.evaluatedMarks,
+                    currentMarks: afterSummary.evaluatedMarks,
                     addingGrade: 5,
                     workWeight: 1.0,
                     targetAverage: target,
@@ -231,9 +514,20 @@ public enum DiaryNotificationEngine {
                 }
             }
             return "Средний балл: \(oldText) → \(newText) (идёт на «\(newRounded)»)"
+
+        case (nil, let newAvg?):
+            let newText = thresholds.averageLabel(newAvg)
+            let newRounded = event.roundedAfter ?? thresholds.roundedGrade(for: newAvg)
+            return "Первая оценка за период · средний \(newText) («\(newRounded)»)"
+
+        case (let oldAvg?, nil):
+            let oldText = thresholds.averageLabel(oldAvg)
+            let oldRounded = event.roundedBefore ?? thresholds.roundedGrade(for: oldAvg)
+            return "Оценка удалена из журнала · Было: \(oldText) («\(oldRounded)»)"
+
+        case (nil, nil):
+            return event.kind == .removed ? "Оценка удалена из журнала." : "Новая оценка выставлена в журнале."
         }
-        if newSummary.evaluatedMarks.count == 1 { return "Первая оценка за период" }
-        return "Средний балл \(newText) · прогноз «\(newRounded)»"
     }
 
     // MARK: - 2. Turnstile / Gateway Notifications (Entry & Exit — Today Only)

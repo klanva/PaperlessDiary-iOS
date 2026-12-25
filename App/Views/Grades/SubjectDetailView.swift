@@ -33,11 +33,16 @@ struct SubjectDetailView: View {
 
     @State private var selectedPointIndex: Int?
     @State private var showCalculator = false
+    @State private var showAllSubjectChanges = false
     @Namespace private var sheetMorphNamespace
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var useWeights: Bool { vm.preferences.isUsedWeight }
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
+
+    private var subjectChanges: [GradeChangeEvent] {
+        vm.gradeChanges(forSubject: summary.subjectName, periodKey: vm.currentPeriodKey)
+    }
 
     private var currentAverage: Double? {
         summary.displayedAverage(useWeights: useWeights)
@@ -108,6 +113,35 @@ struct SubjectDetailView: View {
                 }
             }
 
+            // Section 3.5: Grade Change & Removal History for this Subject
+            if !subjectChanges.isEmpty {
+                Section("История изменений") {
+                    ForEach(Array(subjectChanges.prefix(3))) { event in
+                        GradeChangeEventRow(
+                            event: event,
+                            thresholds: thresholds,
+                            highlightMarks: vm.preferences.highlightMarks,
+                            showSubject: false
+                        )
+                    }
+                    if subjectChanges.count > 3 {
+                        Button {
+                            vm.haptics.trigger(.tap)
+                            showAllSubjectChanges = true
+                        } label: {
+                            HStack {
+                                Text("Показать все изменения (\(subjectChanges.count))")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Section 4: Chronological Marks History
             Section("Оценки (\(summary.evaluatedMarks.count))") {
                 if summary.evaluatedMarks.isEmpty {
@@ -124,13 +158,18 @@ struct SubjectDetailView: View {
                                         .foregroundStyle(.primary)
                                         .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
 
-                                    if useWeights && item.weight > 1.001 {
-                                        Text("×\(GradeCalculator.formatCoefficient(item.weight))")
-                                            .font(.caption2.bold())
+                                    if useWeights {
+                                        let isElevated = item.weight > 1.001
+                                        Text("×\(GradeCalculator.formatCoefficient(item.weight, alwaysShowDecimal: true))")
+                                            .font(.caption2.monospacedDigit().weight(isElevated ? .bold : .medium))
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1)
-                                            .background(Color.accentColor.opacity(0.12), in: Capsule())
-                                            .foregroundStyle(Color.accentColor)
+                                            .background(
+                                                (isElevated ? Color.accentColor : Color.secondary).opacity(isElevated ? 0.12 : 0.10),
+                                                in: Capsule()
+                                            )
+                                            .foregroundStyle(isElevated ? Color.accentColor : Color.secondary)
+                                            .fixedSize()
                                     }
                                 }
 
@@ -188,6 +227,10 @@ struct SubjectDetailView: View {
             )
             .adaptiveSheetChrome(detents: [.large])
             .adaptiveZoomSheetTransition(sourceID: "calcSheet", in: sheetMorphNamespace)
+        }
+        .sheet(isPresented: $showAllSubjectChanges) {
+            GradeChangesView(vm: vm, initialSubjectFilter: summary.subjectName)
+                .adaptiveSheetChrome(detents: [.large])
         }
     }
 

@@ -4,6 +4,7 @@ import DiaryCore
 
 private enum GradesSortOrder: String, CaseIterable, Identifiable {
     case alphabetical = "А–Я"
+    case newestMarks = "Сначала свежие"
     case lowestFirst = "Сначала подтянуть"
     case highestFirst = "Сначала лучшие"
     case mostMarks = "Больше оценок"
@@ -16,6 +17,7 @@ struct GradesTabView: View {
     var embedInNavigationStack: Bool = true
 
     @State private var calculatorSubject: SubjectGradesSummary?
+    @State private var showGradeChanges = false
     @State private var searchText = ""
     @State private var sortOrder: GradesSortOrder = .alphabetical
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -27,6 +29,16 @@ struct GradesTabView: View {
         switch sortOrder {
         case .alphabetical:
             return vm.subjectGrades.sorted { $0.subjectName < $1.subjectName }
+        case .newestMarks:
+            return vm.subjectGrades.sorted { lhs, rhs in
+                let d0 = lhs.latestMarkDay ?? CalendarDay(year: 1970, month: 1, day: 1)
+                let d1 = rhs.latestMarkDay ?? CalendarDay(year: 1970, month: 1, day: 1)
+                if d0 != d1 { return d0 > d1 }
+                let id0 = lhs.latestMark?.sourceID ?? 0
+                let id1 = rhs.latestMark?.sourceID ?? 0
+                if id0 != id1 { return id0 > id1 }
+                return lhs.subjectName < rhs.subjectName
+            }
         case .lowestFirst:
             return vm.subjectGrades.sorted {
                 let a = $0.displayedAverage(useWeights: useW) ?? 6.0
@@ -111,6 +123,17 @@ struct GradesTabView: View {
 
                     Button {
                         vm.haptics.trigger(.tap)
+                        showGradeChanges = true
+                    } label: {
+                        let changesCount = vm.gradeChangeJournal.count
+                        Label(
+                            changesCount > 0 ? "Изменения оценок (\(changesCount))" : "Изменения оценок",
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                    }
+
+                    Button {
+                        vm.haptics.trigger(.tap)
                         Task {
                             if let mode = vm.selectedGradeMode {
                                 await vm.selectGradeMode(mode)
@@ -139,6 +162,16 @@ struct GradesTabView: View {
                 thresholds: thresholds,
                 haptics: vm.haptics
             )
+            .adaptiveSheetChrome(detents: [.large])
+        }
+        .sheet(isPresented: $showGradeChanges) {
+            GradeChangesView(vm: vm) { event in
+                if event.periodKey.hasPrefix("p_"), let pid = Int(event.periodKey.dropFirst(2)), pid > 0 {
+                    vm.gradePath = [.subjectInPeriod(periodID: pid, subjectName: event.subjectName)]
+                } else {
+                    vm.gradePath = [.subject(event.subjectName)]
+                }
+            }
             .adaptiveSheetChrome(detents: [.large])
         }
     }
@@ -235,6 +268,13 @@ struct GradesTabView: View {
                     if searchText.isEmpty, let overall = overallAverage {
                         Section {
                             gradeSummary(overall: overall)
+                            if !vm.gradeChangeJournal.isEmpty {
+                                gradeChangesEntryRow
+                            }
+                        }
+                    } else if searchText.isEmpty && !vm.gradeChangeJournal.isEmpty {
+                        Section {
+                            gradeChangesEntryRow
                         }
                     }
 
@@ -313,6 +353,83 @@ struct GradesTabView: View {
             .font(.subheadline.monospacedDigit())
         }
         .padding(.vertical, 4)
+    }
+
+    private var gradeChangesEntryRow: some View {
+        let events = vm.gradeChangeJournal.events
+        let latest = events.first
+        let removedCount = events.filter { $0.kind == .removed }.count
+        let deltaColor: Color = {
+            guard let diff = latest?.averageDifference else { return .secondary }
+            if diff > 0.004 { return GradeColorPalette.color(forGrade: 5) }
+            if diff < -0.004 { return .red }
+            return .secondary
+        }()
+        let subtitle: String = {
+            guard let latest else { return "История изменений среднего балла" }
+            let action: String
+            switch latest.kind {
+            case .added:
+                action = "новая «\(latest.markValue)»"
+            case .corrected:
+                action = latest.previousMarkValue.map { "\($0) → \(latest.markValue)" } ?? "изменена на «\(latest.markValue)»"
+            case .removed:
+                action = "убрали «\(latest.markValue)»"
+            }
+            return "\(latest.subjectName) · \(action) (\(latest.coefficientLabel))"
+        }()
+
+        return Button {
+            vm.haptics.trigger(.tap)
+            showGradeChanges = true
+        } label: {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+            layout {
+                HStack(spacing: 10) {
+                    Image(systemName: removedCount > 0 ? "clock.badge.exclamationmark" : "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(removedCount > 0 ? Color.red : Color.accentColor)
+                        .frame(width: 28, height: 28)
+                        .background((removedCount > 0 ? Color.red : Color.accentColor).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Изменения оценок")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                HStack(spacing: 6) {
+                    if let diffText = latest?.averageDifferenceText {
+                        Text(diffText)
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(deltaColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(deltaColor.opacity(0.12), in: Capsule())
+                            .fixedSize()
+                    }
+                    Text("\(events.count)")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("grades.changesEntry")
     }
 }
 

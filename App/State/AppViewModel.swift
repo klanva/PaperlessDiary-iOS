@@ -17,6 +17,7 @@ public enum DiaryViewMode: String, CaseIterable, Identifiable, Sendable {
 
 enum GradeDestination: Hashable, Sendable {
     case subject(String)
+    case subjectInPeriod(periodID: Int, subjectName: String)
     case work(periodID: Int, markID: Int)
 }
 
@@ -147,7 +148,37 @@ public final class AppViewModel {
     var gradePath: [GradeDestination] = []
     public var marks: [MarkItemDTO] = []
     public var subjectGrades: [SubjectGradesSummary] = []
+    public private(set) var gradeChangeJournal = GradeChangeJournal()
     public var isLoadingMarks = false
+
+    public var currentPeriodKey: String? {
+        guard case .period(let period) = selectedGradeMode else { return nil }
+        return "p_\(period.id)"
+    }
+
+    public var latestPeriodMarks: [MarkItemDTO] {
+        GradeCalculator.latestMarks(
+            from: marks,
+            excludePeriodSummaries: selectedGradeMode != .finalGrades,
+            limit: 12
+        )
+    }
+
+    public func gradeChanges(forSubject subjectName: String, periodKey: String? = nil) -> [GradeChangeEvent] {
+        gradeChangeJournal.events(forSubject: subjectName, periodKey: periodKey)
+    }
+
+    public func clearGradeChangeJournal(periodKey: String? = nil) {
+        gradeChangeJournal.clear(periodKey: periodKey)
+        haptics.trigger(.confirm)
+        guard let eduId = selectedStudent?.educationId else { return }
+        let updated = gradeChangeJournal
+        Task { await cache.saveGradeJournal(updated, educationId: eduId) }
+    }
+
+    func setPreviewGradeChangeJournal(_ journal: GradeChangeJournal) {
+        gradeChangeJournal = journal
+    }
 
     // Schedule & System Snapshot
     public var latestSnapshot: SharedDiarySnapshot?
@@ -219,6 +250,7 @@ public final class AppViewModel {
     @ObservationIgnored private var deferredRoute: URL?
     @ObservationIgnored private var lastRefresh = Date.distantPast
     @ObservationIgnored private var horizonUpdate: Task<Void, Never>?
+    private static let foregroundStaleInterval: TimeInterval = 45
 
     public var selectableDates: ClosedRange<CalendarDay> {
         let startYear = today.month >= 9 ? today.year : today.year - 1
@@ -413,6 +445,7 @@ public final class AppViewModel {
         gradePeriodChosenByUser = false
         marks = []
         subjectGrades = []
+        gradeChangeJournal = GradeChangeJournal()
         studiedSubjects = []
         foodAccounts = []
         hasCurrentBalance = false
@@ -529,6 +562,7 @@ public final class AppViewModel {
                 if scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) { isRestoringDiary = false }
             }
             let saved = await cache.studentData(educationId: id)
+            let savedJournal = await cache.loadGradeJournal(educationId: id)
             guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
             lessonCoverage = saved.coverage
             rawLessons = saved.lessons
@@ -538,7 +572,8 @@ public final class AppViewModel {
             foodAccounts = saved.accounts
             foodSales = saved.sales.filter { !$0.isRemoved }
             gatewayEvents = DiaryNotificationEngine.gatewayTimeline(saved.events)
-            if let period = Self.pickCurrentPeriod(from: periods) {
+            gradeChangeJournal = savedJournal
+            if let period = Self.pickCurrentPeriod(from: periods, today: today) {
                 let mode = GradesSelectionMode.period(period)
                 selectedGradeMode = mode
                 let stored = await cache.loadMarks(educationId: id, periodKey: "p_\(period.id)")
@@ -560,20 +595,259 @@ public final class AppViewModel {
 
         guard fetchRemote else { return }
 
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.loadDiaryAndSchedule(for: profile, ticket: ticket) }
-            group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket) }
-            group.addTask { await self.loadSubjects(for: profile, ticket: ticket) }
-            group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
-        }
-        // Periods and lessons load concurrently at sign-in. If the holiday calendar
-        // arrived last, fetch only when it moves a boundary beyond the first response.
-        guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled,
-              !isLoadingDiary, diaryError == nil, let fetched = fetchedLessonRange else { return }
+        await loadDashboardBatch(for: profile, ticket: ticket)
+    }
+
+    /// Parallel stale-while-revalidate dashboard loader backed by `DiaryAPIClient.fetchDashboardData(...)`.
+    private func loadDashboardBatch(for profile: StudentProfile, ticket: UInt64) async {
+        let id = profile.educationId
+        guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
+
+        let diaryRequest = UUID()
+        let marksRequest = UUID()
+        let foodRequest = UUID()
+        diaryID = diaryRequest
+        marksID = marksRequest
+        foodID = foodRequest
+
+        isLoadingDiary = true
+        isLoadingMarks = true
+        isLoadingFood = true
+        diaryError = nil
+        marksError = nil
+        foodError = nil
+
         let visible = diaryRangeStart...diaryRangeEnd
-        let needed = DiaryCalendar.lessonQuery(for: visible, periods: schoolPeriods)
-        if needed.lowerBound < fetched.lowerBound || needed.upperBound > fetched.upperBound {
-            await loadLessons(in: visible, epoch: ticket)
+        pendingDiaryRange = visible
+        let query = DiaryCalendar.lessonQuery(for: visible, periods: schoolPeriods)
+        let weekStart = today.weekStart
+        let weekEnd = weekStart.addingDays(13)
+        let wantsFinalGrades = gradePeriodChosenByUser && selectedGradeMode == .finalGrades
+        let targetMarksPeriod: PeriodItemDTO? = {
+            if case .work(let periodID, _) = gradePath.first,
+               let requested = periods.first(where: { $0.id == periodID }) {
+                return requested
+            }
+            if case .subjectInPeriod(let periodID, _) = gradePath.first,
+               let requested = periods.first(where: { $0.id == periodID }) {
+                return requested
+            }
+            if !wantsFinalGrades, gradePeriodChosenByUser,
+               case .period(let previous) = selectedGradeMode,
+               let matching = periods.first(where: { $0.id == previous.id }) {
+                return matching
+            }
+            return Self.pickCurrentPeriod(from: periods, today: today)
+        }()
+
+        let salesTo = today
+        let salesFrom = today.addingDays(-59)
+        let api = self.api
+        let currentToday = today
+
+        defer {
+            if diaryID == diaryRequest {
+                isLoadingDiary = false
+                pendingDiaryRange = nil
+            }
+            if marksID == marksRequest {
+                isLoadingMarks = false
+            }
+            if foodID == foodRequest {
+                isLoadingFood = false
+            }
+        }
+
+        do {
+            async let batchTask = api.fetchDashboardData(
+                educationId: id,
+                groupId: profile.groupId,
+                regId: profile.regId,
+                weekFrom: weekStart,
+                weekTo: weekEnd,
+                lessonsFrom: query.lowerBound,
+                lessonsTo: query.upperBound,
+                knownPeriods: [],
+                targetMarksPeriod: targetMarksPeriod,
+                includeGateway: true,
+                includeFoodAccounts: true,
+                today: currentToday
+            )
+            async let subjectsTask: [StudiedSubject]? = try? await api.fetchStudiedSubjects(
+                educationId: id,
+                groupId: profile.groupId
+            )
+            async let salesTask: [FoodSaleDTO]? = {
+                guard !profile.regId.isEmpty else { return nil }
+                return try? await api.fetchFoodSales(regId: profile.regId, fromDay: salesFrom, toDay: salesTo)
+            }()
+            async let finalMarksTask: [MarkItemDTO]? = {
+                guard wantsFinalGrades else { return nil }
+                return try? await api.fetchFinalGrades(educationId: id, today: currentToday)
+            }()
+
+            let batch = try await batchTask
+            let (fetchedSubjects, fetchedSales, fetchedFinalMarks) = await (subjectsTask, salesTask, finalMarksTask)
+
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
+
+            // 1. Periods & Studied Subjects
+            schoolPeriods = batch.periods
+            await cache.savePeriods(batch.periods, educationId: id)
+            if let fetchedSubjects {
+                studiedSubjects = fetchedSubjects.sorted { $0.name < $1.name }
+                await cache.saveSubjects(studiedSubjects, educationId: id)
+            }
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
+
+            // 2. Timetable & Lessons (Diary)
+            if diaryID == diaryRequest {
+                rawTimetable = batch.timetable
+                await cache.saveTimetable(rawTimetable, educationId: id)
+
+                let oldLessons = rawLessons
+                let mergedLessons = await Task.detached(priority: .userInitiated) {
+                    DiaryCalendar.replacing(query, in: oldLessons, with: batch.lessons)
+                }.value
+                guard diaryID == diaryRequest, scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
+                rawLessons = mergedLessons
+                fetchedLessonRange = query
+                lessonCoverage.record(visible)
+                await cache.saveLessons(rawLessons, educationId: id, coverage: lessonCoverage)
+                await rebuildHomeworkAndSchedule()
+            }
+
+            // 3. Marks & Grade Change Evaluation
+            if marksID == marksRequest {
+                let chosen: GradesSelectionMode
+                if case .work(let periodID, _) = gradePath.first,
+                   let requested = periods.first(where: { $0.id == periodID }) {
+                    chosen = .period(requested)
+                } else if case .subjectInPeriod(let periodID, _) = gradePath.first,
+                          let requested = periods.first(where: { $0.id == periodID }) {
+                    chosen = .period(requested)
+                } else if wantsFinalGrades {
+                    chosen = .finalGrades
+                } else if gradePeriodChosenByUser,
+                          case .period(let previous) = selectedGradeMode,
+                          let current = periods.first(where: { $0.id == previous.id }) {
+                    chosen = .period(current)
+                } else if let resolved = batch.marksPeriod {
+                    chosen = .period(resolved)
+                } else if let active = Self.pickCurrentPeriod(from: periods, today: today) {
+                    chosen = .period(active)
+                } else {
+                    chosen = .finalGrades
+                }
+
+                switch chosen {
+                case .finalGrades:
+                    if let fetchedFinalMarks {
+                        let grouped = await Task.detached(priority: .userInitiated) {
+                            GradeCalculator.groupBySubject(fetchedFinalMarks, excludePeriodSummaries: false)
+                        }.value
+                        if marksID == marksRequest, scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
+                            selectedGradeMode = .finalGrades
+                            marks = fetchedFinalMarks
+                            subjectGrades = grouped
+                            publishSystemSnapshot(reindexSpotlight: true)
+                            await cache.saveMarks(fetchedFinalMarks, educationId: id, periodKey: "final")
+                        }
+                    } else {
+                        await fetchMarksForMode(.finalGrades, profile: profile, ticket: ticket)
+                    }
+                    if let currentMarks = batch.marks, let currentPeriod = batch.marksPeriod {
+                        await checkCurrentMarks(currentMarks, period: currentPeriod, profile: profile, ticket: ticket)
+                    }
+                case .period(let chosenPeriod):
+                    if batch.marksPeriod?.id == chosenPeriod.id, let fetchedMarks = batch.marks {
+                        let grouped = await Task.detached(priority: .userInitiated) {
+                            GradeCalculator.groupBySubject(fetchedMarks, excludePeriodSummaries: true)
+                        }.value
+                        if marksID == marksRequest, scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
+                            selectedGradeMode = .period(chosenPeriod)
+                            marks = fetchedMarks
+                            subjectGrades = grouped
+                            publishSystemSnapshot(reindexSpotlight: true)
+                            await cache.saveMarks(fetchedMarks, educationId: id, periodKey: "p_\(chosenPeriod.id)")
+                            await checkCurrentMarks(fetchedMarks, period: chosenPeriod, profile: profile, ticket: ticket)
+                        }
+                    } else {
+                        await fetchMarksForMode(.period(chosenPeriod), profile: profile, ticket: ticket)
+                    }
+
+                    if let active = Self.pickCurrentPeriod(from: periods, today: today),
+                       chosenPeriod.id != active.id,
+                       preferences.notifyNewGrades {
+                        if let freshCurrent = try? await api.fetchPeriodMarks(
+                            educationId: id,
+                            fromDateRu: active.dateFrom,
+                            toDateRu: active.dateTo
+                        ) {
+                            await checkCurrentMarks(freshCurrent, period: active, profile: profile, ticket: ticket)
+                        }
+                    }
+                }
+            }
+
+            // 4. Food & Turnstile Gateway
+            if foodID == foodRequest, scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
+                let accResult: Result<[FoodAccountDTO], Error>? = batch.foodAccounts.map { .success($0) }
+                if let accs = batch.foodAccounts {
+                    foodAccounts = accs
+                    foodError = nil
+                    hasCurrentBalance = !accs.isEmpty && accs.allSatisfy { $0.numericBalance != nil }
+                    await cache.saveFoodAccounts(accs, educationId: id)
+                } else if !profile.regId.isEmpty {
+                    hasCurrentBalance = false
+                    if foodAccounts.isEmpty {
+                        foodError = "Не удалось обновить данные питания."
+                    }
+                }
+                salesUnavailable = fetchedSales == nil && !profile.regId.isEmpty
+                if let fetchedSales {
+                    foodSales = fetchedSales.filter { !$0.isRemoved }
+                    await cache.saveFoodSales(fetchedSales, educationId: id)
+                }
+                gatewayUnavailable = batch.gatewayEvents == nil
+                if let gw = batch.gatewayEvents {
+                    gatewayEvents = DiaryNotificationEngine.gatewayTimeline(gw)
+                    await cache.saveGateway(gw, educationId: id)
+                }
+                await evaluateFoodAndGatewayNotifications(
+                    gateway: batch.gatewayEvents,
+                    accountsResult: accResult,
+                    profile: profile,
+                    requestID: foodRequest
+                )
+            }
+
+            // 5. Re-check lesson boundaries if the freshly fetched vacation calendar expanded the range
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled,
+                  diaryError == nil, let fetched = fetchedLessonRange else { return }
+            let needed = DiaryCalendar.lessonQuery(for: visible, periods: schoolPeriods)
+            if needed.lowerBound < fetched.lowerBound || needed.upperBound > fetched.upperBound {
+                await loadLessons(in: visible, epoch: ticket)
+            }
+        } catch DiaryAPIError.unauthenticated {
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
+            await handleUnauthenticated()
+        } catch {
+            guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
+            if case DiaryAPIError.transport = error {
+                diaryError = "Не удалось обновить задания. Проверьте подключение."
+                return
+            }
+            // Fall back to independent per-endpoint loading if a single batch endpoint glitched.
+            if diaryID == diaryRequest { isLoadingDiary = false; pendingDiaryRange = nil }
+            if marksID == marksRequest { isLoadingMarks = false }
+            if foodID == foodRequest { isLoadingFood = false }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await self.loadDiaryAndSchedule(for: profile, ticket: ticket) }
+                group.addTask { await self.loadPeriodsAndMarks(for: profile, ticket: ticket) }
+                group.addTask { await self.loadSubjects(for: profile, ticket: ticket) }
+                group.addTask { await self.loadFoodAndGateway(for: profile, ticket: ticket) }
+            }
         }
     }
 
@@ -797,21 +1071,38 @@ public final class AppViewModel {
             refreshFromDeepLinkIfNeeded()
         case .grades:
             openTab(.grades)
-            if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+            if let period = Self.pickCurrentPeriod(from: periods, today: today),
+               selectedGradeMode?.id != GradesSelectionMode.period(period).id {
                 Task { await selectGradeMode(.period(period)) }
             }
-            refreshFromDeepLinkIfNeeded()
+            refreshFromDeepLinkIfNeeded(force: true)
         case .grade(let periodID, let markID):
             openTab(.grades)
             gradePath = [.work(periodID: periodID, markID: markID)]
-            refreshFromDeepLinkIfNeeded()
+            refreshFromDeepLinkIfNeeded(force: true)
         case .gradeSubject(let subjectName):
             openTab(.grades)
-            if let period = Self.pickCurrentPeriod(from: periods), selectedGradeMode?.id != GradesSelectionMode.period(period).id {
-                Task { await selectGradeMode(.period(period)) }
+            let requestedPeriodID: Int? = {
+                guard let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "period" })?.value else { return nil }
+                let digits = raw.hasPrefix("p_") ? String(raw.dropFirst(2)) : raw
+                guard let parsed = Int(digits), parsed > 0 else { return nil }
+                return parsed
+            }()
+            if let periodID = requestedPeriodID {
+                if let period = periods.first(where: { $0.id == periodID }),
+                   selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+                    Task { await selectGradeMode(.period(period)) }
+                }
+                gradePath = [.subjectInPeriod(periodID: periodID, subjectName: subjectName)]
+            } else {
+                if let period = Self.pickCurrentPeriod(from: periods, today: today),
+                   selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+                    Task { await selectGradeMode(.period(period)) }
+                }
+                gradePath = [.subject(subjectName)]
             }
-            gradePath = [.subject(subjectName)]
-            refreshFromDeepLinkIfNeeded()
+            refreshFromDeepLinkIfNeeded(force: true)
         case .schedule:
             openTab(.schedule, date: today)
         case .scheduleDay(let date):
@@ -838,12 +1129,12 @@ public final class AppViewModel {
         }
     }
 
-    private func refreshFromDeepLinkIfNeeded() {
+    private func refreshFromDeepLinkIfNeeded(force: Bool = false) {
 #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
 #endif
-        guard isAuthenticated, !isRefreshingAll, !isTransferring, !needsSignIn,
-              Date().timeIntervalSince(lastRefresh) >= 15 else { return }
+        guard isAuthenticated, !isRefreshingAll, !isTransferring, !needsSignIn else { return }
+        if !force && Date().timeIntervalSince(lastRefresh) < 15 { return }
         Task { await refreshAll(forceNetwork: true) }
     }
 
@@ -994,7 +1285,7 @@ public final class AppViewModel {
         }
         if today != CalendarDay.today {
             await updateSchoolDay()
-        } else if Date().timeIntervalSince(lastRefresh) >= 300 && !isTransferring && !isLoadingDiary && !needsSignIn {
+        } else if Date().timeIntervalSince(lastRefresh) >= Self.foregroundStaleInterval && !isTransferring && !isLoadingDiary && !needsSignIn {
             await refreshAll()
         }
         if hadAccess != notifications.isAuthorized {
@@ -1065,17 +1356,20 @@ public final class AppViewModel {
             let chosen: GradesSelectionMode
             if case .work(let periodID, _) = gradePath.first, let requested = periods.first(where: { $0.id == periodID }) {
                 chosen = .period(requested)
+            } else if case .subjectInPeriod(let periodID, _) = gradePath.first,
+                      let requested = periods.first(where: { $0.id == periodID }) {
+                chosen = .period(requested)
             } else if gradePeriodChosenByUser, selectedGradeMode == .finalGrades {
                 chosen = .finalGrades
             } else if gradePeriodChosenByUser, case .period(let previous) = selectedGradeMode,
                       let current = periods.first(where: { $0.id == previous.id }) {
                 chosen = .period(current)
-            } else if let cur = Self.pickCurrentPeriod(from: periods) {
+            } else if let cur = Self.pickCurrentPeriod(from: periods, today: today) {
                 chosen = .period(cur)
             } else {
                 chosen = .finalGrades
             }
-            let current = Self.pickCurrentPeriod(from: periods)
+            let current = Self.pickCurrentPeriod(from: periods, today: today)
             if let current, chosen.id != GradesSelectionMode.period(current).id, preferences.notifyNewGrades {
                 // Checking the current term must never change a historical selection.
                 if let fresh = try? await api.fetchPeriodMarks(educationId: profile.educationId,
@@ -1170,13 +1464,18 @@ public final class AppViewModel {
     private func checkCurrentMarks(_ marks: [MarkItemDTO], period: PeriodItemDTO,
                                    profile: StudentProfile, ticket: UInt64) async {
         guard scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket),
-              !Task.isCancelled, Self.pickCurrentPeriod(from: periods)?.id == period.id else { return }
+              !Task.isCancelled, Self.pickCurrentPeriod(from: periods, today: today)?.id == period.id else { return }
         let result = DiaryNotificationEngine.evaluateNewMarks(
             previousState: notifications.loadState(for: profile.educationId),
             periodKey: "p_\(period.id)", marks: marks, useWeights: preferences.isUsedWeight,
             thresholds: preferences.gradeThresholds
         )
         notifications.saveState(result.state, for: profile.educationId)
+        if !result.events.isEmpty {
+            gradeChangeJournal.append(result.events)
+            let updatedJournal = gradeChangeJournal
+            await cache.saveGradeJournal(updatedJournal, educationId: profile.educationId)
+        }
         if preferences.notifyNewGrades {
             await notifications.deliver(result.notifications, bark: preferences.barkConfig)
         }
@@ -1232,42 +1531,55 @@ public final class AppViewModel {
         if let sales, request == foodID { await cache.saveFoodSales(sales, educationId: profile.educationId) }
         if let gw, request == foodID { await cache.saveGateway(gw, educationId: profile.educationId) }
 
-        if request == foodID && !Task.isCancelled {
-            var state = notifications.loadState(for: profile.educationId)
-            var outgoing: [DiaryNotificationPayload] = []
+        await evaluateFoodAndGatewayNotifications(
+            gateway: gw,
+            accountsResult: accResult,
+            profile: profile,
+            requestID: request
+        )
+    }
 
-            if let gw {
-                let snapshot = latestSnapshot?.forDay(today)
-                let eval = DiaryNotificationEngine.evaluateNewGatewayEvents(
-                    previousState: state,
-                    events: gw,
-                    today: today,
-                    schoolName: profile.institutionName,
-                    todayLessons: snapshot?.todayLessons ?? [],
-                    tomorrowRemainingCount: snapshot?.homeworkAvailable == true ? snapshot?.tomorrowRemainingCount : nil,
-                    tomorrowTitle: snapshot?.tomorrowTitle ?? preparationDay.ruShortDateTitle
-                )
-                state = eval.state
-                if preferences.notifyGateway { outgoing.append(contentsOf: eval.notifications) }
-            }
+    private func evaluateFoodAndGatewayNotifications(
+        gateway: [GatewayItemDTO]?,
+        accountsResult: Result<[FoodAccountDTO], Error>?,
+        profile: StudentProfile,
+        requestID: UUID
+    ) async {
+        guard requestID == foodID, !Task.isCancelled else { return }
+        var state = notifications.loadState(for: profile.educationId)
+        var outgoing: [DiaryNotificationPayload] = []
 
-            if case .success(let accs)? = accResult, preferences.notifyLowBalance {
-                let eval = DiaryNotificationEngine.evaluateLowBalance(
-                    previousState: state,
-                    accounts: accs,
-                    thresholdRub: preferences.lowBalanceThresholdRub,
-                    today: today
-                )
-                state = eval.state
-                if let alert = eval.notification {
-                    outgoing.append(alert)
-                }
-            }
+        if let gw = gateway {
+            let snapshot = latestSnapshot?.forDay(today)
+            let eval = DiaryNotificationEngine.evaluateNewGatewayEvents(
+                previousState: state,
+                events: gw,
+                today: today,
+                schoolName: profile.institutionName,
+                todayLessons: snapshot?.todayLessons ?? [],
+                tomorrowRemainingCount: snapshot?.homeworkAvailable == true ? snapshot?.tomorrowRemainingCount : nil,
+                tomorrowTitle: snapshot?.tomorrowTitle ?? preparationDay.ruShortDateTitle
+            )
+            state = eval.state
+            if preferences.notifyGateway { outgoing.append(contentsOf: eval.notifications) }
+        }
 
-            notifications.saveState(state, for: profile.educationId)
-            if !outgoing.isEmpty {
-                await notifications.deliver(outgoing, bark: preferences.barkConfig)
+        if case .success(let accs)? = accountsResult, preferences.notifyLowBalance {
+            let eval = DiaryNotificationEngine.evaluateLowBalance(
+                previousState: state,
+                accounts: accs,
+                thresholdRub: preferences.lowBalanceThresholdRub,
+                today: today
+            )
+            state = eval.state
+            if let alert = eval.notification {
+                outgoing.append(alert)
             }
+        }
+
+        notifications.saveState(state, for: profile.educationId)
+        if !outgoing.isEmpty {
+            await notifications.deliver(outgoing, bark: preferences.barkConfig)
         }
     }
 
@@ -1372,14 +1684,7 @@ public final class AppViewModel {
     }
 
     private static func pickCurrentPeriod(from periods: [PeriodItemDTO], today: CalendarDay = .today) -> PeriodItemDTO? {
-        if let active = periods.filter({ p in
-            guard let s = p.startDay, let e = p.endDay else { return false }
-            return today >= s && today <= e
-        }).min(by: { ($0.endDay ?? today) < ($1.endDay ?? today) }) {
-            return active
-        }
-        let sorted = periods.sorted { ($0.endDay ?? .today) > ($1.endDay ?? .today) }
-        return sorted.first(where: { ($0.endDay ?? .today) <= today }) ?? periods.last
+        DiaryAPIClient.activePeriod(from: periods, on: today)
     }
 
 }

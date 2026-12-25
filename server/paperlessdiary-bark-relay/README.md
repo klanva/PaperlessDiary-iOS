@@ -1,28 +1,27 @@
-# PaperlessDiary-iOS -> Bark 24/7 Push Relay
+# PaperlessDiary-iOS -> Bark 24/7 Push Relay v2
 
-Мгновенные системные пуши на iPhone за 0 ₽ без платного Apple Developer аккаунта через официальный App Store клиент **Bark** (`id1403753865`).
+Быстрый исходящий Linux-демон (не открывает входящих портов) для мгновенных iOS-уведомлений через **Bark** (`id1403753865`) с прямыми диплинками `paperlessdiary://`.
 
-## Что приходит в Bark
-- **Новые и исправленные оценки** с весом работы, новым средним баллом и переходом через школьный порог (`4,60` по умолчанию). Тап по пушу открывает сразу нужную оценку: `paperlessdiary://grades?period=...&mark=...`.
-- **Проходная (турникет)** — вход и выход за текущий день по МСК (`paperlessdiary://gateway`).
-- **Низкий баланс карты питания** — 1 раз в день при падении ниже порога (`paperlessdiary://food`).
+## Возможности v2
+- **Умный двойной транспорт (`DIARY_TRANSPORT=auto|direct|relay|proxy`)** — постоянный пул HTTP keep-alive соединений, прямой запрос с коротким таймаутом и автоматическим fallback на Yandex Cloud Function (с circuit-breaker backoff при геоблокировке/сбоях сети).
+- **Надёжная сессия Петербургского дневника** — обработка HTTP 500 `{"data":null,...}` при истечении `X-JWT-Token`, тихий SSO-рефреш со строгой изоляцией кук (`esa_cookies` только на `esa.petersburgedu.ru`, свежие куки `dnevnik2` обратно на `dnevnik2.petersburgedu.ru`) и защита от отката JWT по `exp`.
+- **Ноль батчинга (1 событие = 1 отдельный пуш)**:
+  - **Новые, исправленные и удалённые оценки** — название предмета (группа `Оценки · <Предмет>`), тип работы и точный вес (`×1,0`..`×1,5`), точное изменение взвешенного среднего (`Средний: 4,71 → 4,50`), переход через порог округления (`DIARY_ROUNDING_THRESHOLD=4.6`) и защита от ложных удалений при сбоях API.
+  - **Домашние задания** — новые и обновлённые задания на ближайшие уроки (`paperlessdiary://diary?date=YYYY-MM-DD`) без спама при первом запуске.
+  - **Проходная (турникет)** (`paperlessdiary://gateway`) и **низкий баланс питания** (`paperlessdiary://food`).
+- **Параллельный опрос эндпоинтов** и атомарная запись `state.json`.
 
-## Запуск на Linux VPS за 1 минуту
-1. Установите **Bark** из App Store (`id1403753865`), откройте и скопируйте ссылку/ключ.
-2. В **PaperlessDiary** откройте **Профиль → Уведомления → Доставка через Bark**, вставьте ключ, нажмите **Проверить пуш через Bark**, затем раскройте **Сервер 24/7 (Linux)** и скопируйте `.env`.
-3. На сервере:
+## Быстрый запуск на Linux VPS
 ```bash
-git clone -b diary/ios-2.4-bark --depth 1 https://github.com/klanva/PaperlessDiary-iOS.git ~/paperlessdiary-bark
-cd ~/paperlessdiary-bark/server/paperlessdiary-bark-relay
 bash install.sh
-nano .env   # вставьте скопированный .env из приложения
-.venv/bin/python relay.py --test
+nano .env
+.venv/bin/python relay.py --env .env --doctor
+.venv/bin/python relay.py --env .env --once
+.venv/bin/python relay.py --env .env --test
 sudo systemctl restart paperlessdiary-bark-relay
 ```
 
-## Собственный bark-server (по желанию)
-Если не хочется использовать публичный `https://api.day.app`:
+## Тесты
 ```bash
-docker compose --profile selfhost-bark up -d
+python3 -m unittest discover -s tests -v
 ```
-После этого укажите адрес своего сервера в приложении Bark и в `BARK_SERVER_URL`.

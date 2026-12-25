@@ -49,6 +49,43 @@ public struct HomeworkDaySection: Identifiable, Hashable, Sendable {
     }
 }
 
+public enum HomeworkChangeKind: String, Codable, Hashable, Sendable {
+    case added
+    case updated
+    case removed
+}
+
+public struct HomeworkChangeEvent: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let dueDate: CalendarDay
+    public let issuedDate: CalendarDay?
+    public let subject: String
+    public let kind: HomeworkChangeKind
+    public let taskText: String
+    public let previousTaskText: String?
+    public let attachmentCount: Int
+
+    public init(
+        id: String,
+        dueDate: CalendarDay,
+        issuedDate: CalendarDay? = nil,
+        subject: String,
+        kind: HomeworkChangeKind,
+        taskText: String,
+        previousTaskText: String? = nil,
+        attachmentCount: Int = 0
+    ) {
+        self.id = id
+        self.dueDate = dueDate
+        self.issuedDate = issuedDate
+        self.subject = subject
+        self.kind = kind
+        self.taskText = taskText
+        self.previousTaskText = previousTaskText
+        self.attachmentCount = attachmentCount
+    }
+}
+
 public struct ScheduleSlot: Hashable, Sendable {
     public let subjectId: Int
     public let subjectName: String
@@ -529,7 +566,9 @@ public enum HomeworkTransferEngine {
             if let values = lesson.estimates, !values.isEmpty {
                 estimates[issuedDate, default: [:]][source, default: []].append(contentsOf: values)
             }
-            if let topic = lesson.contentName?.trimmingCharacters(in: .whitespacesAndNewlines), !topic.isEmpty {
+            if let topic = lesson.contentName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !topic.isEmpty,
+               topic != noDataText {
                 topics[issuedDate, default: [:]][source] = topic
             }
             let meaningful = extractMeaningfulTasks(lesson.tasks)
@@ -567,7 +606,13 @@ public enum HomeworkTransferEngine {
             var seen: [String: Set<String>] = [:]
             let ordered = dayAccs.sorted { ($0.key.order, $0.key.subject) < ($1.key.order, $1.key.subject) }
             let cards = ordered.map { key, acc in
-                let sources = acc.tasks.filter { seen[key.subject, default: []].insert(taskSignature($0.task)).inserted }
+                let chronologicallyOrdered = acc.tasks.enumerated().sorted { lhs, rhs in
+                    if lhs.element.issued != rhs.element.issued {
+                        return lhs.element.issued < rhs.element.issued
+                    }
+                    return lhs.offset < rhs.offset
+                }.map(\.element)
+                let sources = chronologicallyOrdered.filter { seen[key.subject, default: []].insert(taskSignature($0.task)).inserted }
                 let dates = sources.map { $0.issued }
                 return HomeworkDayCard(subject: acc.displaySubject, subjectId: acc.subjectId, tasks: sources.map { $0.task },
                     estimates: estimates[cur]?[key] ?? [], lessonTopic: topics[cur]?[key], order: key.order,
@@ -629,8 +674,120 @@ public enum HomeworkTransferEngine {
         return min(existing, candidate)
     }
 
+    /// Detects newly added, updated, and removed homework assignments across overlapping diary sections.
+    public static func detectChanges(
+        previous: [HomeworkDaySection],
+        current: [HomeworkDaySection]
+    ) -> [HomeworkChangeEvent] {
+        guard !previous.isEmpty, !current.isEmpty else { return [] }
+
+        struct SubjectSnapshot {
+            let subject: String
+            let issuedDate: CalendarDay?
+            let signatures: [String]
+            let displayText: String
+            let attachmentCount: Int
+        }
+
+        func indexSections(_ sections: [HomeworkDaySection]) -> [CalendarDay: [String: SubjectSnapshot]] {
+            var map: [CalendarDay: [String: SubjectSnapshot]] = [:]
+            for section in sections {
+                var bySubject: [String: (subject: String, issued: CalendarDay?, tasks: [HomeworkTaskDTO])] = [:]
+                for card in section.items where !card.isPlaceholder {
+                    let norm = card.normalizedSubject
+                    guard !norm.isEmpty else { continue }
+                    var entry = bySubject[norm] ?? (card.subject, card.issuedDate, [])
+                    entry.tasks.append(contentsOf: card.tasks)
+                    if let d = card.issuedDate, entry.issued == nil || d > entry.issued! {
+                        entry.issued = d
+                    }
+                    bySubject[norm] = entry
+                }
+                var dayMap: [String: SubjectSnapshot] = [:]
+                for (norm, entry) in bySubject {
+                    var seen = Set<String>()
+                    let unique = entry.tasks.filter { seen.insert(taskSignature($0)).inserted }
+                    guard !unique.isEmpty else { continue }
+                    let sigs = unique.map(taskSignature).sorted()
+                    let text = unique.map { task -> String in
+                        let raw = HomeworkTextFormatter.fixGluedURLs(
+                            task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        )
+                        if !raw.isEmpty && raw != noDataText { return raw }
+                        let files = task.files?.map(\.displayName).joined(separator: ", ") ?? ""
+                        return files.isEmpty ? "См. вложения" : "Вложения: \(files)"
+                    }.joined(separator: "\n")
+                    let attachCount = unique.reduce(0) { $0 + ($1.files?.count ?? 0) }
+                    dayMap[norm] = SubjectSnapshot(
+                        subject: entry.subject,
+                        issuedDate: entry.issued,
+                        signatures: sigs,
+                        displayText: text,
+                        attachmentCount: attachCount
+                    )
+                }
+                map[section.date] = dayMap
+            }
+            return map
+        }
+
+        let prevByDay = indexSections(previous)
+        let currByDay = indexSections(current)
+        let overlappingDays = Set(prevByDay.keys).intersection(currByDay.keys).sorted()
+
+        var events: [HomeworkChangeEvent] = []
+        for day in overlappingDays {
+            let oldDay = prevByDay[day] ?? [:]
+            let newDay = currByDay[day] ?? [:]
+            let allSubjects = Set(oldDay.keys).union(newDay.keys).sorted()
+            for norm in allSubjects {
+                switch (oldDay[norm], newDay[norm]) {
+                case (nil, let curr?):
+                    events.append(HomeworkChangeEvent(
+                        id: "hw-add-\(day.isoString)-\(norm)",
+                        dueDate: day,
+                        issuedDate: curr.issuedDate,
+                        subject: curr.subject,
+                        kind: .added,
+                        taskText: curr.displayText,
+                        previousTaskText: nil,
+                        attachmentCount: curr.attachmentCount
+                    ))
+                case (let prev?, let curr?) where prev.signatures != curr.signatures:
+                    events.append(HomeworkChangeEvent(
+                        id: "hw-upd-\(day.isoString)-\(norm)",
+                        dueDate: day,
+                        issuedDate: curr.issuedDate,
+                        subject: curr.subject,
+                        kind: .updated,
+                        taskText: curr.displayText,
+                        previousTaskText: prev.displayText,
+                        attachmentCount: curr.attachmentCount
+                    ))
+                case (let prev?, nil):
+                    events.append(HomeworkChangeEvent(
+                        id: "hw-del-\(day.isoString)-\(norm)",
+                        dueDate: day,
+                        issuedDate: prev.issuedDate,
+                        subject: prev.subject,
+                        kind: .removed,
+                        taskText: prev.displayText,
+                        previousTaskText: prev.displayText,
+                        attachmentCount: prev.attachmentCount
+                    ))
+                default:
+                    break
+                }
+            }
+        }
+        return events
+    }
+
     private static func taskSignature(_ task: HomeworkTaskDTO) -> String {
-        let text = task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = HomeworkTextFormatter.fixGluedURLs(
+            task.taskName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        )
+        let text = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         let filesSig = (task.files ?? []).map { $0.uuid ?? $0.fileName ?? "" }.sorted().joined(separator: "|")
         return "\(text)|\(filesSig)"
     }

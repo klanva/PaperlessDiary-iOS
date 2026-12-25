@@ -1,0 +1,18 @@
+[Unit]
+Description=PaperlessDiary-iOS 24/7 Bark Push Relay v2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/paperlessdiary-bark-relay
+ExecStart=/opt/paperlessdiary-bark-relay/.venv/bin/python -u /opt/paperlessdiary-bark-relay/relay.py --env /opt/paperlessdiary-bark-relay/.env
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=5
+MemoryMax=192M
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

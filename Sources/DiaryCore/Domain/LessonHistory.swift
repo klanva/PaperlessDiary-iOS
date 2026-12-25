@@ -60,7 +60,7 @@ public struct LessonHistoryEntry: Identifiable, Sendable {
                                through today: CalendarDay) -> [Self] {
         let name = HomeworkTransferEngine.normalizeName(subject.name)
         var byID: [String: Self] = [:]
-        for lesson in lessons {
+        for lesson in lessons where !lesson.isCancelled {
             if let id = lesson.subjectId, id > 0, subject.id > 0 {
                 guard id == subject.id else { continue }
             } else {

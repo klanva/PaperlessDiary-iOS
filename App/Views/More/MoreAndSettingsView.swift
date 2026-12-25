@@ -3,6 +3,7 @@ import DiaryCore
 
 private enum SettingsRoute: Hashable {
     case notifications
+    case workWeights
 }
 
 /// Apple Health / App Store-style Profile & Settings modal sheet.
@@ -35,13 +36,20 @@ struct MoreAndSettingsView: View {
                                     .font(.system(size: 20, weight: .bold, design: .rounded))
                                     .foregroundStyle(prefs.accentTheme.inkOnAccent)
                             }
+                            .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(student.fullName)
                                     .font(.headline)
-                                Text("\(student.groupName) · \(student.institutionName)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                let details = [student.groupName, student.institutionName]
+                                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                                if !details.isEmpty {
+                                    Text(details)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .padding(.vertical, 4)
@@ -148,6 +156,19 @@ struct MoreAndSettingsView: View {
                             Text(b.title).tag(b)
                         }
                     }
+
+                    if prefs.isUsedWeight {
+                        NavigationLink(value: SettingsRoute.workWeights) {
+                            HStack {
+                                Text("Коэффициенты работ")
+                                Spacer()
+                                Text(prefs.workWeights.isCustom ? "Свои" : "Стандартные")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.workWeights")
+                    }
                 }
 
                 Section("Возможности системы") {
@@ -164,7 +185,14 @@ struct MoreAndSettingsView: View {
                     }
 
                     Toggle(isOn: $prefs.biometricLockEnabled) {
-                        Label("Защита (\(vm.biometricLock.biometryDisplayName))", systemImage: "faceid")
+                        let icon: String = {
+                            switch vm.biometricLock.biometryDisplayName {
+                            case "Touch ID": return "touchid"
+                            case "Face ID": return "faceid"
+                            default: return "lock.shield"
+                            }
+                        }()
+                        Label("Защита (\(vm.biometricLock.biometryDisplayName))", systemImage: icon)
                     }
                 }
 
@@ -293,6 +321,8 @@ struct MoreAndSettingsView: View {
                 switch route {
                 case .notifications:
                     NotificationsSettingsView(vm: vm)
+                case .workWeights:
+                    WorkWeightsSettingsView(vm: vm)
                 }
             }
             .onAppear {
@@ -333,5 +363,70 @@ struct MoreAndSettingsView: View {
         case .grades: GradesTabView(vm: vm, embedInNavigationStack: false)
         case .food: FoodTabView(vm: vm, embedInNavigationStack: false)
         }
+    }
+}
+
+/// Native iOS 26 editor for the 5 school work-weight tiers (`×0,50`..`×3,00`).
+private struct WorkWeightsSettingsView: View {
+    let vm: AppViewModel
+
+    private func binding(for tier: WorkWeightTier) -> Binding<Double> {
+        Binding(
+            get: { vm.preferences.workWeights.weight(for: tier) },
+            set: { newValue in
+                var next = vm.preferences.workWeights
+                next.setWeight(newValue, for: tier)
+                vm.preferences.workWeights = next
+                vm.haptics.trigger(.sliderDetent)
+            }
+        )
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(WorkWeightTier.allCases) { tier in
+                    let current = vm.preferences.workWeights.weight(for: tier)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Stepper(
+                            value: binding(for: tier),
+                            in: WorkWeightConfiguration.minWeight...WorkWeightConfiguration.maxWeight,
+                            step: 0.05
+                        ) {
+                            HStack(spacing: 8) {
+                                Text(tier.title)
+                                    .font(.body.weight(.medium))
+                                Spacer(minLength: 4)
+                                Text("×\(GradeCalculator.formatCoefficient(current, alwaysShowDecimal: true))")
+                                    .font(.subheadline.monospacedDigit().bold())
+                                    .foregroundStyle(Color.accentColor)
+                                    .contentTransition(.numericText())
+                            }
+                        }
+                        Text(tier.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            } footer: {
+                Text("Коэффициенты применяются к расчёту среднего балла по всем предметам и в калькуляторе оценок.")
+            }
+
+            if vm.preferences.workWeights.isCustom {
+                Section {
+                    Button("Сбросить по умолчанию", role: .destructive) {
+                        vm.haptics.trigger(.confirm)
+                        var next = vm.preferences.workWeights
+                        next.reset()
+                        vm.preferences.workWeights = next
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .adaptiveSoftScrollEdge(.vertical)
+        .navigationTitle("Коэффициенты работ")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

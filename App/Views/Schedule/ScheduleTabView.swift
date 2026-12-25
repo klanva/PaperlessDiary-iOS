@@ -109,8 +109,7 @@ struct ScheduleTabView: View {
                         guard value.startLocation.x > 24,
                               abs(dx) > 60,
                               abs(dx) > abs(dy) * 1.8 else { return }
-                        vm.haptics.trigger(.navigation)
-                        select(date.addingDays(dx < 0 ? 1 : -1))
+                        select(date.addingDays(dx < 0 ? 1 : -1), haptic: true)
                     }
             )
             .refreshable { await vm.refreshAll(forceNetwork: true) }
@@ -121,7 +120,12 @@ struct ScheduleTabView: View {
     }
 
     private func select(_ day: CalendarDay) {
+        select(day, haptic: false)
+    }
+
+    private func select(_ day: CalendarDay, haptic: Bool) {
         guard vm.selectableDates.contains(day) else { return }
+        if haptic { vm.haptics.trigger(.navigation) }
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             vm.selectedDiaryDate = day
         }

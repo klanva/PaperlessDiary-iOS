@@ -38,9 +38,16 @@ struct LessonDetailSheet: View {
 
     private var matchingGradeSummary: SubjectGradesSummary? {
         let norm = card.normalizedSubject
-        return vm.subjectGrades.first {
+        let source = !vm.currentPeriodSubjectGrades.isEmpty
+            ? vm.currentPeriodSubjectGrades
+            : (vm.selectedGradeMode == .finalGrades ? [] : vm.subjectGrades)
+        return source.first {
             HomeworkTransferEngine.normalizeName($0.subjectName) == norm
         }
+    }
+
+    private var hasLiveLesson: Bool {
+        latest != nil || slot != nil
     }
 
     private var copyableText: String {
@@ -49,7 +56,7 @@ struct LessonDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            if latest == nil {
+            if !hasLiveLesson {
                 ContentUnavailableView {
                     Label("Урок изменился", systemImage: "calendar.badge.exclamationmark")
                 } description: {
@@ -59,6 +66,11 @@ struct LessonDetailSheet: View {
                         dismiss()
                         vm.openTab(.schedule, date: context.sectionDate)
                     }.adaptiveGlassButton(prominent: true)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Готово") { dismiss() }
+                    }
                 }
             } else {
                 lesson
@@ -123,7 +135,7 @@ struct LessonDetailSheet: View {
                     ForEach(Array(card.estimates.enumerated()), id: \.offset) { _, est in
                         let val = est.displayText
                         if !val.isEmpty {
-                            let weight = GradeCalculator.weight(for: est.estimateTypeName)
+                            let weight = GradeCalculator.weight(for: est.estimateTypeName, weightConfig: vm.preferences.workWeights)
                             let isElevated = weight > 1.001
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -254,21 +266,29 @@ struct LessonDetailSheet: View {
                 }
             }
 
-            // Deep Jump Into Subject Grades & History
+            // Deep Jump Into Subject Grades & History (closes lesson sheet cleanly to avoid sheet-on-sheet)
             if let gradeSummary = matchingGradeSummary {
                 Section {
-                    NavigationLink {
-                        SubjectDetailView(summary: gradeSummary, vm: vm)
+                    Button {
+                        vm.haptics.trigger(.navigation)
+                        dismiss()
+                        vm.openSubjectInActivePeriod(gradeSummary.subjectName, on: context.sectionDate)
                     } label: {
                         HStack(spacing: 12) {
                             Label("Оценки и график", systemImage: "chart.xyaxis.line")
+                                .foregroundStyle(.primary)
                             Spacer()
                             let avg = gradeSummary.displayedAverage(useWeights: vm.preferences.isUsedWeight)
                             Text(vm.preferences.gradeThresholds.averageLabel(avg))
                                 .font(.subheadline.monospacedDigit().bold())
                                 .foregroundStyle(GradeColorPalette.color(for: avg, thresholds: vm.preferences.gradeThresholds))
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.tertiary)
                         }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
                 .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(0.92))
             }

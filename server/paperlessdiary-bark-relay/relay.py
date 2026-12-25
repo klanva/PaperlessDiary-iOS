@@ -102,7 +102,9 @@ WORK_WEIGHTS: dict[str, float] = {
     "зачет": 1.5,
 }
 
-SUMMARY_MARKERS = ("четверт", "полугод", "годов", "итогов", "триместр", "экзамен")
+SUMMARY_MARKERS = ("четв", "полуг", "годов", "итогов", "триместр", "экзамен", "аттестац")
+SUMMARY_EXACT_RE = re.compile(r"(?:^|\s)(?:за\s+год|итог|год)(?:$|\s|[.,])", re.IGNORECASE)
+WORK_TYPE_WORD_RE = re.compile(r"(?:^|[\s\-/(])(?:тест|зачет|зачёт)", re.IGNORECASE)
 WORK_TYPE_GUARD_MARKERS = (
     "контрольн",
     "диктант",
@@ -114,9 +116,6 @@ WORK_TYPE_GUARD_MARKERS = (
     "практическ",
     "самостоятельн",
     "срезов",
-    "тест",
-    "зачет",
-    "зачёт",
     "работа",
 )
 WEEKDAYS_RU = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
@@ -244,12 +243,18 @@ def parse_numeric_mark(item: dict[str, Any]) -> int | None:
 
 def is_period_summary_mark(item: dict[str, Any]) -> bool:
     code = str(item.get("estimate_type_code") or "").strip()
-    if code.isdigit() and 3002 <= int(code) <= 3013:
-        return True
-    name = str(item.get("estimate_type_name") or "").lower().replace("ё", "е")
-    if any(w in name for w in WORK_TYPE_GUARD_MARKERS):
+    if code.isdigit():
+        num = int(code)
+        if (23 <= num <= 35) or (3002 <= num <= 3013):
+            return True
+    name = str(item.get("estimate_type_name") or "").strip().lower().replace("ё", "е")
+    if not name:
         return False
-    return any(marker in name for marker in SUMMARY_MARKERS)
+    if any(w in name for w in WORK_TYPE_GUARD_MARKERS) or WORK_TYPE_WORD_RE.search(name):
+        return False
+    if any(marker in name for marker in SUMMARY_MARKERS):
+        return True
+    return bool(SUMMARY_EXACT_RE.search(name))
 
 
 def parse_ru_date(raw: str | None) -> date | None:

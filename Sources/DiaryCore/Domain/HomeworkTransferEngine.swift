@@ -318,7 +318,7 @@ public enum HomeworkTransferEngine {
 
     public static func normalizeTimetable(_ rawItems: [TimetableItem]) -> [[TimetableItem]] {
         var byDow: [[TimetableItem]] = Array(repeating: [], count: 7)
-        for item in rawItems {
+        for item in rawItems where !item.isCancelled {
             guard let day = DiaryDates.schoolDay(item.datetimeFrom) else { continue }
             let dowIdx = day.isoWeekday - 1
             if (0..<7).contains(dowIdx) {
@@ -407,7 +407,8 @@ public enum HomeworkTransferEngine {
             return start...end
         }
 
-        let dated = Dictionary(grouping: timetable, by: { DiaryDates.schoolDay($0.datetimeFrom) })
+        let activeTimetable = timetable.filter { !$0.isCancelled }
+        let dated = Dictionary(grouping: activeTimetable, by: { DiaryDates.schoolDay($0.datetimeFrom) })
         for (date, items) in dated {
             guard let date else { continue }
             let slots = deduplicateDaySchedule(items).map { item in
@@ -420,7 +421,7 @@ public enum HomeworkTransferEngine {
             if !slots.isEmpty { idx.timetableByDate[date] = slots }
         }
 
-        for lesson in lessons {
+        for lesson in lessons where !lesson.isCancelled {
             guard let day = DiaryDates.schoolDay(lesson.datetimeFrom) else { continue }
             let subjectId = lesson.subjectId ?? 0
             let subjectName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -465,7 +466,7 @@ public enum HomeworkTransferEngine {
         // Build consensus weekly template from frequency-weighted timetable first,
         // falling back to real lessons only for weekdays with no published timetable.
         // This ensures a one-off shortened exam/holiday day never overwrites the normal week.
-        let consensusTimetable = normalizeTimetable(timetable)
+        let consensusTimetable = normalizeTimetable(activeTimetable)
         for dowIdx in 0..<7 {
             let slots = consensusTimetable[dowIdx].map { item in
                 let start = DiaryDates.minutesOfDay(item.datetimeFrom)
@@ -556,7 +557,7 @@ public enum HomeworkTransferEngine {
         var topics: [CalendarDay: [LessonKey: String]] = [:]
         var byTargetDate: [CalendarDay: [LessonKey: CardAccumulator]] = [:]
 
-        for lesson in lessons {
+        for lesson in lessons where !lesson.isCancelled {
             guard let issuedDate = DiaryDates.schoolDay(lesson.datetimeFrom) else { continue }
             let subjectId = lesson.subjectId ?? 0
             let subjectName = (lesson.subjectName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

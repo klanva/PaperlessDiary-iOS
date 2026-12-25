@@ -59,12 +59,13 @@ public enum FoodTransfer {
         throw DiaryAPIError.serverMessage(detail.isEmpty ? "Сервис питания временно недоступен." : detail)
     }
 
+    /// Adaptive transfer presets: `[100, 200, 500]` when balance is `>= 500 ₽`, `[50, 100, 200]` below `500 ₽`.
     /// The full balance is one option, even when it coincides with a preset.
     /// A balance over the service limit must never be shown as "Всё".
     public static func quickAmounts(available: Decimal?) -> [Decimal] {
         guard let available, !available.isNaN, available > 0 else { return [] }
         let limit = min(available, 1_000_000)
-        let presets: [Decimal] = [50, 100, 200]
+        let presets: [Decimal] = available >= 500 ? [100, 200, 500] : [50, 100, 200]
         let amounts = presets.filter { $0 < limit }
         return limit.exponent >= -2 ? amounts + [limit] : amounts
     }

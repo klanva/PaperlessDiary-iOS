@@ -63,13 +63,17 @@ struct FoodTabView: View {
                         .padding(.vertical, 16)
                     }
                 } else {
-                    if !vm.hasCurrentBalance && !vm.isLoadingFood {
-                        Label("Баланс не обновился. Потяните вниз, чтобы повторить.", systemImage: "wifi.exclamationmark")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
                     appleWalletPassCard
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                }
+            }
+
+            if !vm.foodAccounts.isEmpty && !vm.hasCurrentBalance && !vm.isLoadingFood {
+                Section {
+                    Label("Баланс не обновился. Потяните вниз, чтобы повторить.", systemImage: "wifi.exclamationmark")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -105,45 +109,71 @@ struct FoodTabView: View {
                 }
             }
 
-            Section("История покупок") {
-                if vm.salesUnavailable {
-                    Label("История покупок не обновилась", systemImage: "wifi.exclamationmark")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if vm.foodSales.isEmpty && vm.isLoadingFood {
-                    ProgressView("Загружаем покупки…")
-                } else if vm.foodSales.isEmpty {
-                    Text("Покупок за последние 60 дней нет")
-                        .foregroundStyle(.secondary)
+            let saleGroups = FoodSpending.groupSalesByDay(vm.foodSales)
+            if saleGroups.isEmpty {
+                Section("История покупок") {
+                    if vm.salesUnavailable {
+                        Label("История покупок не обновилась", systemImage: "wifi.exclamationmark")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if vm.isLoadingFood {
+                        ProgressView("Загружаем покупки…")
+                    } else {
+                        Text("Покупок за последние 60 дней нет")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                if !vm.foodSales.isEmpty {
-                    ForEach(vm.foodSales) { sale in
-                        let cat = mealCategoryStyle(for: sale.productName)
-                        let layout = typeSize >= .xxLarge
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                            : AnyLayout(HStackLayout(spacing: 12))
-                        layout {
-                            if typeSize < .xxLarge {
-                                Image(systemName: cat.symbol)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(cat.color)
-                                    .frame(width: 34, height: 34)
-                                    .background(cat.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .accessibilityHidden(true)
+            } else {
+                if vm.salesUnavailable {
+                    Section {
+                        Label("История покупок не обновилась", systemImage: "wifi.exclamationmark")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(saleGroups) { group in
+                    Section {
+                        ForEach(group.sales) { sale in
+                            let cat = mealCategoryStyle(for: sale.productName)
+                            let metaParts = [sale.clockTimeText, sale.accountName.trimmingCharacters(in: .whitespacesAndNewlines)]
+                                .compactMap { $0 }
+                                .filter { !$0.isEmpty }
+                            let layout = typeSize >= .xxLarge
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                : AnyLayout(HStackLayout(spacing: 12))
+                            layout {
+                                if typeSize < .xxLarge {
+                                    Image(systemName: cat.symbol)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(cat.color)
+                                        .frame(width: 34, height: 34)
+                                        .background(cat.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .accessibilityHidden(true)
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(sale.formattedProductTitle)
+                                        .font(.subheadline.weight(.medium))
+                                    if !metaParts.isEmpty {
+                                        Text(metaParts.joined(separator: " · "))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Text("−\(formatMoney(sale.sum)) ₽")
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                    .monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .layoutPriority(1)
                             }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(sale.productName).font(.subheadline.weight(.medium))
-                                Text(sale.accountName.isEmpty ? sale.dateCreation : "\(sale.dateCreation) · \(sale.accountName)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Text("−\(formatMoney(sale.sum)) ₽")
-                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                                .monospacedDigit()
-                                .fixedSize(horizontal: false, vertical: true)
-                                .layoutPriority(1)
+                            .accessibilityElement(children: .combine)
+                            .padding(.vertical, 3)
                         }
-                        .accessibilityElement(children: .combine)
-                        .padding(.vertical, 3)
+                    } header: {
+                        HStack {
+                            Text(group.title(relativeTo: vm.today))
+                            Spacer()
+                            Text(group.formattedSignedTotal)
+                                .monospacedDigit()
+                        }
                     }
                 }
             }
@@ -246,6 +276,7 @@ struct FoodTabView: View {
                     }
                     .buttonStyle(.plain)
                     .floatingGlassClearCapsule(interactive: true)
+                    .opacity(vm.canTransfer ? 1.0 : 0.45)
                     .disabled(!vm.canTransfer)
                     .layoutPriority(1)
                     .adaptiveZoomTransitionSource("transferSheet", in: sheetMorphNamespace)
@@ -380,6 +411,45 @@ private struct FoodTransferSheet: View {
         return amount > available ? "На счёте недостаточно средств." : nil
     }
 
+    private var validTransferAmount: Decimal? {
+        guard amountError == nil, let parsed = FoodTransfer.parseAmount(amountText), parsed > 0 else { return nil }
+        return parsed
+    }
+
+    private var fromIdBinding: Binding<String> {
+        Binding(
+            get: { fromId },
+            set: { next in
+                let prev = fromId
+                fromId = next
+                if toId == next {
+                    toId = vm.foodAccounts.first(where: { $0.id == prev && $0.id != next })?.id
+                        ?? vm.foodAccounts.first(where: { $0.id != next })?.id
+                        ?? ""
+                }
+                amountText = ""
+                localError = nil
+            }
+        )
+    }
+
+    private var toIdBinding: Binding<String> {
+        Binding(
+            get: { toId },
+            set: { next in
+                let prev = toId
+                toId = next
+                if fromId == next {
+                    fromId = vm.foodAccounts.first(where: { $0.id == prev && $0.id != next })?.id
+                        ?? vm.foodAccounts.first(where: { $0.id != next })?.id
+                        ?? ""
+                    amountText = ""
+                }
+                localError = nil
+            }
+        )
+    }
+
     private var fromAccount: FoodAccountDTO? { vm.foodAccounts.first(where: { $0.id == fromId }) }
     private var toAccount: FoodAccountDTO? { vm.foodAccounts.first(where: { $0.id == toId }) }
 
@@ -489,7 +559,7 @@ private struct FoodTransferSheet: View {
                     if vm.foodAccounts.count == 2, let fromAcc = fromAccount, let toAcc = toAccount {
                         accountPair(fromAcc, toAcc)
                     } else {
-                        Picker("Откуда", selection: $fromId) {
+                        Picker("Откуда", selection: fromIdBinding) {
                             ForEach(vm.foodAccounts) { acc in
                                 Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
                             }
@@ -497,11 +567,39 @@ private struct FoodTransferSheet: View {
                         Button(action: swapAccounts) {
                             Label("Поменять счета местами", systemImage: "arrow.up.arrow.down")
                         }
-                        Picker("Куда", selection: $toId) {
-                            ForEach(vm.foodAccounts.filter { $0.id != fromId }) { acc in
+                        Picker("Куда", selection: toIdBinding) {
+                            ForEach(vm.foodAccounts) { acc in
                                 Text("\(acc.displayTitle) (\(formatRubles(acc.balanceText)) ₽)").tag(acc.id)
                             }
                         }
+                    }
+
+                    if let amount = validTransferAmount,
+                       let source = fromAccount, let destination = toAccount,
+                       let srcBal = source.numericBalance, let dstBal = destination.numericBalance {
+                        let sourceAfter = max(Decimal.zero, srcBal - amount)
+                        let destAfter = dstBal + amount
+                        let previewLayout = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                            : AnyLayout(HStackLayout(spacing: 8))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("После перевода")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            previewLayout {
+                                Text("\(source.displayTitle): \(formatDecimalRubles(sourceAfter)) ₽")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                if !typeSize.isAccessibilitySize {
+                                    Spacer(minLength: 4)
+                                }
+                                Text("\(destination.displayTitle): \(formatDecimalRubles(destAfter)) ₽")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(GradeColorPalette.color(forGrade: 5))
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
                     }
                 }
 
@@ -560,6 +658,10 @@ private struct FoodTransferSheet: View {
                             Spacer()
                             if vm.isTransferring {
                                 ProgressView()
+                            } else if let valid = validTransferAmount {
+                                Text("Перевести \(FoodTransfer.inputText(valid)) ₽")
+                                    .fontWeight(.semibold)
+                                    .monospacedDigit()
                             } else {
                                 Text("Проверить перевод")
                                     .fontWeight(.semibold)
@@ -591,18 +693,19 @@ private struct FoodTransferSheet: View {
             }
             .onAppear {
                 if fromId.isEmpty, vm.foodAccounts.count >= 2 {
-                    fromId = vm.foodAccounts[0].id
-                    toId = vm.foodAccounts[1].id
+                    let firstHasFunds = (vm.foodAccounts[0].numericBalance ?? .zero) > .zero
+                    if firstHasFunds {
+                        fromId = vm.foodAccounts[0].id
+                        toId = vm.foodAccounts[1].id
+                    } else if let funded = vm.foodAccounts.first(where: { ($0.numericBalance ?? .zero) > .zero }),
+                              let other = vm.foodAccounts.first(where: { $0.id != funded.id }) {
+                        fromId = funded.id
+                        toId = other.id
+                    } else {
+                        fromId = vm.foodAccounts[0].id
+                        toId = vm.foodAccounts[1].id
+                    }
                 }
-            }
-            .onChange(of: toId) { previous, new in
-                if new == fromId && !previous.isEmpty { fromId = previous }
-                localError = nil
-            }
-            .onChange(of: fromId) { previous, new in
-                if new == toId && !previous.isEmpty { toId = previous }
-                amountText = ""
-                localError = nil
             }
             .alert("Подтвердить перевод?", isPresented: $showConfirm, presenting: review) { details in
                 Button("Отмена", role: .cancel) {}
@@ -649,9 +752,7 @@ private func gatewayLabel(_ event: GatewayItemDTO) -> String {
 }
 
 private func gatewayTime(_ event: GatewayItemDTO, today: CalendarDay) -> String {
-    guard let day = DiaryNotificationEngine.parseGatewayDay(event.datetime),
-          let time = DiaryNotificationEngine.extractClockTime(event.datetime) else { return event.datetime }
-    return day == today ? "сегодня в \(time)" : "\(day.ruShortDateTitle), \(time)"
+    FoodSpending.relativeEventTime(for: event.datetime, today: today) ?? event.datetime
 }
 
 struct GatewayHistoryView: View {

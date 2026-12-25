@@ -83,20 +83,44 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
 private struct FloatingGlassClearCapsuleModifier: ViewModifier {
     let interactive: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
             let glass = interactive ? Glass.clear.interactive() : Glass.clear
-            content.glassEffect(glass, in: .capsule)
+            content
+                .glassEffect(glass, in: .capsule)
+                .overlay {
+                    if contrast == .increased {
+                        Capsule().strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
+                    }
+                }
         } else if reduceTransparency {
-            content.background(Color(red: 0.06, green: 0.15, blue: 0.34), in: Capsule())
+            content
+                .background(Color(red: 0.06, green: 0.15, blue: 0.34), in: Capsule())
+                .overlay {
+                    if contrast == .increased {
+                        Capsule().strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
+                    }
+                }
         } else {
-            content.background(Color.white.opacity(0.22), in: Capsule())
+            content
+                .background(Color.white.opacity(0.22), in: Capsule())
+                .overlay {
+                    if contrast == .increased {
+                        Capsule().strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
+                    }
+                }
         }
 #else
         content
             .background(Color.white.opacity(0.22), in: Capsule())
+            .overlay {
+                if contrast == .increased {
+                    Capsule().strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
+                }
+            }
 #endif
     }
 }

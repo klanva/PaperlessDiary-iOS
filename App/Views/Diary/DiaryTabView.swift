@@ -241,12 +241,23 @@ private struct DiaryLessonRow: View {
     private var copy: String { HomeworkTextFormatter.copyableText(for: card) }
 
     private var gradeBadges: some View {
-        HStack(spacing: 5) {
-            ForEach(Array(card.estimates.prefix(2).enumerated()), id: \.offset) { _, estimate in
-                GradeBadgePill(valueText: estimate.displayText, highlight: vm.preferences.highlightMarks)
+        let items = Array(card.estimates.prefix(5))
+        return Group {
+            if items.count <= 2 && !typeSize.isAccessibilitySize {
+                HStack(spacing: 5) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, estimate in
+                        GradeBadgePill(valueText: estimate.displayText, highlight: vm.preferences.highlightMarks)
+                    }
+                }
+                .fixedSize()
+            } else {
+                FlowWrapStack(spacing: 5) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, estimate in
+                        GradeBadgePill(valueText: estimate.displayText, highlight: vm.preferences.highlightMarks)
+                    }
+                }
             }
         }
-        .fixedSize()
     }
 
     private var lessonAnnouncement: String {
@@ -310,12 +321,12 @@ private struct DiaryLessonRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         time
-                        if typeSize.isAccessibilitySize && !card.estimates.isEmpty {
+                        if (typeSize.isAccessibilitySize || card.estimates.count > 2) && !card.estimates.isEmpty {
                             gradeBadges
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if !typeSize.isAccessibilitySize && !card.estimates.isEmpty { gradeBadges }
+                    if !typeSize.isAccessibilitySize && card.estimates.count <= 2 && !card.estimates.isEmpty { gradeBadges }
                     if !typeSize.isAccessibilitySize {
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))

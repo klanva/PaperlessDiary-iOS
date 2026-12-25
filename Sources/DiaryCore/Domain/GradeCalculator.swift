@@ -20,6 +20,225 @@ public struct WorkWeightOption: Hashable, Identifiable, Sendable {
     }
 }
 
+/// Five canonical school work-weight tiers (`×1,0`..`×1,5`) with user-customizable coefficients.
+public enum WorkWeightTier: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case lesson = "tier_10"
+    case independent = "tier_12"
+    case quiz = "tier_13"
+    case dictation = "tier_14"
+    case exam = "tier_15"
+
+    public var id: String { rawValue }
+
+    public var defaultWeight: Double {
+        switch self {
+        case .lesson: return 1.0
+        case .independent: return 1.2
+        case .quiz: return 1.3
+        case .dictation: return 1.4
+        case .exam: return 1.5
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .lesson: return "Урок, ДЗ и тест"
+        case .independent: return "Самостоятельная"
+        case .quiz: return "Проверочная и лаб."
+        case .dictation: return "Диктант и изложение"
+        case .exam: return "Контрольная и зачёт"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .lesson: return "Работа на уроке, ДЗ, тест, чтение, тетрадь"
+        case .independent: return "Самостоятельная работа"
+        case .quiz: return "Проверочная, лабораторная, практическая, срезовая"
+        case .dictation: return "Словарный диктант, домашнее сочинение, аудирование, изложение"
+        case .exam: return "Контрольная работа, диктант, классное сочинение, зачёт"
+        }
+    }
+
+    public var workTypes: [String] {
+        switch self {
+        case .lesson:
+            return [
+                "Работа на уроке",
+                "Домашнее задание",
+                "Тест",
+                "Чтение наизусть",
+                "Ведение тетради",
+                "Дистанционное занятие",
+                "Электронное обучение"
+            ]
+        case .independent:
+            return ["Самостоятельная работа"]
+        case .quiz:
+            return [
+                "Практическая работа",
+                "Лабораторная работа",
+                "Проверочная работа",
+                "Срезовая работа"
+            ]
+        case .dictation:
+            return [
+                "Словарный диктант",
+                "Домашнее сочинение",
+                "Аудирование",
+                "Изложение"
+            ]
+        case .exam:
+            return [
+                "Контрольная работа",
+                "Контрольная практическая работа",
+                "Административная контрольная работа",
+                "Классное сочинение",
+                "Контрольный диктант",
+                "Зачёт",
+                "Зачет"
+            ]
+        }
+    }
+
+    public var primaryWorkName: String {
+        workTypes.first ?? title
+    }
+
+    public static func tier(for workTypeName: String?) -> WorkWeightTier {
+        let w = GradeCalculator.weight(for: workTypeName)
+        if w >= 1.45 { return .exam }
+        if w >= 1.35 { return .dictation }
+        if w >= 1.25 { return .quiz }
+        if w >= 1.15 { return .independent }
+        return .lesson
+    }
+}
+
+/// Persistent, backward-compatible customization for the 5 work-weight tiers (`0.50...3.00`).
+public struct WorkWeightConfiguration: Codable, Hashable, Sendable {
+    public static let standard = WorkWeightConfiguration()
+    public static let minWeight: Double = 0.5
+    public static let maxWeight: Double = 3.0
+
+    public var weightsByTier: [String: Double]
+
+    public init(weightsByTier: [String: Double] = [:]) {
+        var cleaned: [String: Double] = [:]
+        for tier in WorkWeightTier.allCases {
+            if let raw = weightsByTier[tier.rawValue], raw.isFinite {
+                let normalized = Self.clamp(raw)
+                if abs(normalized - tier.defaultWeight) >= 0.005 {
+                    cleaned[tier.rawValue] = normalized
+                }
+            }
+        }
+        self.weightsByTier = cleaned
+    }
+
+    public var isCustom: Bool {
+        !weightsByTier.isEmpty
+    }
+
+    public func weight(for tier: WorkWeightTier) -> Double {
+        guard let override = weightsByTier[tier.rawValue], override.isFinite else {
+            return tier.defaultWeight
+        }
+        return Self.clamp(override)
+    }
+
+    public mutating func setWeight(_ value: Double, for tier: WorkWeightTier) {
+        guard value.isFinite else { return }
+        let normalized = Self.clamp(value)
+        if abs(normalized - tier.defaultWeight) < 0.005 {
+            weightsByTier.removeValue(forKey: tier.rawValue)
+        } else {
+            weightsByTier[tier.rawValue] = normalized
+        }
+    }
+
+    public mutating func reset() {
+        weightsByTier.removeAll()
+    }
+
+    public func weight(for workTypeName: String?) -> Double {
+        let tier = WorkWeightTier.tier(for: workTypeName)
+        return weight(for: tier)
+    }
+
+    /// Flat `[workTypeName: weight]` map ready for `GradeCalculator.groupBySubject(_:customWeights:)`.
+    public var customWeightsDictionary: [String: Double] {
+        guard isCustom else { return [:] }
+        var map: [String: Double] = [:]
+        for tier in WorkWeightTier.allCases {
+            let value = weight(for: tier)
+            for name in tier.workTypes {
+                map[name] = value
+            }
+        }
+        return map
+    }
+
+    private static func clamp(_ value: Double) -> Double {
+        let bounded = min(maxWeight, max(minWeight, value))
+        return (bounded * 20.0).rounded() / 20.0
+    }
+}
+
+public struct PeriodGradeSample: Equatable, Sendable {
+    public let periodAverage: Double
+    public let finalGrade: Int
+    public let markCount: Int
+
+    public init(periodAverage: Double, finalGrade: Int, markCount: Int = 3) {
+        self.periodAverage = periodAverage
+        self.finalGrade = finalGrade
+        self.markCount = markCount
+    }
+}
+
+public struct CutoffInferenceResult: Equatable, Sendable {
+    /// Inferred fractional cutoff in `0.50...0.75` (e.g. `0.60` -> 5 from `4.60`).
+    public let cutoff: Double
+    /// Number of informative `(periodAverage, finalGrade)` pairs used in voting.
+    public let matchedPairs: Int
+
+    public var thresholds: GradeThresholds {
+        GradeThresholds(cutoff: cutoff)
+    }
+
+    public var minForFive: Double { 4.0 + cutoff }
+
+    public init(cutoff: Double, matchedPairs: Int) {
+        self.cutoff = cutoff
+        self.matchedPairs = matchedPairs
+    }
+}
+
+public struct TargetGradePlan: Equatable, Sendable {
+    public let targetAverage: Double
+    public let targetGrade: Int
+    public let fivesNeeded: Int?
+    public let foursNeeded: Int?
+
+    public init(
+        targetAverage: Double,
+        targetGrade: Int,
+        fivesNeeded: Int?,
+        foursNeeded: Int?
+    ) {
+        self.targetAverage = targetAverage
+        self.targetGrade = targetGrade
+        self.fivesNeeded = fivesNeeded
+        self.foursNeeded = foursNeeded
+    }
+
+    public var alternativeFoursLabel: String? {
+        guard let foursNeeded, foursNeeded > 0 else { return nil }
+        return "или \(GradeCalculator.russianFoursCount(foursNeeded))"
+    }
+}
+
 public struct EvaluatedMark: Identifiable, Hashable, Sendable {
     public let id: String
     public let numericValue: Int
@@ -313,10 +532,41 @@ public enum GradeCalculator {
         return sorted
     }
 
+    public static func weight(
+        for workTypeName: String?,
+        weightConfig: WorkWeightConfiguration
+    ) -> Double {
+        weightConfig.weight(for: workTypeName)
+    }
+
+    public static func groupBySubject(
+        _ marks: [MarkItemDTO],
+        excludePeriodSummaries: Bool = true,
+        weightConfig: WorkWeightConfiguration
+    ) -> [SubjectGradesSummary] {
+        groupBySubject(
+            marks,
+            excludePeriodSummaries: excludePeriodSummaries,
+            weightResolver: { weightConfig.weight(for: $0) }
+        )
+    }
+
     public static func groupBySubject(
         _ marks: [MarkItemDTO],
         excludePeriodSummaries: Bool = true,
         customWeights: [String: Double] = [:]
+    ) -> [SubjectGradesSummary] {
+        groupBySubject(
+            marks,
+            excludePeriodSummaries: excludePeriodSummaries,
+            weightResolver: { weight(for: $0, customWeights: customWeights) }
+        )
+    }
+
+    private static func groupBySubject(
+        _ marks: [MarkItemDTO],
+        excludePeriodSummaries: Bool,
+        weightResolver: (String?) -> Double
     ) -> [SubjectGradesSummary] {
         var grouped: [String: [MarkItemDTO]] = [:]
         var displayNames: [String: String] = [:]
@@ -355,7 +605,7 @@ public enum GradeCalculator {
                 return EvaluatedMark(
                     id: stableId,
                     numericValue: val,
-                    weight: weight(for: typeName, customWeights: customWeights),
+                    weight: weightResolver(typeName),
                     workTypeName: typeName.isEmpty ? "Оценка" : typeName,
                     dateText: m.date,
                     comment: (m.estimateComment ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
@@ -461,5 +711,261 @@ public enum GradeCalculator {
             }
         }
         return nil
+    }
+
+    /// Returns how many grades of `3` (with `workWeight`) a subject at or above `thresholds.minForFive`
+    /// can absorb without dropping below the `5` threshold. Returns `0` when below `minForFive` or unable to absorb one.
+    public static func safeThreesCount(
+        currentMarks: [EvaluatedMark],
+        thresholds: GradeThresholds,
+        useWeights: Bool,
+        workWeight: Double = 1.0,
+        maxCount: Int = 25
+    ) -> Int {
+        guard !currentMarks.isEmpty, maxCount > 0 else { return 0 }
+        var sumVal = 0.0
+        var sumW = 0.0
+        for m in currentMarks {
+            let w = useWeights ? max(0.01, m.weight) : 1.0
+            sumVal += Double(m.numericValue) * w
+            sumW += w
+        }
+        guard sumW > 0, (sumVal / sumW) + 1e-9 >= thresholds.minForFive else { return 0 }
+        let addW = useWeights ? max(0.01, workWeight) : 1.0
+        var safe = 0
+        for count in 1...maxCount {
+            let cand = (sumVal + Double(count * 3) * addW) / (sumW + Double(count) * addW)
+            if cand + 1e-9 >= thresholds.minForFive {
+                safe = count
+            } else {
+                break
+            }
+        }
+        return safe
+    }
+
+    public static func safeThreesLabel(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        if count == 1 { return "Выдержит одну «3»" }
+        let mod100 = count % 100
+        let mod10 = count % 10
+        let noun: String
+        if (11...14).contains(mod100) {
+            noun = "троек"
+        } else {
+            switch mod10 {
+            case 1: noun = "тройку"
+            case 2, 3, 4: noun = "тройки"
+            default: noun = "троек"
+            }
+        }
+        return "Выдержит \(count) \(noun)"
+    }
+
+    /// Computes needed `5`s and (when current average is below `targetAverage` and `targetAverage < 4.0`)
+    /// also alternative `4`s needed to reach `targetAverage`.
+    public static func targetPlan(
+        currentMarks: [EvaluatedMark],
+        targetAverage: Double,
+        thresholds: GradeThresholds,
+        useWeights: Bool,
+        workWeight: Double = 1.0,
+        maxCount: Int = 25
+    ) -> TargetGradePlan {
+        let targetGrade = thresholds.roundedGrade(for: targetAverage)
+        let fives = countNeeded(
+            currentMarks: currentMarks,
+            addingGrade: 5,
+            workWeight: workWeight,
+            targetAverage: targetAverage,
+            useWeights: useWeights,
+            maxCount: maxCount
+        )
+        let currentAvg = computeAverage(currentMarks, useWeights: useWeights)
+        let fours: Int?
+        if let currentAvg, currentAvg + 1e-9 < 4.0, targetAverage < 4.0 - 1e-9, fives != 0 {
+            fours = countNeeded(
+                currentMarks: currentMarks,
+                addingGrade: 4,
+                workWeight: workWeight,
+                targetAverage: targetAverage,
+                useWeights: useWeights,
+                maxCount: maxCount
+            )
+        } else {
+            fours = nil
+        }
+        return TargetGradePlan(
+            targetAverage: targetAverage,
+            targetGrade: targetGrade,
+            fivesNeeded: fives,
+            foursNeeded: fours
+        )
+    }
+
+    public static func russianFoursCount(_ count: Int) -> String {
+        let mod100 = count % 100
+        let mod10 = count % 10
+        if (11...14).contains(mod100) { return "\(count) четвёрок" }
+        switch mod10 {
+        case 1: return "\(count) четвёрку"
+        case 2, 3, 4: return "\(count) четвёрки"
+        default: return "\(count) четвёрок"
+        }
+    }
+
+    /// Infers the school's rounding cutoff (`0.50...0.75`, i.e. `4.50...4.75`) by voting over
+    /// `(periodAverage, finalGrade)` pairs for subjects with `>= 3` marks and fractional average in `0.45...0.82`.
+    /// Returns `nil` when there are no informative pairs (`frac` in `0.48...0.76`).
+    public static func inferCutoff(from samples: [PeriodGradeSample]) -> CutoffInferenceResult? {
+        let candidates: [Double] = [0.50, 0.55, 0.60, 0.65, 0.70, 0.75]
+        var scores = Array(repeating: 0, count: candidates.count)
+        var informativeCount = 0
+
+        for sample in samples {
+            guard sample.markCount >= 3,
+                  (3...5).contains(sample.finalGrade),
+                  sample.periodAverage.isFinite,
+                  abs(sample.periodAverage - Double(sample.finalGrade)) <= 0.85 else {
+                continue
+            }
+            let base = floor(sample.periodAverage)
+            let frac = sample.periodAverage - base
+            guard frac >= 0.45 && frac <= 0.82 else { continue }
+
+            let isInformative = frac >= 0.48 && frac <= 0.76
+            if isInformative { informativeCount += 1 }
+            let voteWeight = isInformative ? 35 : 10
+
+            for (idx, cut) in candidates.enumerated() {
+                let predicted = (frac + 1e-7 >= cut) ? (Int(base) + 1) : Int(base)
+                if predicted == sample.finalGrade {
+                    scores[idx] += voteWeight
+                }
+            }
+        }
+
+        guard informativeCount > 0 else { return nil }
+
+        var bestIndex = 2 // 0.60 default tie-breaker
+        var bestScore = -1
+        for (idx, score) in scores.enumerated() {
+            if score > bestScore || (score == bestScore && abs(candidates[idx] - 0.60) < abs(candidates[bestIndex] - 0.60)) {
+                bestScore = score
+                bestIndex = idx
+            }
+        }
+        return CutoffInferenceResult(cutoff: candidates[bestIndex], matchedPairs: informativeCount)
+    }
+
+    /// Builds `(periodAverage, finalGrade)` samples from period mark arrays and final marks, then infers the school cutoff.
+    public static func inferCutoff(
+        periodMarksByPeriod: [(periodName: String, marks: [MarkItemDTO])],
+        finalMarks: [MarkItemDTO],
+        useWeights: Bool = true,
+        weightConfig: WorkWeightConfiguration
+    ) -> CutoffInferenceResult? {
+        inferCutoff(
+            periodMarksByPeriod: periodMarksByPeriod,
+            finalMarks: finalMarks,
+            useWeights: useWeights,
+            summariesBuilder: { groupBySubject($0, excludePeriodSummaries: true, weightConfig: weightConfig) }
+        )
+    }
+
+    /// Builds `(periodAverage, finalGrade)` samples from period mark arrays and final marks, then infers the school cutoff.
+    public static func inferCutoff(
+        periodMarksByPeriod: [(periodName: String, marks: [MarkItemDTO])],
+        finalMarks: [MarkItemDTO],
+        useWeights: Bool = true,
+        customWeights: [String: Double] = [:]
+    ) -> CutoffInferenceResult? {
+        inferCutoff(
+            periodMarksByPeriod: periodMarksByPeriod,
+            finalMarks: finalMarks,
+            useWeights: useWeights,
+            summariesBuilder: { groupBySubject($0, excludePeriodSummaries: true, customWeights: customWeights) }
+        )
+    }
+
+    private static func canonicalPeriodTokens(_ raw: String?) -> [String] {
+        let normalized = HomeworkTransferEngine.normalizeName(raw)
+        guard !normalized.isEmpty else { return [] }
+        let rawTokens = normalized.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return rawTokens.map { token in
+            switch token {
+            case "i": return "1"
+            case "ii": return "2"
+            case "iii": return "3"
+            case "iv": return "4"
+            case "v": return "5"
+            default:
+                if token.hasPrefix("четв") { return "четверть" }
+                if token.hasPrefix("полуг") { return "полугодие" }
+                if token.hasPrefix("трим") { return "триместр" }
+                if token == "год" || token.hasPrefix("годов") { return "год" }
+                return token
+            }
+        }
+    }
+
+    private static func inferCutoff(
+        periodMarksByPeriod: [(periodName: String, marks: [MarkItemDTO])],
+        finalMarks: [MarkItemDTO],
+        useWeights: Bool,
+        summariesBuilder: ([MarkItemDTO]) -> [SubjectGradesSummary]
+    ) -> CutoffInferenceResult? {
+        var samples: [PeriodGradeSample] = []
+
+        func matchesPeriod(_ markType: String?, periodTokens: [String]) -> Bool {
+            guard !periodTokens.isEmpty else { return false }
+            let markTokens = canonicalPeriodTokens(markType)
+            guard markTokens.count >= periodTokens.count else { return false }
+            if markTokens == periodTokens { return true }
+            return Array(markTokens.suffix(periodTokens.count)) == periodTokens
+        }
+
+        for entry in periodMarksByPeriod {
+            let periodTokens = canonicalPeriodTokens(entry.periodName)
+            guard !periodTokens.isEmpty else { continue }
+
+            let summaries = summariesBuilder(entry.marks)
+            let bySubject = Dictionary(uniqueKeysWithValues: summaries.map {
+                (HomeworkTransferEngine.normalizeName($0.subjectName), $0)
+            })
+
+            var finalsBySubject: [String: Int] = [:]
+            for mark in entry.marks where mark.isPeriodSummaryGrade {
+                guard let val = mark.numericValue, matchesPeriod(mark.estimateTypeName, periodTokens: periodTokens) else {
+                    continue
+                }
+                let key = HomeworkTransferEngine.normalizeName(mark.subjectName)
+                if !key.isEmpty { finalsBySubject[key] = val }
+            }
+            for mark in finalMarks {
+                guard let val = mark.numericValue, matchesPeriod(mark.estimateTypeName, periodTokens: periodTokens) else {
+                    continue
+                }
+                let key = HomeworkTransferEngine.normalizeName(mark.subjectName)
+                if !key.isEmpty, finalsBySubject[key] == nil {
+                    finalsBySubject[key] = val
+                }
+            }
+
+            for (subjectKey, finalGrade) in finalsBySubject {
+                guard let summary = bySubject[subjectKey],
+                      summary.evaluatedMarks.count >= 3,
+                      let avg = summary.displayedAverage(useWeights: useWeights) else {
+                    continue
+                }
+                samples.append(PeriodGradeSample(
+                    periodAverage: avg,
+                    finalGrade: finalGrade,
+                    markCount: summary.evaluatedMarks.count
+                ))
+            }
+        }
+
+        return inferCutoff(from: samples)
     }
 }

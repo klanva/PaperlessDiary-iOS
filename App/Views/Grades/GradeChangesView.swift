@@ -167,7 +167,9 @@ struct GradeChangesView: View {
                                         event: event,
                                         thresholds: thresholds,
                                         highlightMarks: vm.preferences.highlightMarks,
-                                        showSubject: initialSubjectFilter == nil
+                                        showSubject: initialSubjectFilter == nil,
+                                        showDateInTimestamp: false,
+                                        referenceToday: vm.today
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -177,7 +179,9 @@ struct GradeChangesView: View {
                                     event: event,
                                     thresholds: thresholds,
                                     highlightMarks: vm.preferences.highlightMarks,
-                                    showSubject: initialSubjectFilter == nil
+                                    showSubject: initialSubjectFilter == nil,
+                                    showDateInTimestamp: false,
+                                    referenceToday: vm.today
                                 )
                             }
                         }
@@ -203,6 +207,8 @@ struct GradeChangeEventRow: View {
     let thresholds: GradeThresholds
     let highlightMarks: Bool
     var showSubject: Bool = true
+    var showDateInTimestamp: Bool = true
+    var referenceToday: CalendarDay = .today
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -285,12 +291,12 @@ struct GradeChangeEventRow: View {
 
     private var timestampLabel: String {
         let time = Self.timeFormatter.string(from: event.timestamp)
+        guard showDateInTimestamp else { return time }
         let eventDay = CalendarDay(date: event.timestamp, calendar: DiaryDates.moscowCalendar)
-        let today = CalendarDay.today
-        if eventDay == today {
+        if eventDay == referenceToday {
             return time
         }
-        if eventDay == today.addingDays(-1) {
+        if eventDay == referenceToday.addingDays(-1) {
             return "вчера, \(time)"
         }
         return "\(eventDay.ruShortDateTitle), \(time)"

@@ -2,6 +2,9 @@ import Foundation
 import Observation
 import SwiftUI
 import DiaryCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum DiaryTabID: String, CaseIterable, Codable, Identifiable, Sendable {
     case diary = "diary"
@@ -73,7 +76,15 @@ public enum DiaryAccentTheme: String, CaseIterable, Codable, Identifiable, Senda
     public var inkOnAccent: Color {
         switch self {
         case .mint, .orange: return .black
-        case .blue, .indigo, .rose, .graphite: return .white
+        case .blue, .indigo, .rose: return .white
+        case .graphite:
+#if canImport(UIKit)
+            return Color(uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark ? .black : .white
+            })
+#else
+            return .white
+#endif
         }
     }
 
@@ -84,7 +95,16 @@ public enum DiaryAccentTheme: String, CaseIterable, Codable, Identifiable, Senda
         case .mint: return .mint
         case .orange: return .orange
         case .rose: return .pink
-        case .graphite: return Color(red: 0.36, green: 0.41, blue: 0.48)
+        case .graphite:
+#if canImport(UIKit)
+            return Color(uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.62, green: 0.68, blue: 0.76, alpha: 1.0)
+                    : UIColor(red: 0.30, green: 0.35, blue: 0.42, alpha: 1.0)
+            })
+#else
+            return Color(red: 0.36, green: 0.41, blue: 0.48)
+#endif
         }
     }
 }
@@ -119,8 +139,18 @@ public final class DiaryPreferences {
             let next = GradeThresholds(cutoff: newValue).cutoff
             guard cutoff != next else { return }
             cutoff = next
+            hasUserCustomizedCutoff = true
             defaults.set(cutoff, forKey: "gradeRoundingCutoff")
         }
+    }
+    public var hasUserCustomizedCutoff: Bool {
+        didSet { defaults.set(hasUserCustomizedCutoff, forKey: "hasUserCustomizedCutoffV1") }
+    }
+    public var hasPromptedCutoffInference: Bool {
+        didSet { defaults.set(hasPromptedCutoffInference, forKey: "hasPromptedCutoffInferenceV1") }
+    }
+    public var workWeights: WorkWeightConfiguration {
+        didSet { saveWorkWeights() }
     }
     public var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: "hapticsEnabled") }
@@ -214,6 +244,14 @@ public final class DiaryPreferences {
 
         let storedCutoff = defaults.object(forKey: "gradeRoundingCutoff") as? Double
         self.cutoff = GradeThresholds(cutoff: storedCutoff ?? GradeThresholds.defaultCutoff).cutoff
+        self.hasUserCustomizedCutoff = defaults.object(forKey: "hasUserCustomizedCutoffV1") as? Bool ?? (storedCutoff != nil)
+        self.hasPromptedCutoffInference = defaults.object(forKey: "hasPromptedCutoffInferenceV1") as? Bool ?? false
+        if let weightData = defaults.data(forKey: "workWeightConfigurationV1"),
+           let decodedWeights = try? JSONDecoder().decode(WorkWeightConfiguration.self, from: weightData) {
+            self.workWeights = decodedWeights
+        } else {
+            self.workWeights = .standard
+        }
 
         self.hapticsEnabled = defaults.object(forKey: "hapticsEnabled") as? Bool ?? true
         let rawProfile = defaults.string(forKey: "hapticsProfile") ?? HapticsProfile.crisp.rawValue
@@ -334,6 +372,12 @@ public final class DiaryPreferences {
             barkConfig = next
         }
         return changed
+    }
+
+    private func saveWorkWeights() {
+        if let data = try? JSONEncoder().encode(workWeights) {
+            defaults.set(data, forKey: "workWeightConfigurationV1")
+        }
     }
 
     private func saveBarkConfig() {

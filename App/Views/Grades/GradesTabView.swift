@@ -23,6 +23,7 @@ struct GradesTabView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
+    private var isFinalMode: Bool { vm.selectedGradeMode == .finalGrades }
 
     private var sortedSubjects: [SubjectGradesSummary] {
         let useW = vm.preferences.isUsedWeight
@@ -111,6 +112,21 @@ struct GradesTabView: View {
         .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
         .searchable(text: $searchText, prompt: "Поиск предмета")
         .toolbar {
+            if !vm.gradeChangeJournal.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    let hasRemoved = vm.gradeChangeJournal.events.contains { $0.kind == .removed }
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        showGradeChanges = true
+                    } label: {
+                        Label(
+                            "Изменения оценок",
+                            systemImage: hasRemoved ? "clock.badge.exclamationmark" : "clock.arrow.circlepath"
+                        )
+                    }
+                    .accessibilityIdentifier("grades.changesToolbar")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker("Сортировка", selection: $sortOrder) {
@@ -160,6 +176,7 @@ struct GradesTabView: View {
                 subject: subject,
                 useWeights: vm.preferences.isUsedWeight,
                 thresholds: thresholds,
+                workWeights: vm.preferences.workWeights,
                 haptics: vm.haptics
             )
             .adaptiveSheetChrome(detents: [.large])
@@ -173,6 +190,23 @@ struct GradesTabView: View {
                 }
             }
             .adaptiveSheetChrome(detents: [.large])
+        }
+        .alert(
+            "Уточнить порог оценок?",
+            isPresented: Binding(
+                get: { vm.suggestedCutoffInference != nil },
+                set: { if !$0 { vm.dismissSuggestedCutoff() } }
+            ),
+            presenting: vm.suggestedCutoffInference
+        ) { suggestion in
+            Button("Применить \(GradeCalculator.formatAverage(suggestion.minForFive))") {
+                vm.acceptSuggestedCutoff()
+            }
+            Button("Оставить \(GradeCalculator.formatAverage(thresholds.minForFive))", role: .cancel) {
+                vm.dismissSuggestedCutoff()
+            }
+        } message: { suggestion in
+            Text("По прошлым четвертям в вашей школе «5» ставят с \(GradeCalculator.formatAverage(suggestion.minForFive)) (на основе \(suggestion.matchedPairs) оценок). Использовать этот порог?")
         }
     }
 
@@ -253,14 +287,26 @@ struct GradesTabView: View {
                     Button("Повторить") { Task { await vm.refreshAll() } }.adaptiveGlassButton()
                 }
             } else if !searchText.isEmpty && subjects.isEmpty {
-                ContentUnavailableView.search
+                ContentUnavailableView.search(text: searchText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if vm.subjectGrades.isEmpty {
-                ContentUnavailableView(
-                    "Оценок нет",
-                    systemImage: "tray",
-                    description: Text("За выбранный период оценки не выставлены")
-                )
+                ContentUnavailableView {
+                    Label("Оценок нет", systemImage: "tray")
+                } description: {
+                    Text("За выбранный период оценки не выставлены")
+                } actions: {
+                    Button("Обновить") {
+                        vm.haptics.trigger(.tap)
+                        Task {
+                            if let mode = vm.selectedGradeMode {
+                                await vm.selectGradeMode(mode)
+                            } else {
+                                await vm.refreshAll(forceNetwork: true)
+                            }
+                        }
+                    }
+                    .adaptiveGlassButton()
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
@@ -268,13 +314,6 @@ struct GradesTabView: View {
                     if searchText.isEmpty, let overall = overallAverage {
                         Section {
                             gradeSummary(overall: overall)
-                            if !vm.gradeChangeJournal.isEmpty {
-                                gradeChangesEntryRow
-                            }
-                        }
-                    } else if searchText.isEmpty && !vm.gradeChangeJournal.isEmpty {
-                        Section {
-                            gradeChangesEntryRow
                         }
                     }
 
@@ -286,19 +325,28 @@ struct GradesTabView: View {
                                     useWeights: vm.preferences.isUsedWeight,
                                     highlightMarks: vm.preferences.highlightMarks,
                                     thresholds: thresholds,
+                                    isFinalMode: isFinalMode,
                                     hint: nearThresholdInsights(for: summary)
                                 )
                             }
                             .accessibilityIdentifier("grades.subject.\(summary.subjectName)")
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button {
-                                    vm.haptics.trigger(.tap)
-                                    calculatorSubject = summary
-                                } label: {
-                                    Label("Калькулятор", systemImage: "plus.forwardslash.minus")
+                                if !isFinalMode {
+                                    Button {
+                                        vm.haptics.trigger(.tap)
+                                        calculatorSubject = summary
+                                    } label: {
+                                        Label("Калькулятор", systemImage: "plus.forwardslash.minus")
+                                    }
+                                    .tint(.accentColor)
                                 }
-                                .tint(.accentColor)
                             }
+                        }
+                    }
+
+                    if searchText.isEmpty && !vm.gradeChangeJournal.isEmpty {
+                        Section {
+                            gradeChangesEntryRow
                         }
                     }
                 }
@@ -328,7 +376,7 @@ struct GradesTabView: View {
             layout {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Средний балл").font(.headline)
-                    Text(vm.preferences.isUsedWeight ? "С учётом веса работ" : "Без учёта веса работ")
+                    Text(isFinalMode ? "Итоговые оценки по периодам" : (vm.preferences.isUsedWeight ? "С учётом веса работ" : "Без учёта веса работ"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -342,12 +390,14 @@ struct GradesTabView: View {
             layout {
                 Text("На «5» — \(fivesSubjectCount) из \(count)")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 4) {
-                    Text("Порог «5»").foregroundStyle(.secondary)
-                    Text(GradeCalculator.formatAverage(thresholds.minForFive))
-                        .fontWeight(.semibold)
-                        .contentTransition(.numericText())
-                        .accessibilityIdentifier("grades.threshold")
+                if !isFinalMode {
+                    HStack(spacing: 4) {
+                        Text("Порог «5»").foregroundStyle(.secondary)
+                        Text(GradeCalculator.formatAverage(thresholds.minForFive))
+                            .fontWeight(.semibold)
+                            .contentTransition(.numericText())
+                            .accessibilityIdentifier("grades.threshold")
+                    }
                 }
             }
             .font(.subheadline.monospacedDigit())
@@ -441,6 +491,7 @@ private struct SubjectStocksRow: View {
     let useWeights: Bool
     let highlightMarks: Bool
     let thresholds: GradeThresholds
+    let isFinalMode: Bool
     let hint: String?
 
     private var avg: Double? {
@@ -448,117 +499,170 @@ private struct SubjectStocksRow: View {
     }
 
     private var trend: [GradeTrendPoint] {
-        GradeColorPalette.trendPoints(for: summary, useWeights: useWeights)
+        isFinalMode ? [] : GradeColorPalette.trendPoints(for: summary, useWeights: useWeights)
+    }
+
+    private func shortFinalTag(_ raw: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "четверть", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "четв.", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "полугодие", with: "полуг.", options: .caseInsensitive)
+            .replacingOccurrences(of: "триместр", with: "трим.", options: .caseInsensitive)
+            .replacingOccurrences(of: "итоговая", with: "итог", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "Итог" : cleaned
     }
 
     var body: some View {
         let color = GradeColorPalette.color(for: avg, thresholds: thresholds)
-        let recent = Array(summary.evaluatedMarks.prefix(typeSize >= .xxLarge ? 3 : 5))
-        let points = typeSize >= .xLarge || hint != nil ? [] : trend
+        let points = (isFinalMode || typeSize >= .xLarge || hint != nil) ? [] : trend
         let minVal = points.map(\.runningAverage).min() ?? 2.0
         let maxVal = points.map(\.runningAverage).max() ?? 5.0
         let baseline = max(1.0, minVal - 0.35)
         let ceiling = min(5.15, max(baseline + 0.55, maxVal + 0.12))
 
-        let rowLayout = typeSize.isAccessibilitySize
+        let topLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 10))
-        rowLayout {
-            if !typeSize.isAccessibilitySize { SubjectIconBadge(subjectName: summary.subjectName, size: 32) }
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(summary.subjectName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+        VStack(alignment: .leading, spacing: 6) {
+            topLayout {
+                if !typeSize.isAccessibilitySize {
+                    SubjectIconBadge(subjectName: summary.subjectName, size: 32)
+                        .accessibilityHidden(true)
+                }
 
-                if let hint {
-                    Text(hint).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    HStack(spacing: 5) {
-                        if recent.isEmpty {
-                            Text("Нет оценок")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        } else {
-                            ForEach(recent) { mark in
-                                Text("\(mark.numericValue)")
-                                    .font(.system(.caption, design: .rounded, weight: .semibold))
-                                    .foregroundStyle(highlightMarks ? GradeColorPalette.color(forGrade: mark.numericValue) : .secondary)
-                            }
-                            if summary.evaluatedMarks.count > recent.count {
-                                Text("+\(summary.evaluatedMarks.count - recent.count)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
-                            }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(summary.subjectName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+
+                    if isFinalMode {
+                        finalPeriodPills
+                    } else if summary.evaluatedMarks.isEmpty {
+                        Text("Нет оценок")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    } else if !typeSize.isAccessibilitySize && summary.evaluatedMarks.count <= 8 {
+                        allMarksFlow
+                    }
+
+                    if !isFinalMode, let hint, !typeSize.isAccessibilitySize, summary.evaluatedMarks.count <= 8 {
+                        Text(hint)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if points.count >= 2 {
+                    Chart {
+                        if thresholds.minForFive >= baseline && thresholds.minForFive <= ceiling {
+                            RuleMark(y: .value("Порог", thresholds.minForFive))
+                                .lineStyle(StrokeStyle(lineWidth: 0.75, dash: [2, 2]))
+                                .foregroundStyle(Color.accentColor.opacity(0.28))
+                        }
+
+                        ForEach(points) { pt in
+                            AreaMark(
+                                x: .value("i", pt.id),
+                                yStart: .value("min", baseline),
+                                yEnd: .value("avg", pt.runningAverage)
+                            )
+                            .interpolationMethod(.catmullRom)
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [color.opacity(0.22), color.opacity(0.02)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                            LineMark(
+                                x: .value("i", pt.id),
+                                y: .value("avg", pt.runningAverage)
+                            )
+                            .interpolationMethod(.catmullRom)
+                            .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                            .foregroundStyle(color)
                         }
                     }
+                    .chartYScale(domain: baseline...ceiling)
+                    .chartXAxis(.hidden)
+                    .chartYAxis(.hidden)
+                    .frame(width: 50, height: 24)
+                    .accessibilityHidden(true)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if points.count >= 2 {
-                Chart {
-                    if thresholds.minForFive >= baseline && thresholds.minForFive <= ceiling {
-                        RuleMark(y: .value("Порог", thresholds.minForFive))
-                            .lineStyle(StrokeStyle(lineWidth: 0.75, dash: [2, 2]))
-                            .foregroundStyle(Color.accentColor.opacity(0.28))
-                    }
-
-                    ForEach(points) { pt in
-                        AreaMark(
-                            x: .value("i", pt.id),
-                            yStart: .value("min", baseline),
-                            yEnd: .value("avg", pt.runningAverage)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [color.opacity(0.22), color.opacity(0.02)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                        LineMark(
-                            x: .value("i", pt.id),
-                            y: .value("avg", pt.runningAverage)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                let scoreLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(HStackLayout(spacing: 10))
+                    : AnyLayout(VStackLayout(alignment: .trailing, spacing: 2))
+                scoreLayout {
+                    Text(thresholds.averageLabel(avg))
+                        .font(.system(.body, design: .rounded, weight: .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(color)
-                    }
-                }
-                .chartYScale(domain: baseline...ceiling)
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(width: 50, height: 24)
-                .accessibilityHidden(true)
-            }
-
-            let scoreLayout = typeSize.isAccessibilitySize
-                ? AnyLayout(HStackLayout(spacing: 10))
-                : AnyLayout(VStackLayout(alignment: .trailing, spacing: 2))
-            scoreLayout {
-                Text(thresholds.averageLabel(avg))
-                    .font(.system(.body, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .foregroundStyle(color)
-                    .fixedSize()
-
-                if let avg, hint == nil {
-                    Text("→ \(thresholds.roundedGrade(for: avg))")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(color)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(color.opacity(0.14), in: Capsule())
                         .fixedSize()
+
+                    if !isFinalMode, let avg, hint == nil {
+                        Text("→ \(thresholds.roundedGrade(for: avg))")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(color)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(color.opacity(0.14), in: Capsule())
+                            .fixedSize()
+                    }
                 }
+            }
+
+            if !isFinalMode && !summary.evaluatedMarks.isEmpty && (typeSize.isAccessibilitySize || summary.evaluatedMarks.count > 8) {
+                allMarksFlow
+                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
+            }
+
+            if !isFinalMode, let hint, (typeSize.isAccessibilitySize || summary.evaluatedMarks.count > 8) {
+                Text(hint)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
             }
         }
         .padding(.vertical, 3)
+    }
+
+    private var allMarksFlow: some View {
+        FlowWrapStack(spacing: 5) {
+            ForEach(summary.evaluatedMarks) { mark in
+                Text("\(mark.numericValue)")
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(highlightMarks ? GradeColorPalette.color(forGrade: mark.numericValue) : .secondary)
+            }
+        }
+    }
+
+    private var finalPeriodPills: some View {
+        FlowWrapStack(spacing: 5) {
+            ForEach(summary.evaluatedMarks) { mark in
+                let c = highlightMarks ? GradeColorPalette.color(forGrade: mark.numericValue) : .secondary
+                HStack(spacing: 3) {
+                    Text(shortFinalTag(mark.workTypeName))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(mark.numericValue)")
+                        .font(.system(.caption, design: .rounded, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(c)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(c.opacity(0.10), in: Capsule())
+            }
+        }
     }
 }

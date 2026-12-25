@@ -108,7 +108,7 @@ struct MainTabView: View {
                     }
                 }
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Готово") { vm.presentedTab = nil } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Готово") { vm.presentedTab = nil } }
                 }
             }
             .adaptiveSheetChrome()
@@ -137,6 +137,9 @@ struct MainTabView: View {
         .onChange(of: prefs.isUsedWeight) { _, enabled in
             vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
             vm.publishSystemSnapshot(reindexSpotlight: true)
+        }
+        .onChange(of: prefs.workWeights) { _, _ in
+            vm.reapplyWorkWeights()
         }
         .task(id: prefs.gradeRoundingCutoff) {
             // Update the visible forecast immediately and coalesce widget writes during a drag.

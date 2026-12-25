@@ -148,7 +148,9 @@ public final class AppViewModel {
     var gradePath: [GradeDestination] = []
     public var marks: [MarkItemDTO] = []
     public var subjectGrades: [SubjectGradesSummary] = []
+    public private(set) var currentPeriodSubjectGrades: [SubjectGradesSummary] = []
     public private(set) var gradeChangeJournal = GradeChangeJournal()
+    public var suggestedCutoffInference: CutoffInferenceResult?
     public var isLoadingMarks = false
 
     public var currentPeriodKey: String? {
@@ -178,6 +180,102 @@ public final class AppViewModel {
 
     func setPreviewGradeChangeJournal(_ journal: GradeChangeJournal) {
         gradeChangeJournal = journal
+    }
+
+    public func reapplyWorkWeights() {
+        let isFinal = (selectedGradeMode == .finalGrades)
+        let config = preferences.workWeights
+        let grouped = GradeCalculator.groupBySubject(marks, excludePeriodSummaries: !isFinal, weightConfig: config)
+        subjectGrades = grouped
+        if case .period(let period) = selectedGradeMode,
+           Self.pickCurrentPeriod(from: periods, today: today)?.id == period.id {
+            currentPeriodSubjectGrades = grouped
+        }
+        publishSystemSnapshot(reindexSpotlight: true)
+    }
+
+    public func openSubjectInActivePeriod(_ subjectName: String, on day: CalendarDay) {
+        let period = DiaryAPIClient.activePeriod(from: periods, on: day)
+            ?? Self.pickCurrentPeriod(from: periods, today: today)
+        openTab(.grades)
+        if let period {
+            if selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+                Task { await selectGradeMode(.period(period)) }
+            }
+            gradePath = [.subjectInPeriod(periodID: period.id, subjectName: subjectName)]
+        } else {
+            gradePath = [.subject(subjectName)]
+        }
+    }
+
+    public func openCurrentPeriodFromFinalGrades(subjectName: String? = nil) {
+        guard let active = Self.pickCurrentPeriod(from: periods, today: today) else { return }
+        haptics.trigger(.navigation)
+        if let subjectName, !subjectName.isEmpty {
+            gradePath = [.subjectInPeriod(periodID: active.id, subjectName: subjectName)]
+        } else {
+            gradePath = []
+        }
+        Task { await selectGradeMode(.period(active)) }
+    }
+
+    public func acceptSuggestedCutoff() {
+        guard let suggested = suggestedCutoffInference else { return }
+        preferences.gradeRoundingCutoff = suggested.cutoff
+        preferences.hasPromptedCutoffInference = true
+        suggestedCutoffInference = nil
+        haptics.trigger(.success)
+        publishSystemSnapshot()
+    }
+
+    public func dismissSuggestedCutoff() {
+        preferences.hasPromptedCutoffInference = true
+        suggestedCutoffInference = nil
+    }
+
+    public func checkCutoffInferenceIfNeeded() async {
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+        guard isAuthenticated,
+              !preferences.hasUserCustomizedCutoff,
+              !preferences.hasPromptedCutoffInference,
+              suggestedCutoffInference == nil,
+              let profile = selectedStudent else { return }
+        let pastPeriods = periods.filter { period in
+            guard let end = period.endDay else { return false }
+            return end <= today
+        }
+        guard !pastPeriods.isEmpty else { return }
+
+        var periodSamples: [(periodName: String, marks: [MarkItemDTO])] = []
+        for period in pastPeriods {
+            if let cached = await cache.loadMarks(educationId: profile.educationId, periodKey: "p_\(period.id)"),
+               !cached.isEmpty {
+                periodSamples.append((periodName: period.name, marks: cached))
+            }
+        }
+        guard !periodSamples.isEmpty else { return }
+
+        let finalMarks: [MarkItemDTO]
+        if let cachedFinal = await cache.loadMarks(educationId: profile.educationId, periodKey: "final"), !cachedFinal.isEmpty {
+            finalMarks = cachedFinal
+        } else if let fetchedFinal = try? await api.fetchFinalGrades(educationId: profile.educationId, today: today), !fetchedFinal.isEmpty {
+            await cache.saveMarks(fetchedFinal, educationId: profile.educationId, periodKey: "final")
+            finalMarks = fetchedFinal
+        } else {
+            return
+        }
+        guard selectedStudent?.educationId == profile.educationId, !Task.isCancelled else { return }
+
+        if let inferred = GradeCalculator.inferCutoff(
+            periodMarksByPeriod: periodSamples,
+            finalMarks: finalMarks,
+            useWeights: preferences.isUsedWeight,
+            weightConfig: preferences.workWeights
+        ), abs(inferred.cutoff - preferences.gradeRoundingCutoff) >= 0.04 {
+            suggestedCutoffInference = inferred
+        }
     }
 
     // Schedule & System Snapshot
@@ -389,6 +487,7 @@ public final class AppViewModel {
         students = []
         selectedStudent = nil
         showSettingsSheet = false
+        openNotificationsOnSettingsAppear = false
         presentedTab = nil
         deferredRoute = nil
         activeTab = .diary
@@ -416,6 +515,7 @@ public final class AppViewModel {
         lastRefresh = .distantPast
         presentedTab = nil
         showSettingsSheet = false
+        openNotificationsOnSettingsAppear = false
         projectionID = UUID()
         marksID = UUID()
         foodID = UUID()
@@ -445,7 +545,9 @@ public final class AppViewModel {
         gradePeriodChosenByUser = false
         marks = []
         subjectGrades = []
+        currentPeriodSubjectGrades = []
         gradeChangeJournal = GradeChangeJournal()
+        suggestedCutoffInference = nil
         studiedSubjects = []
         foodAccounts = []
         hasCurrentBalance = false
@@ -580,7 +682,9 @@ public final class AppViewModel {
                 guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
                 if mode == selectedGradeMode, let stored {
                     marks = stored
-                    subjectGrades = GradeCalculator.groupBySubject(stored)
+                    let grouped = GradeCalculator.groupBySubject(stored, weightConfig: preferences.workWeights)
+                    subjectGrades = grouped
+                    currentPeriodSubjectGrades = grouped
                 }
             }
             if !rawLessons.isEmpty || !rawTimetable.isEmpty || !lessonCoverage.isEmpty {
@@ -743,32 +847,44 @@ public final class AppViewModel {
                 switch chosen {
                 case .finalGrades:
                     if let fetchedFinalMarks {
+                        let weightConfig = preferences.workWeights
                         let grouped = await Task.detached(priority: .userInitiated) {
-                            GradeCalculator.groupBySubject(fetchedFinalMarks, excludePeriodSummaries: false)
+                            GradeCalculator.groupBySubject(fetchedFinalMarks, excludePeriodSummaries: false, weightConfig: weightConfig)
                         }.value
                         if marksID == marksRequest, scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
                             selectedGradeMode = .finalGrades
                             marks = fetchedFinalMarks
                             subjectGrades = grouped
-                            publishSystemSnapshot(reindexSpotlight: true)
                             await cache.saveMarks(fetchedFinalMarks, educationId: id, periodKey: "final")
                         }
                     } else {
                         await fetchMarksForMode(.finalGrades, profile: profile, ticket: ticket)
                     }
                     if let currentMarks = batch.marks, let currentPeriod = batch.marksPeriod {
+                        let weightConfig = preferences.workWeights
+                        let activeGrouped = await Task.detached(priority: .userInitiated) {
+                            GradeCalculator.groupBySubject(currentMarks, excludePeriodSummaries: true, weightConfig: weightConfig)
+                        }.value
+                        if scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
+                            currentPeriodSubjectGrades = activeGrouped
+                            publishSystemSnapshot(reindexSpotlight: true)
+                        }
                         await checkCurrentMarks(currentMarks, period: currentPeriod, profile: profile, ticket: ticket)
                     }
                 case .period(let chosenPeriod):
                     if batch.marksPeriod?.id == chosenPeriod.id, let fetchedMarks = batch.marks {
+                        let weightConfig = preferences.workWeights
                         let grouped = await Task.detached(priority: .userInitiated) {
-                            GradeCalculator.groupBySubject(fetchedMarks, excludePeriodSummaries: true)
+                            GradeCalculator.groupBySubject(fetchedMarks, excludePeriodSummaries: true, weightConfig: weightConfig)
                         }.value
                         if marksID == marksRequest, scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
                             selectedGradeMode = .period(chosenPeriod)
                             marks = fetchedMarks
                             subjectGrades = grouped
-                            publishSystemSnapshot(reindexSpotlight: true)
+                            if Self.pickCurrentPeriod(from: periods, today: today)?.id == chosenPeriod.id {
+                                currentPeriodSubjectGrades = grouped
+                                publishSystemSnapshot(reindexSpotlight: true)
+                            }
                             await cache.saveMarks(fetchedMarks, educationId: id, periodKey: "p_\(chosenPeriod.id)")
                             await checkCurrentMarks(fetchedMarks, period: chosenPeriod, profile: profile, ticket: ticket)
                         }
@@ -777,14 +893,23 @@ public final class AppViewModel {
                     }
 
                     if let active = Self.pickCurrentPeriod(from: periods, today: today),
-                       chosenPeriod.id != active.id,
-                       preferences.notifyNewGrades {
+                       chosenPeriod.id != active.id {
                         if let freshCurrent = try? await api.fetchPeriodMarks(
                             educationId: id,
                             fromDateRu: active.dateFrom,
                             toDateRu: active.dateTo
                         ) {
-                            await checkCurrentMarks(freshCurrent, period: active, profile: profile, ticket: ticket)
+                            let weightConfig = preferences.workWeights
+                            let activeGrouped = await Task.detached(priority: .userInitiated) {
+                                GradeCalculator.groupBySubject(freshCurrent, excludePeriodSummaries: true, weightConfig: weightConfig)
+                            }.value
+                            if scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled {
+                                currentPeriodSubjectGrades = activeGrouped
+                                publishSystemSnapshot(reindexSpotlight: true)
+                            }
+                            if preferences.notifyNewGrades {
+                                await checkCurrentMarks(freshCurrent, period: active, profile: profile, ticket: ticket)
+                            }
                         }
                     }
                 }
@@ -828,6 +953,9 @@ public final class AppViewModel {
             let needed = DiaryCalendar.lessonQuery(for: visible, periods: schoolPeriods)
             if needed.lowerBound < fetched.lowerBound || needed.upperBound > fetched.upperBound {
                 await loadLessons(in: visible, epoch: ticket)
+            }
+            if !preferences.hasUserCustomizedCutoff && !preferences.hasPromptedCutoffInference {
+                Task { await self.checkCutoffInferenceIfNeeded() }
             }
         } catch DiaryAPIError.unauthenticated {
             guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket) else { return }
@@ -964,8 +1092,16 @@ public final class AppViewModel {
 
     public func publishSystemSnapshot(reindexSpotlight: Bool = false) {
         guard let student = selectedStudent, let calendar else { return }
+        let widgetGrades: [SubjectGradesSummary]
+        if !currentPeriodSubjectGrades.isEmpty {
+            widgetGrades = currentPeriodSubjectGrades
+        } else if selectedGradeMode == .finalGrades {
+            widgetGrades = []
+        } else {
+            widgetGrades = subjectGrades
+        }
         let snapshot = calendar.snapshot(for: today, student: student,
-            completed: preferences.completedKeys(for: student.educationId), grades: subjectGrades,
+            completed: preferences.completedKeys(for: student.educationId), grades: widgetGrades,
             useWeights: preferences.isUsedWeight, thresholds: preferences.gradeThresholds,
             reminderMinutes: preferences.notifyHomeworkReminder ? preferences.homeworkReminderMinutes : nil)
         latestSnapshot = snapshot
@@ -986,7 +1122,10 @@ public final class AppViewModel {
 #endif
             if self.pendingSpotlightReindex {
                 self.pendingSpotlightReindex = false
-                SpotlightIndexer.index(sections: self.diarySections, grades: self.subjectGrades, useWeights: self.preferences.isUsedWeight)
+                let spotlightGrades = self.currentPeriodSubjectGrades.isEmpty
+                    ? (self.selectedGradeMode == .finalGrades ? [] : self.subjectGrades)
+                    : self.currentPeriodSubjectGrades
+                SpotlightIndexer.index(sections: self.diarySections, grades: spotlightGrades, useWeights: self.preferences.isUsedWeight)
             }
             if let latest = self.latestSnapshot {
                 await self.liveActivity.syncActiveIfRunning(snapshot: latest)
@@ -1096,11 +1235,14 @@ public final class AppViewModel {
                 }
                 gradePath = [.subjectInPeriod(periodID: periodID, subjectName: subjectName)]
             } else {
-                if let period = Self.pickCurrentPeriod(from: periods, today: today),
-                   selectedGradeMode?.id != GradesSelectionMode.period(period).id {
-                    Task { await selectGradeMode(.period(period)) }
+                if let period = Self.pickCurrentPeriod(from: periods, today: today) {
+                    if selectedGradeMode?.id != GradesSelectionMode.period(period).id {
+                        Task { await selectGradeMode(.period(period)) }
+                    }
+                    gradePath = [.subjectInPeriod(periodID: period.id, subjectName: subjectName)]
+                } else {
+                    gradePath = [.subject(subjectName)]
                 }
-                gradePath = [.subject(subjectName)]
             }
             refreshFromDeepLinkIfNeeded(force: true)
         case .schedule:
@@ -1409,12 +1551,15 @@ public final class AppViewModel {
         if switching {
             marks = []
             subjectGrades = []
-            publishSystemSnapshot(reindexSpotlight: true)
         }
         isLoadingMarks = true
         defer { if request == marksID { isLoadingMarks = false } }
 
         let isFinal = (mode == .finalGrades)
+        let isActiveCurrentPeriod: Bool = {
+            guard case .period(let p) = mode else { return false }
+            return Self.pickCurrentPeriod(from: periods, today: today)?.id == p.id
+        }()
         let cacheKey: String
         switch mode {
         case .period(let p): cacheKey = "p_\(p.id)"
@@ -1424,8 +1569,12 @@ public final class AppViewModel {
         if marks.isEmpty, let cached = await cache.loadMarks(educationId: profile.educationId, periodKey: cacheKey),
            request == marksID {
             marks = cached
-            subjectGrades = GradeCalculator.groupBySubject(cached, excludePeriodSummaries: !isFinal)
-            publishSystemSnapshot()
+            let grouped = GradeCalculator.groupBySubject(cached, excludePeriodSummaries: !isFinal, weightConfig: preferences.workWeights)
+            subjectGrades = grouped
+            if isActiveCurrentPeriod {
+                currentPeriodSubjectGrades = grouped
+                publishSystemSnapshot()
+            }
         }
 
         guard request == marksID else { return }
@@ -1439,15 +1588,19 @@ public final class AppViewModel {
                     toDateRu: p.dateTo
                 )
             case .finalGrades:
-                fetched = try await api.fetchFinalGrades(educationId: profile.educationId)
+                fetched = try await api.fetchFinalGrades(educationId: profile.educationId, today: today)
             }
+            let weightConfig = preferences.workWeights
             let grouped = await Task.detached(priority: .userInitiated) {
-                GradeCalculator.groupBySubject(fetched, excludePeriodSummaries: !isFinal)
+                GradeCalculator.groupBySubject(fetched, excludePeriodSummaries: !isFinal, weightConfig: weightConfig)
             }.value
             guard request == marksID, !Task.isCancelled else { return }
             marks = fetched
             subjectGrades = grouped
-            publishSystemSnapshot(reindexSpotlight: true)
+            if isActiveCurrentPeriod {
+                currentPeriodSubjectGrades = grouped
+                publishSystemSnapshot(reindexSpotlight: true)
+            }
             await cache.saveMarks(fetched, educationId: profile.educationId, periodKey: cacheKey)
             if case .period(let period) = mode {
                 await checkCurrentMarks(fetched, period: period, profile: profile, ticket: ticket)
@@ -1492,7 +1645,7 @@ public final class AppViewModel {
         // A background gateway check should not fetch two months of purchases.
         let checkAccounts = !alertsOnly || preferences.notifyLowBalance
         let checkGateway = !alertsOnly || preferences.notifyGateway
-        let toDay = CalendarDay.today
+        let toDay = self.today
         let fromDay = toDay.addingDays(-59)
         let api = self.api
         async let accTask: Result<[FoodAccountDTO], Error>? = {

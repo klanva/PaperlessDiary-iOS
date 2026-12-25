@@ -134,37 +134,41 @@ private struct RootContainerView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.systemGroupedBackground))
-                } else if vm.isAuthenticated && !vm.biometricLock.isLocked {
-                    if let student = vm.selectedStudent {
-                        // This resets every tab and open detail when the pupil changes.
-                        MainTabView(vm: vm)
-                            .id(student.educationId)
-                    } else if let problem = vm.globalBannerError {
-                        ContentUnavailableView {
-                            Label(vm.needsSignIn ? "Нужно войти снова" : "Профиль недоступен",
-                                  systemImage: vm.needsSignIn ? "person.crop.circle" : "wifi.exclamationmark")
-                        } description: {
-                            Text(problem)
-                        } actions: {
-                            Button(vm.needsSignIn ? "Войти" : "Повторить") {
-                                Task {
-                                    if vm.needsSignIn { await vm.logout() } else { await vm.refreshAll() }
+                } else if vm.isAuthenticated {
+                    Group {
+                        if let student = vm.selectedStudent {
+                            // This resets every tab and open detail when the pupil changes.
+                            MainTabView(vm: vm)
+                                .id(student.educationId)
+                        } else if let problem = vm.globalBannerError {
+                            ContentUnavailableView {
+                                Label(vm.needsSignIn ? "Нужно войти снова" : "Профиль недоступен",
+                                      systemImage: vm.needsSignIn ? "person.crop.circle" : "wifi.exclamationmark")
+                            } description: {
+                                Text(problem)
+                            } actions: {
+                                Button(vm.needsSignIn ? "Войти" : "Повторить") {
+                                    Task {
+                                        if vm.needsSignIn { await vm.logout() } else { await vm.refreshAll() }
+                                    }
+                                }.adaptiveGlassButton(prominent: true)
+                                if !vm.needsSignIn {
+                                    Button("Выйти из аккаунта", role: .destructive) { showAccountExit = true }
                                 }
-                            }.adaptiveGlassButton(prominent: true)
-                            if !vm.needsSignIn {
-                                Button("Выйти из аккаунта", role: .destructive) { showAccountExit = true }
                             }
+                            .alert("Выйти из аккаунта?", isPresented: $showAccountExit) {
+                                Button("Выйти", role: .destructive) { Task { await vm.logout() } }
+                                Button("Отмена", role: .cancel) {}
+                            } message: {
+                                Text("Сохранённые данные дневника будут удалены с этого устройства.")
+                            }
+                        } else {
+                            ProgressView("Загрузка профиля…")
                         }
-                        .alert("Выйти из аккаунта?", isPresented: $showAccountExit) {
-                            Button("Выйти", role: .destructive) { Task { await vm.logout() } }
-                            Button("Отмена", role: .cancel) {}
-                        } message: {
-                            Text("Сохранённые данные дневника будут удалены с этого устройства.")
-                        }
-                    } else {
-                        ProgressView("Загрузка профиля…")
                     }
-                } else if !vm.isAuthenticated {
+                    .allowsHitTesting(!vm.biometricLock.isLocked)
+                    .accessibilityHidden(vm.biometricLock.isLocked)
+                } else {
                     LoginView(vm: vm)
                 }
             }
@@ -183,6 +187,7 @@ private struct RootContainerView: View {
 private struct BiometricLockOverlayView: View {
     let lockManager: BiometricLockManager
     let haptics: HapticsManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 20) {
@@ -195,7 +200,7 @@ private struct BiometricLockOverlayView: View {
                 Image(systemName: lockManager.biometryDisplayName == "Touch ID" ? "touchid" : "lock.shield.fill")
                     .font(.system(size: 38, weight: .medium))
                     .foregroundStyle(Color.accentColor)
-                    .symbolEffect(.pulse, isActive: lockManager.isLocked)
+                    .symbolEffect(.pulse, isActive: lockManager.isLocked && !reduceMotion)
             }
 
             VStack(spacing: 6) {

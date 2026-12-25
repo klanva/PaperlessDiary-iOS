@@ -6,21 +6,33 @@ struct GradeCalculatorSheet: View {
     let subject: SubjectGradesSummary
     let useWeights: Bool
     let thresholds: GradeThresholds
+    let workWeights: WorkWeightConfiguration
     let haptics: HapticsManager
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedWork = GradeCalculator.menuWorks[0]
+    @State private var selectedTier: WorkWeightTier = .lesson
     @State private var simulation = GradeSimulationState()
     @State private var targetAverage: Double
     @State private var showingMarks = false
 
-    init(subject: SubjectGradesSummary, useWeights: Bool, thresholds: GradeThresholds, haptics: HapticsManager) {
+    init(
+        subject: SubjectGradesSummary,
+        useWeights: Bool,
+        thresholds: GradeThresholds,
+        workWeights: WorkWeightConfiguration = .standard,
+        haptics: HapticsManager
+    ) {
         self.subject = subject
         self.useWeights = useWeights
         self.thresholds = thresholds
+        self.workWeights = workWeights
         self.haptics = haptics
         let base = subject.displayedAverage(useWeights: useWeights)
         _targetAverage = State(initialValue: thresholds.suggestedTarget(from: base))
+    }
+
+    private var selectedWeight: Double {
+        useWeights ? workWeights.weight(for: selectedTier) : 1.0
     }
 
     private var currentMarks: [EvaluatedMark] {
@@ -58,11 +70,7 @@ struct GradeCalculatorSheet: View {
 
                 Section("Добавить оценку") {
                     if useWeights {
-                        Picker("Тип работы", selection: $selectedWork) {
-                            ForEach(GradeCalculator.menuWorks) { work in
-                                Text(work.labelText).tag(work)
-                            }
-                        }
+                        tierStrip
                     }
                     addButtons
                     if !simulation.addedWorks.isEmpty { addedWorks }
@@ -103,6 +111,43 @@ struct GradeCalculatorSheet: View {
         }
     }
 
+    private var tierStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(WorkWeightTier.allCases) { tier in
+                    let active = selectedTier == tier
+                    let coeff = "×\(GradeCalculator.formatCoefficient(workWeights.weight(for: tier), alwaysShowDecimal: true))"
+                    Button {
+                        guard selectedTier != tier else { return }
+                        haptics.trigger(.navigation)
+                        selectedTier = tier
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(tier.title)
+                                .font(.caption.weight(active ? .semibold : .medium))
+                            Text(coeff)
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                        }
+                        .foregroundStyle(active ? Color.accentColor : Color.primary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(
+                            active ? Color.accentColor.opacity(0.14) : Color(.tertiarySystemGroupedBackground),
+                            in: Capsule()
+                        )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
     private var addButtons: some View {
         GlassControlGroup(spacing: 8) {
             HStack(spacing: 8) {
@@ -110,8 +155,8 @@ struct GradeCalculatorSheet: View {
                     Button {
                         let mark = EvaluatedMark(
                             id: UUID().uuidString, numericValue: value,
-                            weight: useWeights ? selectedWork.weight : 1,
-                            workTypeName: useWeights ? selectedWork.name : "Оценка",
+                            weight: selectedWeight,
+                            workTypeName: useWeights ? selectedTier.primaryWorkName : "Оценка",
                             isHypothetical: true
                         )
                         change { $0.addedWorks.append(mark) }
@@ -138,7 +183,7 @@ struct GradeCalculatorSheet: View {
                     change { state in state.addedWorks.removeAll { $0.id == mark.id } }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(label).font(.subheadline.weight(.semibold))
+                        Text(label).font(.subheadline.weight(.semibold)).monospacedDigit()
                         Image(systemName: "xmark.circle.fill").font(.caption)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -256,7 +301,7 @@ struct GradeCalculatorSheet: View {
 
     private func neededRow(_ grade: Int, title: String) -> some View {
         let count = GradeCalculator.countNeeded(currentMarks: currentMarks, addingGrade: grade,
-            workWeight: selectedWork.weight, targetAverage: targetAverage, useWeights: useWeights)
+            workWeight: selectedWeight, targetAverage: targetAverage, useWeights: useWeights)
         return LabeledContent(title) {
             Text(count.map(String.init) ?? "Больше 25")
                 .fontWeight(.semibold)
@@ -307,6 +352,19 @@ private struct GradeForecastHeroRow: View {
                             .contentTransition(.numericText())
                             .foregroundStyle(accent)
                             .accessibilityIdentifier("forecast.average")
+                        if let baseAverage, abs(projectedAverage - baseAverage) >= 0.005 {
+                            let diff = projectedAverage - baseAverage
+                            let diffColor: Color = diff > 0 ? GradeColorPalette.color(forGrade: 5) : .red
+                            let sign = diff > 0 ? "+" : "−"
+                            Text("\(sign)\(GradeCalculator.formatAverage(abs(diff)))")
+                                .font(.caption.monospacedDigit().bold())
+                                .foregroundStyle(diffColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(diffColor.opacity(0.12), in: Capsule())
+                                .contentTransition(.numericText())
+                                .fixedSize()
+                        }
                     }
                 } else {
                     Text("Нет оценок для расчёта")

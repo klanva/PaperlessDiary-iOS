@@ -94,7 +94,7 @@ struct NotificationsSettingsView: View {
                             Image(systemName: "doc.on.clipboard")
                                 .font(.body)
                                 .foregroundStyle(Color.accentColor)
-                                .frame(minWidth: 36, minHeight: 36)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
@@ -381,6 +381,7 @@ struct NotificationsSettingsView: View {
                 if localTestFailed {
                     Text("Не удалось отправить. Проверьте разрешение в настройках iPhone.")
                         .font(.footnote)
+                        .foregroundStyle(.orange)
                 }
             }
         }

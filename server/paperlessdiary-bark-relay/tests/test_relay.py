@@ -432,7 +432,19 @@ class TestGradeNotificationsZeroBatching(unittest.TestCase):
     def test_final_control_work_not_dropped_as_summary_and_plus_minus_marks(self):
         final_ctrl = mark(201, 5, "Физика", "Итоговая контрольная работа", code="100")
         quarter_dict = mark(202, 4, "Русский язык", "Четвертной контрольный диктант", code="100")
-        real_summary = mark(203, 5, "Физика", "Четвертная оценка", code="3002")
+        yearly_check = mark(205, 5, "Алгебра", "Годовая проверочная работа", code="100")
+        weather_topic = mark(206, 5, "География", "Погода и климат", code="100")
+        real_summary_3002 = mark(203, 5, "Физика", "Четвертная оценка", code="3002")
+        summary_code_23 = mark(207, 4, "Физика", "Оценка", code="23")
+        summary_code_35 = mark(208, 5, "Физика", "Оценка", code="35")
+        short_markers = [
+            mark(209, 5, "Физика", "2 четв.", code="100"),
+            mark(210, 5, "Физика", "1 полуг.", code="100"),
+            mark(211, 5, "Физика", "Промежуточная аттестация", code="100"),
+            mark(212, 5, "Физика", "год", code="100"),
+            mark(213, 5, "Физика", "итог", code="100"),
+            mark(214, 5, "Физика", "за год", code="100"),
+        ]
         plus_mark = {
             "id": 204,
             "estimate_value_code": "5+",
@@ -443,7 +455,13 @@ class TestGradeNotificationsZeroBatching(unittest.TestCase):
         }
         self.assertFalse(relay.is_period_summary_mark(final_ctrl))
         self.assertFalse(relay.is_period_summary_mark(quarter_dict))
-        self.assertTrue(relay.is_period_summary_mark(real_summary))
+        self.assertFalse(relay.is_period_summary_mark(yearly_check))
+        self.assertFalse(relay.is_period_summary_mark(weather_topic))
+        self.assertTrue(relay.is_period_summary_mark(real_summary_3002))
+        self.assertTrue(relay.is_period_summary_mark(summary_code_23))
+        self.assertTrue(relay.is_period_summary_mark(summary_code_35))
+        for sm in short_markers:
+            self.assertTrue(relay.is_period_summary_mark(sm), f"Expected summary for {sm['estimate_type_name']}")
         self.assertEqual(relay.parse_numeric_mark(plus_mark), 5)
         self.assertEqual(relay.weight_for_type(final_ctrl["estimate_type_name"]), 1.5)
 

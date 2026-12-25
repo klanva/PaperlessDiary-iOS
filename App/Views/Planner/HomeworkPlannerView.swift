@@ -19,7 +19,7 @@ struct DiaryWeekOverviewView: View {
 
         List {
             if dates.isEmpty {
-                if vm.calendar?.days[referenceDay] != nil {
+                if vm.calendar != nil {
                     ContentUnavailableView {
                         Label("На неделе нет уроков", systemImage: "calendar")
                     } actions: {

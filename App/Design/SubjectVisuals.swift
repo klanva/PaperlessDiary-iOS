@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Unified Apple-style semantic icon & tint palette for Russian school subjects.
-/// Used consistently across Diary, Planner, Grades, Subject Detail, Schedule, and History
-/// so the user recognizes any subject in <200ms by shape and color.
+/// Uses adaptive system colors so icons maintain high contrast in Light, Dark, and Increase Contrast modes.
 public struct SubjectVisual: Sendable {
     public let symbol: String
     public let color: Color
@@ -15,70 +14,65 @@ public struct SubjectVisual: Sendable {
 
 public enum SubjectVisuals {
     public static func visual(for subjectName: String) -> SubjectVisual {
-        let low = subjectName.lowercased()
+        let low = subjectName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         if low.contains("алгебр") || low.contains("математ") || low.contains("вероятн") || low.contains("статист") {
-            return SubjectVisual(symbol: "function", color: Color(red: 0.16, green: 0.48, blue: 0.94))
+            return SubjectVisual(symbol: "function", color: .blue)
         }
         if low.contains("геометр") || low.contains("черчен") {
-            return SubjectVisual(symbol: "triangle.fill", color: Color(red: 0.34, green: 0.38, blue: 0.88))
+            return SubjectVisual(symbol: "triangle.fill", color: .indigo)
         }
         if low.contains("физик") || low.contains("астроном") {
-            return SubjectVisual(symbol: "atom", color: Color(red: 0.54, green: 0.32, blue: 0.88))
+            return SubjectVisual(symbol: "atom", color: .purple)
         }
         if low.contains("хими") {
-            return SubjectVisual(symbol: "flask.fill", color: Color(red: 0.08, green: 0.66, blue: 0.56))
+            return SubjectVisual(symbol: "flask.fill", color: .teal)
         }
         if low.contains("биолог") || low.contains("эколог") || low.contains("природ") {
-            return SubjectVisual(symbol: "leaf.fill", color: Color(red: 0.16, green: 0.68, blue: 0.36))
+            return SubjectVisual(symbol: "leaf.fill", color: .green)
         }
         if low.contains("информат") || low.contains("программ") || low.contains("робот") {
-            return SubjectVisual(symbol: "chevron.left.forwardslash.chevron.right", color: Color(red: 0.08, green: 0.58, blue: 0.82))
+            return SubjectVisual(symbol: "chevron.left.forwardslash.chevron.right", color: .cyan)
         }
         if low.contains("русск") || low.contains("родной язык") {
-            return SubjectVisual(symbol: "textformat.abc", color: Color(red: 0.90, green: 0.32, blue: 0.34))
+            return SubjectVisual(symbol: "textformat.abc", color: .red)
         }
         if low.contains("литератур") || low.contains("чтен") {
-            return SubjectVisual(symbol: "book.closed.fill", color: Color(red: 0.86, green: 0.30, blue: 0.54))
+            return SubjectVisual(symbol: "book.closed.fill", color: .pink)
         }
         if low.contains("англ") || low.contains("немец") || low.contains("франц") || low.contains("испан") || low.contains("китай") || low.contains("иностран") {
-            return SubjectVisual(symbol: "character.bubble.fill", color: Color(red: 0.20, green: 0.56, blue: 0.92))
+            return SubjectVisual(symbol: "character.bubble.fill", color: .blue)
         }
         if low.contains("истор") {
-            return SubjectVisual(symbol: "building.columns.fill", color: Color(red: 0.84, green: 0.54, blue: 0.14))
+            return SubjectVisual(symbol: "building.columns.fill", color: .brown)
         }
         if low.contains("географ") {
-            return SubjectVisual(symbol: "globe.europe.africa.fill", color: Color(red: 0.12, green: 0.64, blue: 0.64))
+            return SubjectVisual(symbol: "globe.europe.africa.fill", color: .teal)
         }
         if low.contains("обществ") || low.contains("прав") || low.contains("эконом") {
-            return SubjectVisual(symbol: "person.3.fill", color: Color(red: 0.36, green: 0.42, blue: 0.82))
+            return SubjectVisual(symbol: "person.3.fill", color: .indigo)
         }
         if low.contains("физкульт") || low.contains("физическая культура") || low.contains("спорт") {
-            return SubjectVisual(symbol: "figure.run", color: Color(red: 0.94, green: 0.48, blue: 0.14))
+            return SubjectVisual(symbol: "figure.run", color: .orange)
         }
         if low.contains("обж") || low.contains("обзр") || low.contains("безопасн") {
-            return SubjectVisual(symbol: "shield.checkered", color: Color(red: 0.84, green: 0.24, blue: 0.24))
+            return SubjectVisual(symbol: "shield.checkered", color: .red)
         }
-        if low.contains("изо") || low.contains("искусств") || low.contains("мхк") || low.contains("рисован") {
-            return SubjectVisual(symbol: "paintbrush.fill", color: Color(red: 0.88, green: 0.36, blue: 0.66))
+        if low == "изо" || low.contains("изобразит") || low.contains("искусств") || low.contains("мхк") || low.contains("рисован") {
+            return SubjectVisual(symbol: "paintbrush.fill", color: .pink)
         }
         if low.contains("музык") {
-            return SubjectVisual(symbol: "music.note", color: Color(red: 0.72, green: 0.34, blue: 0.86))
+            return SubjectVisual(symbol: "music.note", color: .purple)
         }
         if low.contains("технолог") || low.contains("труд") {
-            return SubjectVisual(symbol: "wrench.and.screwdriver.fill", color: Color(red: 0.52, green: 0.56, blue: 0.62))
+            return SubjectVisual(symbol: "wrench.and.screwdriver.fill", color: .secondary)
         }
         if low.contains("проект") || low.contains("разговор") {
-            return SubjectVisual(symbol: "lightbulb.fill", color: Color(red: 0.92, green: 0.66, blue: 0.12))
+            return SubjectVisual(symbol: "lightbulb.fill", color: .orange)
         }
 
-        // Deterministic pleasant tint for custom/elective subjects
-        let palette: [Color] = [
-            Color(red: 0.20, green: 0.52, blue: 0.88),
-            Color(red: 0.46, green: 0.36, blue: 0.86),
-            Color(red: 0.14, green: 0.64, blue: 0.52),
-            Color(red: 0.86, green: 0.48, blue: 0.18)
-        ]
+        // Deterministic pleasant adaptive tint for custom/elective subjects
+        let palette: [Color] = [.blue, .indigo, .teal, .orange]
         let hash = abs(low.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
         return SubjectVisual(symbol: "book.pages.fill", color: palette[hash % palette.count])
     }

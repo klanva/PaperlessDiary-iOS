@@ -93,7 +93,9 @@ struct GradeDestinationView: View {
                                 event: event,
                                 thresholds: vm.preferences.gradeThresholds,
                                 highlightMarks: vm.preferences.highlightMarks,
-                                showSubject: false
+                                showSubject: false,
+                                showDateInTimestamp: true,
+                                referenceToday: vm.today
                             )
                         }
                     }
@@ -116,7 +118,13 @@ struct GradeDestinationView: View {
             }
         }
         .task(id: requestedPeriod) {
-            guard let period = requestedPeriod else { resolving = false; return }
+            guard let period = requestedPeriod else {
+                if !vm.periods.isEmpty || (!vm.isRefreshingAll && !vm.isLoadingMarks) {
+                    resolving = false
+                }
+                return
+            }
+            resolving = true
             let mode = GradesSelectionMode.period(period)
             if vm.selectedGradeMode?.id != mode.id || (subject == nil && !vm.isLoadingMarks && !vm.isRefreshingAll) {
                 await vm.selectGradeMode(mode)

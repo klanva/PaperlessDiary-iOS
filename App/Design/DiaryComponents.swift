@@ -18,15 +18,41 @@ struct GradeBadgePill: View {
     let valueText: String
     let highlight: Bool
 
+    private var semanticColor: Color {
+        guard highlight else { return .accentColor }
+        let trimmed = valueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let numeric = Int(trimmed) {
+            return GradeColorPalette.color(forGrade: numeric)
+        }
+        if let first = trimmed.first, let numeric = Int(String(first)), (1...5).contains(numeric),
+           trimmed.count <= 2, (trimmed.hasSuffix("+") || trimmed.hasSuffix("-") || trimmed.hasSuffix("−")) {
+            return GradeColorPalette.color(forGrade: numeric)
+        }
+        let low = trimmed.lowercased().replacingOccurrences(of: "ё", with: "е")
+        if low.contains("незач") || low == "н/а" || low.contains("неат") {
+            return .red
+        }
+        if low.contains("зач") {
+            return GradeColorPalette.color(forGrade: 5)
+        }
+        if low.contains("замечан") || low == "н" || low.contains("пропуск") || low.contains("опозд") {
+            return .orange
+        }
+        return .secondary
+    }
+
     var body: some View {
-        let color = highlight ? Int(valueText).map { GradeColorPalette.color(forGrade: $0) } ?? .secondary : Color.accentColor
-        Text(valueText)
-            .font(.subheadline.bold().monospacedDigit())
+        let trimmed = valueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isWord = trimmed.count > 2
+        let color = semanticColor
+        Text(trimmed)
+            .font(isWord ? .caption.weight(.semibold) : .subheadline.bold().monospacedDigit())
+            .lineLimit(1)
             .foregroundStyle(color)
-            .frame(minWidth: 24, minHeight: 26)
-            .padding(.horizontal, 3)
-            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityLabel("Оценка \(valueText)")
+            .frame(minWidth: isWord ? 36 : 24, minHeight: 26)
+            .padding(.horizontal, isWord ? 8 : 3)
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: isWord ? 13 : 8, style: .continuous))
+            .accessibilityLabel("Оценка \(trimmed)")
     }
 }
 
@@ -70,7 +96,7 @@ struct TaskResources: View {
     var body: some View {
         if !urls.isEmpty || !files.isEmpty {
             FlowWrapStack(spacing: 6) {
-                ForEach(Array(urls.enumerated()), id: \.element.absoluteString) { index, url in
+                ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
                     let host = url.host ?? "Ссылка"
                     let multiple = urls.filter { $0.host == url.host }.count > 1
                     Link(destination: url) {

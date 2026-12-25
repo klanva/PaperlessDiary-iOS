@@ -54,6 +54,40 @@ public struct FlexibleString: Codable, Hashable, Sendable {
     }
 }
 
+/// Decodes values that backend APIs may return as `Bool`, `Int` (`0`/`1`), or `String` (`"true"`/`"1"`).
+public struct FlexibleBool: Codable, Hashable, Sendable {
+    public let value: Bool
+
+    public init(_ value: Bool) {
+        self.value = value
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) {
+            value = b
+        } else if let i = try? c.decode(Int.self) {
+            value = i != 0
+        } else if let s = try? c.decode(String.self) {
+            let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["1", "true", "t", "yes", "y"].contains(low) {
+                value = true
+            } else if ["0", "false", "f", "no", "n", ""].contains(low) {
+                value = false
+            } else {
+                throw DecodingError.dataCorruptedError(in: c, debugDescription: "Invalid boolean string: \(s)")
+            }
+        } else {
+            throw DecodingError.typeMismatch(Bool.self, .init(codingPath: decoder.codingPath, debugDescription: "Expected Bool, Int, or Bool String"))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
 public struct MainResponse<T: Decodable & Sendable>: Decodable, Sendable {
     public let data: MainResponseData<T>
     public let validations: [JSONValidationMessage]?
@@ -286,14 +320,17 @@ public struct TimetableItem: Codable, Hashable, Sendable {
     public let priority: Int
     public let overrideByPriority: Bool?
     public let description: String?
+    public let isCancelled: Bool
 
     enum CodingKeys: String, CodingKey {
-        case number, priority, description
+        case number, priority, description, cancelled
         case datetimeFrom = "datetime_from"
         case datetimeTo = "datetime_to"
         case subjectId = "subject_id"
         case subjectName = "subject_name"
         case overrideByPriority = "override_by_priority"
+        case isCancelled = "is_cancelled"
+        case isCanceled = "is_canceled"
     }
 
     public init(
@@ -304,7 +341,8 @@ public struct TimetableItem: Codable, Hashable, Sendable {
         subjectName: String,
         priority: Int = 0,
         overrideByPriority: Bool? = nil,
-        description: String? = nil
+        description: String? = nil,
+        isCancelled: Bool = false
     ) {
         self.number = number
         self.datetimeFrom = datetimeFrom
@@ -314,6 +352,7 @@ public struct TimetableItem: Codable, Hashable, Sendable {
         self.priority = priority
         self.overrideByPriority = overrideByPriority
         self.description = description
+        self.isCancelled = isCancelled
     }
 
     public init(from decoder: Decoder) throws {
@@ -326,6 +365,25 @@ public struct TimetableItem: Codable, Hashable, Sendable {
         self.priority = (try? c.decodeIfPresent(FlexibleInt.self, forKey: .priority)?.value) ?? 0
         self.overrideByPriority = try c.decodeIfPresent(Bool.self, forKey: .overrideByPriority)
         self.description = try c.decodeIfPresent(String.self, forKey: .description)
+        let c1 = try? c.decodeIfPresent(FlexibleBool.self, forKey: .isCancelled)?.value
+        let c2 = try? c.decodeIfPresent(FlexibleBool.self, forKey: .isCanceled)?.value
+        let c3 = try? c.decodeIfPresent(FlexibleBool.self, forKey: .cancelled)?.value
+        self.isCancelled = c1 ?? c2 ?? c3 ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(number, forKey: .number)
+        try c.encodeIfPresent(datetimeFrom, forKey: .datetimeFrom)
+        try c.encodeIfPresent(datetimeTo, forKey: .datetimeTo)
+        try c.encode(subjectId, forKey: .subjectId)
+        try c.encode(subjectName, forKey: .subjectName)
+        try c.encode(priority, forKey: .priority)
+        try c.encodeIfPresent(overrideByPriority, forKey: .overrideByPriority)
+        try c.encodeIfPresent(description, forKey: .description)
+        if isCancelled {
+            try c.encode(true, forKey: .isCancelled)
+        }
     }
 }
 
@@ -455,9 +513,10 @@ public struct HomeworkLessonDTO: Codable, Hashable, Sendable {
     public let contentAdditionalMaterial: String?
     public let estimates: [LessonEstimateDTO]?
     public let tasks: [HomeworkTaskDTO]?
+    public let isCancelled: Bool
 
     enum CodingKeys: String, CodingKey {
-        case identity, number, estimates, tasks
+        case identity, number, estimates, tasks, cancelled
         case datetimeFrom = "datetime_from"
         case datetimeTo = "datetime_to"
         case subjectId = "subject_id"
@@ -465,6 +524,8 @@ public struct HomeworkLessonDTO: Codable, Hashable, Sendable {
         case contentName = "content_name"
         case contentDescription = "content_description"
         case contentAdditionalMaterial = "content_additional_material"
+        case isCancelled = "is_cancelled"
+        case isCanceled = "is_canceled"
     }
 
     public init(
@@ -478,7 +539,8 @@ public struct HomeworkLessonDTO: Codable, Hashable, Sendable {
         contentDescription: String? = nil,
         contentAdditionalMaterial: String? = nil,
         estimates: [LessonEstimateDTO]? = nil,
-        tasks: [HomeworkTaskDTO]? = nil
+        tasks: [HomeworkTaskDTO]? = nil,
+        isCancelled: Bool = false
     ) {
         self.identity = identity
         self.number = number
@@ -491,6 +553,7 @@ public struct HomeworkLessonDTO: Codable, Hashable, Sendable {
         self.contentAdditionalMaterial = contentAdditionalMaterial
         self.estimates = estimates
         self.tasks = tasks
+        self.isCancelled = isCancelled
     }
 
     public init(from decoder: Decoder) throws {
@@ -506,6 +569,28 @@ public struct HomeworkLessonDTO: Codable, Hashable, Sendable {
         self.contentAdditionalMaterial = try c.decodeIfPresent(String.self, forKey: .contentAdditionalMaterial)
         self.estimates = try c.decodeIfPresent([LessonEstimateDTO].self, forKey: .estimates)
         self.tasks = try c.decodeIfPresent([HomeworkTaskDTO].self, forKey: .tasks)
+        let c1 = try? c.decodeIfPresent(FlexibleBool.self, forKey: .isCancelled)?.value
+        let c2 = try? c.decodeIfPresent(FlexibleBool.self, forKey: .isCanceled)?.value
+        let c3 = try? c.decodeIfPresent(FlexibleBool.self, forKey: .cancelled)?.value
+        self.isCancelled = c1 ?? c2 ?? c3 ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(identity, forKey: .identity)
+        try c.encodeIfPresent(number, forKey: .number)
+        try c.encodeIfPresent(datetimeFrom, forKey: .datetimeFrom)
+        try c.encodeIfPresent(datetimeTo, forKey: .datetimeTo)
+        try c.encodeIfPresent(subjectId, forKey: .subjectId)
+        try c.encodeIfPresent(subjectName, forKey: .subjectName)
+        try c.encodeIfPresent(contentName, forKey: .contentName)
+        try c.encodeIfPresent(contentDescription, forKey: .contentDescription)
+        try c.encodeIfPresent(contentAdditionalMaterial, forKey: .contentAdditionalMaterial)
+        try c.encodeIfPresent(estimates, forKey: .estimates)
+        try c.encodeIfPresent(tasks, forKey: .tasks)
+        if isCancelled {
+            try c.encode(true, forKey: .isCancelled)
+        }
     }
 }
 
@@ -608,26 +693,40 @@ public struct MarkItemDTO: Codable, Hashable, Identifiable, Sendable {
     /// Detects quarter, semester, annual, exam, or final summary marks so they do not skew running period averages.
     /// Regular weighted assignments such as "Итоговая контрольная работа" or "Четвертной диктант" are preserved.
     public var isPeriodSummaryGrade: Bool {
-        if let code = estimateTypeCode?.trimmingCharacters(in: .whitespacesAndNewlines),
-           let num = Int(code), (3002...3013).contains(num) {
+        let parsedCode = estimateTypeCode
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap(Int.init)
+        if let num = parsedCode, (3002...3013).contains(num) {
             return true
         }
         let low = (estimateTypeName ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .lowercased()
             .replacingOccurrences(of: "ё", with: "е")
-        guard !low.isEmpty else { return false }
 
         let workMarkers = [
-            "контрольн", "работ", "диктант", "тест", "сочинен", "изложен",
+            "контрольн", "работ", "диктант", "сочинен", "изложен",
             "практическ", "лабораторн", "проверочн", "самостоятельн", "срезов",
-            "зачет", "аудирован", "тетрад", "чтение", "урок", "домашн"
+            "аудирован", "тетрад", "чтение", "урок", "домашн"
         ]
-        if workMarkers.contains(where: { low.contains($0) }) {
+        let words = low.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let hasWordBoundedWork = words.contains { word in
+            word.hasPrefix("тест") || word.hasPrefix("зачет")
+        }
+        if !low.isEmpty && (hasWordBoundedWork || workMarkers.contains(where: { low.contains($0) })) {
             return false
         }
 
-        let summaryMarkers = ["четверт", "полугод", "годов", "итогов", "триместр", "экзамен"]
+        if let num = parsedCode, (23...35).contains(num) {
+            return true
+        }
+        guard !low.isEmpty else { return false }
+
+        if low == "год" || low == "итог" || low == "за год" || low.hasPrefix("итог ") || low.contains("за год") {
+            return true
+        }
+        let summaryMarkers = ["четв", "полуг", "годов", "итогов", "триместр", "экзамен", "аттестац"]
         return summaryMarkers.contains { low.contains($0) }
     }
 }

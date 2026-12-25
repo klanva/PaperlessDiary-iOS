@@ -95,10 +95,17 @@ struct SubjectHistoryView: View {
         .task(id: request) {
             guard let student = request.student else { return }
             result = nil
-            let loaded = try? await LessonHistoryResult.load(subject: request.subject,
-                student: student, api: vm.api, today: request.today, cached: vm.rawLessons)
-            guard !Task.isCancelled, vm.selectedStudent?.educationId == student.educationId else { return }
-            result = loaded
+            do {
+                let loaded = try await LessonHistoryResult.load(subject: request.subject,
+                    student: student, api: vm.api, today: request.today, cached: vm.rawLessons)
+                guard !Task.isCancelled, vm.selectedStudent?.educationId == student.educationId else { return }
+                result = loaded
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, vm.selectedStudent?.educationId == student.educationId else { return }
+                result = LessonHistoryResult(entries: [], savedOnly: true)
+            }
         }
     }
 
@@ -164,7 +171,7 @@ private struct SubjectHistoryRow: View {
             if !entry.topic.isEmpty {
                 Text(entry.topic).font(.body.weight(.semibold)).accessibilityIdentifier("history.topic")
             }
-            ForEach(entry.details, id: \.self) { detail in
+            ForEach(Array(entry.details.enumerated()), id: \.offset) { _, detail in
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(Array(entry.assignments.enumerated()), id: \.offset) { _, task in

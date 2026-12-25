@@ -224,7 +224,7 @@ private struct ESIASignInSheet: View {
                                     }
                                 }
                             } label: {
-                                Label("Другие способы входа", systemImage: "ellipsis.circle")
+                                Label("Другие способы входа", systemImage: "ellipsis")
                             }
                             .disabled(connecting)
                         }
@@ -310,6 +310,9 @@ private struct NativeEmailLoginView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Почта и пароль")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { vm.loginError = nil }
+        .onChange(of: email) { _, _ in vm.loginError = nil }
+        .onChange(of: password) { _, _ in vm.loginError = nil }
     }
 
     private func submit() {
@@ -379,5 +382,7 @@ private struct NativeManualTokenView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Ключ доступа")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { vm.loginError = nil }
+        .onChange(of: token) { _, _ in vm.loginError = nil }
     }
 }

@@ -39,6 +39,7 @@ struct SubjectDetailView: View {
 
     private var useWeights: Bool { vm.preferences.isUsedWeight }
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
+    private var isFinalMode: Bool { vm.selectedGradeMode == .finalGrades }
 
     private var subjectChanges: [GradeChangeEvent] {
         vm.gradeChanges(forSubject: summary.subjectName, periodKey: vm.currentPeriodKey)
@@ -78,50 +79,66 @@ struct SubjectDetailView: View {
         return List {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
-                    heroHeader(displayedAvg: displayedAvg, accent: accent, activePoint: activePoint)
+                    heroHeader(displayedAvg: displayedAvg, accent: accent, activePoint: isFinalMode ? nil : activePoint)
 
-                    if trendPoints.count >= 2 {
+                    if !isFinalMode && trendPoints.count >= 2 {
                         interactiveStocksChart(accent: accent, points: trendPoints, selected: activePoint)
                     }
 
-                    Button {
-                        vm.haptics.trigger(.tap)
-                        showCalculator = true
-                    } label: {
-                        Text("Калькулятор")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 32)
+                    if isFinalMode {
+                        if !vm.periods.isEmpty {
+                            Button {
+                                vm.openCurrentPeriodFromFinalGrades(subjectName: summary.subjectName)
+                            } label: {
+                                Text("Открыть текущую четверть")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 32)
+                            }
+                            .adaptiveGlassButton(prominent: true)
+                            .padding(.top, 2)
+                        }
+                    } else {
+                        Button {
+                            vm.haptics.trigger(.tap)
+                            showCalculator = true
+                        } label: {
+                            Text("Калькулятор")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .adaptiveGlassButton(prominent: true)
+                        .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
+                        .padding(.top, 2)
                     }
-                    .adaptiveGlassButton(prominent: true)
-                    .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
-                    .padding(.top, 2)
                 }
                 .padding(.vertical, 6)
             }
 
             // Section 2: Quick Action Plan to Reach Target Grade
-            if let avg = currentAverage, avg + 1e-6 < thresholds.minForFive, !summary.evaluatedMarks.isEmpty {
+            if !isFinalMode, let avg = currentAverage, avg + 1e-6 < thresholds.minForFive, !summary.evaluatedMarks.isEmpty {
                 Section {
                     quickTargetPlanCard(currentAvg: avg)
                 }
             }
 
             // Section 3: Apple Health Proportional Grade Breakdown
-            if summary.evaluatedMarks.count > 1 && gradeDistribution.filter({ $0.count > 0 }).count > 1 {
+            if !isFinalMode && summary.evaluatedMarks.count > 1 && gradeDistribution.filter({ $0.count > 0 }).count > 1 {
                 Section("Распределение оценок") {
                     distributionCard
                 }
             }
 
             // Section 3.5: Grade Change & Removal History for this Subject
-            if !subjectChanges.isEmpty {
+            if !isFinalMode && !subjectChanges.isEmpty {
                 Section("История изменений") {
                     ForEach(Array(subjectChanges.prefix(3))) { event in
                         GradeChangeEventRow(
                             event: event,
                             thresholds: thresholds,
                             highlightMarks: vm.preferences.highlightMarks,
-                            showSubject: false
+                            showSubject: false,
+                            showDateInTimestamp: true,
+                            referenceToday: vm.today
                         )
                     }
                     if subjectChanges.count > 3 {
@@ -143,7 +160,7 @@ struct SubjectDetailView: View {
             }
 
             // Section 4: Chronological Marks History
-            Section("Оценки (\(summary.evaluatedMarks.count))") {
+            Section(isFinalMode ? "Итоговые оценки (\(summary.evaluatedMarks.count))" : "Оценки (\(summary.evaluatedMarks.count))") {
                 if summary.evaluatedMarks.isEmpty {
                     Text("Оценок по предмету пока нет")
                         .foregroundStyle(.secondary)
@@ -158,7 +175,7 @@ struct SubjectDetailView: View {
                                         .foregroundStyle(.primary)
                                         .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
 
-                                    if useWeights {
+                                    if !isFinalMode && useWeights {
                                         let isElevated = item.weight > 1.001
                                         Text("×\(GradeCalculator.formatCoefficient(item.weight, alwaysShowDecimal: true))")
                                             .font(.caption2.monospacedDigit().weight(isElevated ? .bold : .medium))
@@ -223,6 +240,7 @@ struct SubjectDetailView: View {
                 subject: summary,
                 useWeights: useWeights,
                 thresholds: thresholds,
+                workWeights: vm.preferences.workWeights,
                 haptics: vm.haptics
             )
             .adaptiveSheetChrome(detents: [.large])
@@ -250,7 +268,7 @@ struct SubjectDetailView: View {
                     .contentTransition(.numericText())
                     .foregroundStyle(accent)
 
-                if let avg = displayedAvg {
+                if !isFinalMode, let avg = displayedAvg {
                     Text("→ \(thresholds.roundedGrade(for: avg))")
                         .font(.subheadline.bold())
                         .foregroundStyle(accent)
@@ -294,13 +312,28 @@ struct SubjectDetailView: View {
     }
 
     private var statusSubtitle: String {
+        if isFinalMode {
+            return "Итоговые оценки по периодам"
+        }
         guard let avg = currentAverage else {
             return "Пока нет числовых оценок"
         }
         if avg + 1e-6 >= thresholds.minForFive {
             let margin = avg - thresholds.minForFive
-            if margin < 0.005 { return "Достигнут порог пятёрки" }
-            return "Выше порога пятёрки на \(GradeCalculator.formatAverage(margin))"
+            let baseText = margin < 0.005
+                ? "Достигнут порог пятёрки"
+                : "Выше порога пятёрки на \(GradeCalculator.formatAverage(margin))"
+            let lessonWeight = vm.preferences.workWeights.weight(for: .lesson)
+            let safe = GradeCalculator.safeThreesCount(
+                currentMarks: summary.evaluatedMarks,
+                thresholds: thresholds,
+                useWeights: useWeights,
+                workWeight: lessonWeight
+            )
+            if let safeLabel = GradeCalculator.safeThreesLabel(count: safe) {
+                return "\(baseText) · \(safeLabel.lowercased())"
+            }
+            return baseText
         }
         return useWeights ? "Средний балл с учётом веса работ" : "Средний балл без учёта веса работ"
     }
@@ -355,7 +388,8 @@ struct SubjectDetailView: View {
             .chartYScale(domain: (base - 0.1)...5.15)
             .chartXAxis(.hidden)
             .chartYAxis {
-                AxisMarks(position: .trailing, values: [2.0, 3.0, 4.0, 5.0]) { value in
+                let yTicks = base < 2 ? [1.0, 2.0, 3.0, 4.0, 5.0] : [2.0, 3.0, 4.0, 5.0]
+                AxisMarks(position: .trailing, values: yTicks) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
                         .foregroundStyle(Color.secondary.opacity(0.2))
                     AxisValueLabel {
@@ -379,20 +413,25 @@ struct SubjectDetailView: View {
     private func quickTargetPlanCard(currentAvg: Double) -> some View {
         let target = thresholds.suggestedTarget(from: currentAvg)
         let targetGrade = thresholds.roundedGrade(for: target)
-        let regularNeed = GradeCalculator.countNeeded(
+        let regularWeight = vm.preferences.workWeights.weight(for: .lesson)
+        let examWeight = vm.preferences.workWeights.weight(for: .exam)
+        let regularPlan = GradeCalculator.targetPlan(
             currentMarks: summary.evaluatedMarks,
-            addingGrade: 5,
-            workWeight: 1.0,
             targetAverage: target,
-            useWeights: useWeights
+            thresholds: thresholds,
+            useWeights: useWeights,
+            workWeight: regularWeight
         )
         let controlNeed = GradeCalculator.countNeeded(
             currentMarks: summary.evaluatedMarks,
             addingGrade: 5,
-            workWeight: 1.5,
+            workWeight: examWeight,
             targetAverage: target,
             useWeights: useWeights
         )
+        let regularNeed = regularPlan.fivesNeeded
+        let regularCoeff = GradeCalculator.formatCoefficient(regularWeight)
+        let examCoeff = GradeCalculator.formatCoefficient(examWeight, alwaysShowDecimal: true)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -407,10 +446,16 @@ struct SubjectDetailView: View {
 
             let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
-                planMetricPill(title: useWeights && controlNeed != regularNeed ? "Обычных «5» (×1)" : "Нужно пятёрок", count: regularNeed)
+                planMetricPill(title: useWeights && controlNeed != regularNeed ? "Обычных «5» (×\(regularCoeff))" : "Нужно пятёрок", count: regularNeed)
                 if useWeights && controlNeed != regularNeed {
-                    planMetricPill(title: "Контрольных «5» (×1,5)", count: controlNeed)
+                    planMetricPill(title: "Контрольных «5» (×\(examCoeff))", count: controlNeed)
                 }
+            }
+
+            if let altFours = regularPlan.alternativeFoursLabel {
+                Text("Альтернатива: \(altFours)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
@@ -455,6 +500,7 @@ struct SubjectDetailView: View {
                 }
             }
             .frame(height: 10)
+            .accessibilityHidden(true)
 
             FlowWrapStack(spacing: 12) {
                 ForEach(nonZero, id: \.grade) { item in
@@ -469,6 +515,8 @@ struct SubjectDetailView: View {
                             .font(.caption.monospacedDigit().bold())
                             .foregroundStyle(.primary)
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Оценок \(item.grade): \(item.count)")
                 }
             }
         }

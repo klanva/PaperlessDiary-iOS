@@ -647,4 +647,233 @@ final class DiaryCoreAuditV25Tests: XCTestCase {
         XCTAssertEqual(batch.gatewayEvents?.count, 1)
         XCTAssertNil(batch.foodAccounts)
     }
+
+    // MARK: - 6. Android-Scout v2.5 Additions (Items #1, #3, #5, #6, #7, #8)
+
+    func testExpandedPeriodSummaryCodesAndWordBoundedTestGuard() {
+        let code23 = MarkItemDTO(id: 1, subjectName: "Алгебра", date: "25.12.2026", estimateValueCode: "5", estimateTypeCode: "23", estimateTypeName: "1 четверть")
+        let code35 = MarkItemDTO(id: 2, subjectName: "Алгебра", date: "31.05.2026", estimateValueCode: "5", estimateTypeCode: "35", estimateTypeName: nil)
+        let shortQuarter = MarkItemDTO(id: 3, subjectName: "Алгебра", date: "25.12.2026", estimateValueCode: "4", estimateTypeName: "2 четв.")
+        let shortHalf = MarkItemDTO(id: 4, subjectName: "Алгебра", date: "25.12.2026", estimateValueCode: "4", estimateTypeName: "1 полуг.")
+        let exactYear = MarkItemDTO(id: 5, subjectName: "Алгебра", date: "31.05.2026", estimateValueCode: "5", estimateTypeName: "Год")
+        let exactSummary = MarkItemDTO(id: 6, subjectName: "Алгебра", date: "31.05.2026", estimateValueCode: "5", estimateTypeName: "Итог")
+        let forYear = MarkItemDTO(id: 7, subjectName: "Алгебра", date: "31.05.2026", estimateValueCode: "5", estimateTypeName: "За год")
+        // Must NOT be falsely matched by "тест" inside "ат-тест-ация"!
+        let attestation = MarkItemDTO(id: 8, subjectName: "Алгебра", date: "31.05.2026", estimateValueCode: "5", estimateTypeName: "Промежуточная аттестация")
+
+        for summary in [code23, code35, shortQuarter, shortHalf, exactYear, exactSummary, forYear, attestation] {
+            XCTAssertTrue(summary.isPeriodSummaryGrade, "Expected period summary for \(summary.estimateTypeName ?? summary.estimateTypeCode ?? "")")
+        }
+
+        // Regular weighted works must remain non-summary even if they mention "итоговый" / "четвертной" or code 32 with "Работа на уроке".
+        let finalTest = MarkItemDTO(id: 9, subjectName: "Алгебра", date: "20.12.2026", estimateValueCode: "5", estimateTypeName: "Итоговый тест")
+        let finalCredit = MarkItemDTO(id: 10, subjectName: "Алгебра", date: "20.12.2026", estimateValueCode: "5", estimateTypeName: "Итоговый зачёт")
+        let dailyLesson32 = MarkItemDTO(id: 11, subjectName: "Физика", date: "10.12.2026", estimateValueCode: "4", estimateTypeCode: "32", estimateTypeName: "Работа на уроке")
+        XCTAssertFalse(finalTest.isPeriodSummaryGrade)
+        XCTAssertFalse(finalCredit.isPeriodSummaryGrade)
+        XCTAssertFalse(dailyLesson32.isPeriodSummaryGrade)
+    }
+
+    func testFoodSaleDayGroupsQuantityFormattingAndRelativeTime() throws {
+        let today = CalendarDay(year: 2026, month: 12, day: 15)
+        let yesterday = today.addingDays(-1)
+        let earlier = today.addingDays(-3)
+
+        let sales = [
+            FoodSaleDTO(id: "s1", accountName: "Обеды", accountType: "1", dateCreation: "\(today.ruShortString) 12:10:00", productName: "Булочка", quantity: "2", sum: "90,50"),
+            FoodSaleDTO(id: "s2", accountName: "Обеды", accountType: "1", dateCreation: "\(today.ruShortString) 13:20:00", productName: "Суп", quantity: "1", sum: "134,50"),
+            FoodSaleDTO(id: "s3", accountName: "Буфет", accountType: "2", dateCreation: "\(yesterday.ruShortString) 11:05:00", productName: "Сок", quantity: "3", sum: "120"),
+            FoodSaleDTO(id: "s4", accountName: "Буфет", accountType: "2", dateCreation: "\(yesterday.ruShortString) 11:15:00", productName: "Отменено", quantity: "1", sum: "50", removed: "1"),
+            FoodSaleDTO(id: "s5", accountName: "Обеды", accountType: "1", dateCreation: "\(earlier.ruShortString) 10:00:00", productName: "Каша", quantity: "1", sum: "80")
+        ]
+
+        let groups = FoodSpending.groupSalesByDay(sales)
+        XCTAssertEqual(groups.map(\.day), [today, yesterday, earlier])
+        XCTAssertEqual(groups[0].title(relativeTo: today), "Сегодня")
+        XCTAssertEqual(groups[0].totalAmount, Decimal(225))
+        XCTAssertEqual(groups[0].formattedSignedTotal, "−225 ₽")
+        XCTAssertEqual(groups[0].sales.map(\.id), ["s2", "s1"])
+
+        let bun = try XCTUnwrap(groups[0].sales.first(where: { $0.id == "s1" }))
+        XCTAssertEqual(bun.numericQuantity, 2)
+        XCTAssertEqual(bun.quantityBadgeText, "× 2")
+        XCTAssertEqual(bun.formattedProductTitle, "Булочка × 2")
+        XCTAssertEqual(bun.clockTimeText, "12:10")
+
+        XCTAssertEqual(groups[1].title(relativeTo: today), "Вчера")
+        XCTAssertEqual(groups[1].sales.count, 1)
+        XCTAssertEqual(groups[1].totalAmount, Decimal(120))
+        XCTAssertEqual(FoodSpending.relativeEventTime(for: "\(yesterday.ruShortString) 08:40:00", today: today), "вчера в 08:40")
+        XCTAssertEqual(FoodSpending.relativeEventTime(for: "\(today.ruShortString) 08:42:00", today: today), "сегодня в 08:42")
+    }
+
+    func testInferCutoffFromHistoricalPairsAndPeriodMarks() throws {
+        // Insufficient / uninformative samples -> nil
+        XCTAssertNil(GradeCalculator.inferCutoff(from: [
+            PeriodGradeSample(periodAverage: 4.90, finalGrade: 5, markCount: 5),
+            PeriodGradeSample(periodAverage: 4.55, finalGrade: 5, markCount: 2) // < 3 marks ignored
+        ]))
+
+        // School using 4.50 cutoff: 4.52 -> 5, 3.54 -> 4
+        let res450 = try XCTUnwrap(GradeCalculator.inferCutoff(from: [
+            PeriodGradeSample(periodAverage: 4.52, finalGrade: 5, markCount: 5),
+            PeriodGradeSample(periodAverage: 3.54, finalGrade: 4, markCount: 6),
+            PeriodGradeSample(periodAverage: 4.48, finalGrade: 4, markCount: 4)
+        ]))
+        XCTAssertEqual(res450.cutoff, 0.50, accuracy: 0.001)
+        XCTAssertEqual(res450.matchedPairs, 3)
+
+        // School using 4.65 cutoff: 4.62 -> 4, 4.67 -> 5
+        let res465 = try XCTUnwrap(GradeCalculator.inferCutoff(from: [
+            PeriodGradeSample(periodAverage: 4.62, finalGrade: 4, markCount: 5),
+            PeriodGradeSample(periodAverage: 4.67, finalGrade: 5, markCount: 5)
+        ]))
+        XCTAssertEqual(res465.cutoff, 0.65, accuracy: 0.001)
+
+        // End-to-end inference from period marks + final marks
+        let q1Marks = [
+            MarkItemDTO(id: 1, subjectName: "Физика", date: "10.09.2026", estimateValueCode: "5"),
+            MarkItemDTO(id: 2, subjectName: "Физика", date: "15.09.2026", estimateValueCode: "5"),
+            MarkItemDTO(id: 3, subjectName: "Физика", date: "20.09.2026", estimateValueCode: "4"),
+            MarkItemDTO(id: 4, subjectName: "Физика", date: "25.09.2026", estimateValueCode: "4")
+        ] // avg = 4.50 -> final 4 rules out 4.50, votes for >= 4.55 (tie-breaks to 4.60)
+        let finals = [
+            MarkItemDTO(id: 50, subjectName: "Физика", date: "28.10.2026", estimateValueCode: "4", estimateTypeCode: "23", estimateTypeName: "1 четверть")
+        ]
+        let inferred = try XCTUnwrap(GradeCalculator.inferCutoff(
+            periodMarksByPeriod: [("1 четверть", q1Marks)],
+            finalMarks: finals
+        ))
+        XCTAssertEqual(inferred.cutoff, 0.60, accuracy: 0.001)
+    }
+
+    func testWorkWeightTiersConfigurationSafeThreesAndAlternativeFours() throws {
+        var config = WorkWeightConfiguration.standard
+        XCTAssertFalse(config.isCustom)
+        XCTAssertEqual(config.weight(for: .exam), 1.5, accuracy: 0.001)
+        XCTAssertEqual(WorkWeightTier.tier(for: "Контрольная работа"), .exam)
+        XCTAssertEqual(WorkWeightTier.tier(for: "Самостоятельная работа"), .independent)
+
+        config.setWeight(2.0, for: .exam)
+        XCTAssertTrue(config.isCustom)
+        XCTAssertEqual(config.weight(for: "Контрольная работа"), 2.0, accuracy: 0.001)
+        let encoded = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(WorkWeightConfiguration.self, from: encoded)
+        XCTAssertEqual(decoded, config)
+
+        let marksForCustom = [
+            MarkItemDTO(id: 1, subjectName: "Физика", date: "10.12.2026", estimateValueCode: "5", estimateTypeName: "Контрольная работа"),
+            MarkItemDTO(id: 2, subjectName: "Физика", date: "12.12.2026", estimateValueCode: "4", estimateTypeName: "Работа на уроке")
+        ]
+        let grouped = GradeCalculator.groupBySubject(marksForCustom, customWeights: config.customWeightsDictionary)
+        // (5 * 2.0 + 4 * 1.0) / 3.0 = 14 / 3 = 4.6667
+        XCTAssertEqual(grouped.first?.weightedAverage ?? 0, 14.0 / 3.0, accuracy: 1e-6)
+
+        // Safe threes when at "5": 5 fives (25/5 = 5.0) with cutoff 4.60 -> +1 three = 28/6 = 4.667 (>= 4.60), +2 threes = 31/7 = 4.43 (< 4.60)
+        let fiveFives = (1...5).map { EvaluatedMark(id: "f\($0)", numericValue: 5, weight: 1.0, workTypeName: "Работа на уроке") }
+        let thresholds = GradeThresholds(cutoff: 0.60)
+        let safe = GradeCalculator.safeThreesCount(currentMarks: fiveFives, thresholds: thresholds, useWeights: true)
+        XCTAssertEqual(safe, 1)
+        XCTAssertEqual(GradeCalculator.safeThreesLabel(count: safe), "Выдержит одну «3»")
+        XCTAssertEqual(GradeCalculator.safeThreesLabel(count: 2), "Выдержит 2 тройки")
+        XCTAssertEqual(GradeCalculator.safeThreesLabel(count: 5), "Выдержит 5 троек")
+
+        // Target plan with alternative "или четвёрок" when current average < 4 and target is 3.60 (4)
+        let lowMarks = [
+            EvaluatedMark(id: "a", numericValue: 3, weight: 1.0, workTypeName: "Работа на уроке"),
+            EvaluatedMark(id: "b", numericValue: 3, weight: 1.0, workTypeName: "Работа на уроке")
+        ] // avg 3.0 -> to reach 3.60: 1 five -> 11/3 = 3.67; or 3 fours -> 18/5 = 3.60
+        let plan = GradeCalculator.targetPlan(currentMarks: lowMarks, targetAverage: thresholds.minForFour, thresholds: thresholds, useWeights: true)
+        XCTAssertEqual(plan.targetGrade, 4)
+        XCTAssertEqual(plan.fivesNeeded, 1)
+        XCTAssertEqual(plan.foursNeeded, 3)
+        XCTAssertEqual(plan.alternativeFoursLabel, "или 3 четвёрки")
+    }
+
+    func testAdaptiveFoodTransferQuickAmountsAboveAndBelow500() {
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: 350), [50, 100, 200, 350])
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: 500), [100, 200, 500])
+        XCTAssertEqual(FoodTransfer.quickAmounts(available: 850), [100, 200, 500, 850])
+    }
+
+    func testCancelledLessonsAreDecodedAndSkippedInScheduleHomeworkAndHistory() throws {
+        let json = """
+        [
+          {"number":1,"datetime_from":"07.12.2026 09:00:00","datetime_to":"07.12.2026 09:45:00","subject_id":10,"subject_name":"Алгебра","tasks":[{"task_name":"№ 10"}]},
+          {"number":1,"datetime_from":"08.12.2026 09:00:00","datetime_to":"08.12.2026 09:45:00","subject_id":10,"subject_name":"Алгебра","is_cancelled":true,"content_name":"Отменённый"},
+          {"number":2,"datetime_from":"09.12.2026 09:55:00","datetime_to":"09.12.2026 10:40:00","subject_id":10,"subject_name":"Алгебра","is_canceled":0}
+        ]
+        """
+        let lessons = try JSONDecoder().decode([HomeworkLessonDTO].self, from: Data(json.utf8))
+        XCTAssertFalse(lessons[0].isCancelled)
+        XCTAssertTrue(lessons[1].isCancelled)
+        XCTAssertFalse(lessons[2].isCancelled)
+
+        let timetableJSON = """
+        [
+          {"number":1,"datetime_from":"08.12.2026 09:00:00","datetime_to":"08.12.2026 09:45:00","subject_id":10,"subject_name":"Алгебра","cancelled":"1"},
+          {"number":2,"datetime_from":"08.12.2026 09:55:00","datetime_to":"08.12.2026 10:40:00","subject_id":20,"subject_name":"История"}
+        ]
+        """
+        let timetable = try JSONDecoder().decode([TimetableItem].self, from: Data(timetableJSON.utf8))
+        XCTAssertTrue(timetable[0].isCancelled)
+        XCTAssertFalse(timetable[1].isCancelled)
+
+        let mon = CalendarDay(year: 2026, month: 12, day: 7)
+        let tue = mon.addingDays(1)
+        let wed = mon.addingDays(2)
+
+        // Monday Algebra HW must skip cancelled Tuesday Algebra and transfer to Wednesday Algebra!
+        let calendar = DiaryCalendar(lessons: lessons, timetable: timetable, periods: [], range: mon...wed, educationId: 1, transfer: true)
+        XCTAssertEqual(calendar.schedule.slots(on: tue).map(\.subjectName), ["История"])
+        XCTAssertNil(calendar.plan[tue])
+        XCTAssertEqual(calendar.plan[wed]?.tasks.first?.text, "№ 10")
+
+        // LessonHistory must also omit cancelled lessons.
+        let history = LessonHistoryEntry.entries(from: lessons, for: StudiedSubject(id: 10, name: "Алгебра"), through: wed)
+        XCTAssertFalse(history.contains(where: { $0.topic == "Отменённый" }))
+    }
+
+    func testHigAuditorCoreFixesRomanPeriodsDerivativeWeightsClockTimeAndRublesGrouping() throws {
+        // 1) Roman period name ("II четверть") matches Arabic / abbreviated final mark ("2 четв." / "Итоговая за 2 четв.")
+        let q2Marks = [
+            MarkItemDTO(id: 1, subjectName: "Алгебра", date: "10.11.2026", estimateValueCode: "5"),
+            MarkItemDTO(id: 2, subjectName: "Алгебра", date: "15.11.2026", estimateValueCode: "5"),
+            MarkItemDTO(id: 3, subjectName: "Алгебра", date: "20.11.2026", estimateValueCode: "4"),
+            MarkItemDTO(id: 4, subjectName: "Алгебра", date: "25.11.2026", estimateValueCode: "4")
+        ] // avg 4.50 -> final 5 votes for 4.50 cutoff!
+        let arabicFinal = [
+            MarkItemDTO(id: 90, subjectName: "Алгебра", date: "25.12.2026", estimateValueCode: "5", estimateTypeCode: "24", estimateTypeName: "Итог за 2 четв.")
+        ]
+        let inferredRoman = try XCTUnwrap(GradeCalculator.inferCutoff(
+            periodMarksByPeriod: [("II четверть", q2Marks)],
+            finalMarks: arabicFinal,
+            useWeights: true,
+            weightConfig: .standard
+        ))
+        XCTAssertEqual(inferredRoman.cutoff, 0.50, accuracy: 0.001)
+
+        // 2) Derivative work names ("Итоговая контрольная работа", "Проверочная работа по теме") resolve custom tier weight via weightConfig
+        var customConfig = WorkWeightConfiguration.standard
+        customConfig.setWeight(2.0, for: .exam)
+        customConfig.setWeight(1.6, for: .quiz)
+        XCTAssertEqual(GradeCalculator.weight(for: "Итоговая контрольная работа", weightConfig: customConfig), 2.0, accuracy: 0.001)
+        XCTAssertEqual(GradeCalculator.weight(for: "Проверочная работа по теме", weightConfig: customConfig), 1.6, accuracy: 0.001)
+        let grouped = GradeCalculator.groupBySubject([
+            MarkItemDTO(id: 1, subjectName: "Физика", date: "10.12.2026", estimateValueCode: "5", estimateTypeName: "Итоговая контрольная работа"),
+            MarkItemDTO(id: 2, subjectName: "Физика", date: "12.12.2026", estimateValueCode: "4", estimateTypeName: "Работа на уроке")
+        ], weightConfig: customConfig)
+        XCTAssertEqual(grouped.first?.weightedAverage ?? 0, 14.0 / 3.0, accuracy: 1e-6)
+
+        // 3) Date-only sale string must NOT emit fake "00:00" clock time
+        let dateOnlySale = FoodSaleDTO(id: "d1", accountName: "Обеды", accountType: "1", dateCreation: "10.12.2026", productName: "Обед", quantity: "1", sum: "1250")
+        XCTAssertNil(dateOnlySale.clockTimeText)
+        let today = CalendarDay(year: 2026, month: 12, day: 11)
+        XCTAssertEqual(FoodSpending.relativeEventTime(for: "10.12.2026", today: today), "вчера")
+
+        // 4) formatRubles uses space thousands grouping separator and handles NaN/non-finite safely
+        XCTAssertEqual(FoodSpending.formatRubles(Decimal(1250)), "1 250 ₽")
+        XCTAssertEqual(FoodSpending.formatRubles(Decimal(string: "1250.50")!), "1 250,50 ₽")
+        XCTAssertEqual(FoodSpending.formatRubles(Decimal.nan), "0 ₽")
+    }
 }

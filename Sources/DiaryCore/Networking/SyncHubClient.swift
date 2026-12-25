@@ -967,11 +967,14 @@ public final class RoutedDiaryHTTPTransport: DiaryHTTPTransport, @unchecked Send
         self.serverSessionActive = false
     }
 
-    public func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let active: any DiaryHTTPTransport
+    private func activeTransport() -> any DiaryHTTPTransport {
         lock.lock()
-        active = proxyTransport ?? directTransport
-        lock.unlock()
+        defer { lock.unlock() }
+        return proxyTransport ?? directTransport
+    }
+
+    public func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let active = activeTransport()
         return try await active.perform(request)
     }
 }

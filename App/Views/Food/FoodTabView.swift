@@ -52,6 +52,13 @@ struct FoodTabView: View {
                                 Task { await vm.refreshFoodNow() }
                             }
                             .adaptiveGlassButton(prominent: true)
+                            if !vm.isSyncHubActive {
+                                Button("Настроить сервер (для VPN)") {
+                                    vm.haptics.trigger(.tap)
+                                    vm.openSyncHubSettings()
+                                }
+                                .adaptiveGlassButton()
+                            }
                         }
                         .padding(.vertical, 12)
                     } else {

@@ -101,6 +101,14 @@ public final class DiaryAPIClient: @unchecked Sendable {
         routedTransport?.isProxyEnabled ?? false
     }
 
+    public var isSyncHubCircuitOpen: Bool {
+        routedTransport?.isCircuitOpen ?? false
+    }
+
+    public func resetSyncHubCircuitBreaker() {
+        routedTransport?.resetCircuitBreaker()
+    }
+
     // MARK: - Auth
 
     public func fetchESIALoginURL() async throws -> URL {

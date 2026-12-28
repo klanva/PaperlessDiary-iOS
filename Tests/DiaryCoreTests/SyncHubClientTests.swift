@@ -374,4 +374,123 @@ final class SyncHubClientTests: XCTestCase {
         store.clear()
         XCTAssertNil(store.load())
     }
+
+    // MARK: - 5. Transport Modes & Adaptive Circuit Breaker (v2.7 VPN / No-VPN Hardening)
+
+    func testSyncHubConfigBackwardCompatibleTransportModeDecoding() throws {
+        // Legacy v2.6 JSON without `transportMode` must decode safely with `.auto`.
+        let legacyJSON = """
+        {"isEnabled":true,"baseURLString":"https://203.0.113.10","proxyInteractiveRequests":true}
+        """
+        let decoded = try JSONDecoder().decode(SyncHubConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.transportMode, .auto)
+        XCTAssertTrue(decoded.isConfigured(token: "tok"))
+
+        var directCfg = decoded
+        directCfg.transportMode = .directOnly
+        XCTAssertFalse(directCfg.isConfigured(token: "tok"))
+        XCTAssertEqual(SyncHubTransportMode.auto.title, "Авто")
+        XCTAssertEqual(SyncHubTransportMode.syncHubOnly.title, "Только через сервер")
+        XCTAssertEqual(SyncHubTransportMode.directOnly.title, "Только напрямую")
+    }
+
+    func testAutoModeCircuitBreakerOpensSkipsUnreachableHubAndResetsCleanly() async throws {
+        let hubURL = try XCTUnwrap(URL(string: "https://203.0.113.10"))
+        let breaker = SyncHubCircuitBreaker(cooldownSeconds: 120)
+
+        let unreachableHub = SyncHubMockTransport { _ in
+            throw URLError(.timedOut)
+        }
+        let client = SyncHubClient(transport: unreachableHub, circuitBreaker: breaker)
+
+        // 1) First fetch fails with transport timeout and opens circuit breaker.
+        do {
+            _ = try await client.fetchSnapshot(baseURL: hubURL, token: "tok", etag: nil, transportMode: .auto)
+            XCTFail("Expected transport error")
+        } catch let err as SyncHubError {
+            if case .transport = err { } else { XCTFail("Expected .transport, got \(err)") }
+        }
+        XCTAssertTrue(client.isCircuitOpen)
+        let attemptsAfterFirst = await unreachableHub.capturedRequests()
+        XCTAssertEqual(attemptsAfterFirst.count, 1)
+        XCTAssertEqual(attemptsAfterFirst[0].timeoutInterval, SyncHubClient.fastTimeoutSeconds, accuracy: 0.01)
+
+        // 2) Second fetch in .auto mode short-circuits immediately in 0ms without hitting network!
+        do {
+            _ = try await client.fetchSnapshot(baseURL: hubURL, token: "tok", etag: nil, transportMode: .auto)
+            XCTFail("Expected .circuitOpen")
+        } catch let err as SyncHubError {
+            XCTAssertEqual(err, .circuitOpen)
+        }
+        let attemptsAfterSecond = await unreachableHub.capturedRequests()
+        XCTAssertEqual(attemptsAfterSecond.count, 1)
+
+        // 3) Resetting breaker (e.g. on VPN/network path change) immediately re-enables attempts.
+        client.resetCircuitBreaker()
+        XCTAssertFalse(client.isCircuitOpen)
+        do {
+            _ = try await client.fetchSnapshot(baseURL: hubURL, token: "tok", etag: nil, transportMode: .auto)
+            XCTFail("Expected transport error after reset")
+        } catch { }
+        let attemptsAfterReset = await unreachableHub.capturedRequests()
+        XCTAssertEqual(attemptsAfterReset.count, 2)
+    }
+
+    func testSyncHubOnlyNeverFallsBackToDirectAndDirectOnlyBypassesProxy() async throws {
+        let hubURL = try XCTUnwrap(URL(string: "https://203.0.113.10"))
+        let sampleReq = URLRequest(url: URL(string: "https://dnevnik2.petersburgedu.ru/api/journal/estimate/table")!)
+
+        let deadHub = SyncHubMockTransport { _ in
+            throw URLError(.cannotConnectToHost)
+        }
+        let directSpy = SyncHubMockTransport { req in
+            guard let url = req.url else { throw DiaryAPIError.invalidURL("nil") }
+            return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+
+        // .syncHubOnly must surface hub error immediately without calling directTransport.
+        let strictProxy = SyncHubProxyTransport(
+            baseURL: hubURL,
+            token: "tok",
+            useServerSession: true,
+            transportMode: .syncHubOnly,
+            hubTransport: deadHub,
+            directTransport: directSpy
+        )
+        do {
+            _ = try await strictProxy.perform(sampleReq)
+            XCTFail("Expected SyncHubError.transport")
+        } catch let err as SyncHubError {
+            if case .transport = err { } else { XCTFail("Expected .transport, got \(err)") }
+        }
+        let directCallsStrict = await directSpy.capturedRequests()
+        XCTAssertEqual(directCallsStrict.count, 0)
+
+        // .auto mode with circuit breaker skips dead hub on 2nd request and goes straight to directTransport.
+        let sharedBreaker = SyncHubCircuitBreaker(cooldownSeconds: 120)
+        let router = RoutedDiaryHTTPTransport(directTransport: directSpy, hubTransport: deadHub, circuitBreaker: sharedBreaker)
+        router.configureSyncHub(
+            config: SyncHubConfig(isEnabled: true, baseURLString: hubURL.absoluteString, proxyInteractiveRequests: true, transportMode: .auto),
+            token: "tok"
+        )
+        _ = try await router.perform(sampleReq)
+        XCTAssertTrue(router.isCircuitOpen)
+        XCTAssertFalse(router.isProxyingWithServerSession)
+        _ = try await router.perform(sampleReq)
+        let hubCallsAuto = await deadHub.capturedRequests()
+        let directCallsAuto = await directSpy.capturedRequests()
+        XCTAssertEqual(hubCallsAuto.count, 2) // 1 from strictProxy + 1 from first router call (2nd router call skipped hub!)
+        XCTAssertEqual(directCallsAuto.count, 2)
+
+        // .directOnly disables proxy completely on router.
+        router.resetCircuitBreaker()
+        router.configureSyncHub(
+            config: SyncHubConfig(isEnabled: true, baseURLString: hubURL.absoluteString, proxyInteractiveRequests: true, transportMode: .directOnly),
+            token: "tok"
+        )
+        XCTAssertFalse(router.isProxyEnabled)
+        _ = try await router.perform(sampleReq)
+        let hubCallsAfterDirect = await deadHub.capturedRequests()
+        XCTAssertEqual(hubCallsAfterDirect.count, 2)
+    }
 }

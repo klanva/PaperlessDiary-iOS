@@ -98,21 +98,99 @@ public final class KeychainSecretStorage: SecretStringStorage, @unchecked Sendab
 }
 #endif
 
-// MARK: - Sync Hub Config & Errors
+// MARK: - Sync Hub Transport Mode, Circuit Breaker, Config & Errors
+
+public enum SyncHubTransportMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case syncHubOnly = "sync_hub_only"
+    case directOnly = "direct_only"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .auto: return "Авто"
+        case .syncHubOnly: return "Только через сервер"
+        case .directOnly: return "Только напрямую"
+        }
+    }
+}
+
+/// Thread-safe circuit breaker (synchronous NSLock methods only, Swift 6 async-safe).
+/// When the Sync Hub VPS is unreachable (e.g. mobile "white lists" without VPN), opens for `cooldownSeconds`
+/// so `.auto` mode skips the dead VPS in 0ms and falls back straight to `dnevnik2.petersburgedu.ru`.
+public final class SyncHubCircuitBreaker: @unchecked Sendable {
+    public static let defaultCooldownSeconds: TimeInterval = 120
+
+    private let lock = NSLock()
+    private let cooldownSeconds: TimeInterval
+    private var openUntil: Date?
+
+    public init(cooldownSeconds: TimeInterval = SyncHubCircuitBreaker.defaultCooldownSeconds) {
+        self.cooldownSeconds = max(1, cooldownSeconds)
+    }
+
+    public func isOpen(at now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let until = openUntil else { return false }
+        if now >= until {
+            openUntil = nil
+            return false
+        }
+        return true
+    }
+
+    public func recordFailure(at now: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        openUntil = now.addingTimeInterval(cooldownSeconds)
+    }
+
+    public func recordSuccess() {
+        lock.lock()
+        defer { lock.unlock() }
+        openUntil = nil
+    }
+
+    public func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        openUntil = nil
+    }
+}
 
 public struct SyncHubConfig: Codable, Equatable, Sendable {
     public var isEnabled: Bool
     public var baseURLString: String
     public var proxyInteractiveRequests: Bool
+    public var transportMode: SyncHubTransportMode
+
+    enum CodingKeys: String, CodingKey {
+        case isEnabled
+        case baseURLString
+        case proxyInteractiveRequests
+        case transportMode
+    }
 
     public init(
         isEnabled: Bool = false,
         baseURLString: String = "",
-        proxyInteractiveRequests: Bool = true
+        proxyInteractiveRequests: Bool = true,
+        transportMode: SyncHubTransportMode = .auto
     ) {
         self.isEnabled = isEnabled
         self.baseURLString = baseURLString
         self.proxyInteractiveRequests = proxyInteractiveRequests
+        self.transportMode = transportMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.isEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? false
+        self.baseURLString = (try? c.decodeIfPresent(String.self, forKey: .baseURLString)) ?? ""
+        self.proxyInteractiveRequests = (try? c.decodeIfPresent(Bool.self, forKey: .proxyInteractiveRequests)) ?? true
+        self.transportMode = (try? c.decodeIfPresent(SyncHubTransportMode.self, forKey: .transportMode)) ?? .auto
     }
 
     public var normalizedBaseURL: URL? {
@@ -120,7 +198,7 @@ public struct SyncHubConfig: Codable, Equatable, Sendable {
     }
 
     public func isConfigured(token: String?) -> Bool {
-        guard isEnabled, normalizedBaseURL != nil else { return false }
+        guard isEnabled, transportMode != .directOnly, normalizedBaseURL != nil else { return false }
         let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return !trimmed.isEmpty
     }
@@ -216,6 +294,7 @@ public enum SyncHubError: LocalizedError, Equatable, Sendable {
     case httpStatus(Int, String?)
     case decodingFailed(String)
     case transport(String)
+    case circuitOpen
 
     public var errorDescription: String? {
         switch self {
@@ -234,6 +313,8 @@ public enum SyncHubError: LocalizedError, Equatable, Sendable {
             return "Не удалось разобрать ответ сервера синхронизации: \(detail)"
         case .transport(let detail):
             return "Нет связи с сервером синхронизации: \(detail)"
+        case .circuitOpen:
+            return "Сервер синхронизации временно недоступен — используется прямое подключение."
         }
     }
 }
@@ -556,10 +637,17 @@ enum SyncHubDateParser {
 // MARK: - Sync Hub Client
 
 public final class SyncHubClient: @unchecked Sendable {
+    public static let fastTimeoutSeconds: TimeInterval = 5
+    public static let refreshTimeoutSeconds: TimeInterval = 12
+
     private let transport: any DiaryHTTPTransport
+    private let circuitBreaker: SyncHubCircuitBreaker
     private let decoder: JSONDecoder
 
-    public init(session: URLSession? = nil) {
+    public init(
+        session: URLSession? = nil,
+        circuitBreaker: SyncHubCircuitBreaker = SyncHubCircuitBreaker()
+    ) {
         let resolvedSession: URLSession
         if let session {
             resolvedSession = session
@@ -569,25 +657,49 @@ public final class SyncHubClient: @unchecked Sendable {
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
             cfg.urlCache = nil
             cfg.httpMaximumConnectionsPerHost = 6
-            cfg.timeoutIntervalForRequest = 15
-            cfg.timeoutIntervalForResource = 30
+            cfg.timeoutIntervalForRequest = Self.fastTimeoutSeconds
+            cfg.timeoutIntervalForResource = Self.refreshTimeoutSeconds
             resolvedSession = URLSession(configuration: cfg)
         }
         self.transport = URLSessionDiaryTransport(session: resolvedSession)
+        self.circuitBreaker = circuitBreaker
         self.decoder = JSONDecoder()
     }
 
-    public init(transport: any DiaryHTTPTransport) {
+    public init(
+        transport: any DiaryHTTPTransport,
+        circuitBreaker: SyncHubCircuitBreaker = SyncHubCircuitBreaker()
+    ) {
         self.transport = transport
+        self.circuitBreaker = circuitBreaker
         self.decoder = JSONDecoder()
     }
 
-    public func checkHealth(baseURL: URL, token: String) async throws -> (health: SyncHubHealth, latencyMs: Int) {
-        let req = try buildRequest(baseURL: baseURL, path: "v1/health", method: "GET", token: token)
+    public var isCircuitOpen: Bool {
+        circuitBreaker.isOpen()
+    }
+
+    public func resetCircuitBreaker() {
+        circuitBreaker.reset()
+    }
+
+    public func checkHealth(
+        baseURL: URL,
+        token: String,
+        transportMode: SyncHubTransportMode = .auto
+    ) async throws -> (health: SyncHubHealth, latencyMs: Int) {
+        let req = try buildRequest(
+            baseURL: baseURL,
+            path: "v1/health",
+            method: "GET",
+            token: token,
+            timeout: Self.fastTimeoutSeconds
+        )
         let started = Date()
-        let (data, http) = try await perform(req)
+        let (data, http) = try await perform(req, transportMode: transportMode, bypassCircuit: true)
         let latencyMs = max(0, Int((Date().timeIntervalSince(started) * 1000.0).rounded()))
         try validateHTTP(http, data: data)
+        circuitBreaker.recordSuccess()
         do {
             let health = try decoder.decode(SyncHubHealth.self, from: data)
             return (health, latencyMs)
@@ -596,19 +708,32 @@ public final class SyncHubClient: @unchecked Sendable {
         }
     }
 
-    public func fetchSnapshot(baseURL: URL, token: String, etag: String?) async throws -> SyncHubSnapshotFetchResult {
-        var req = try buildRequest(baseURL: baseURL, path: "v1/snapshot", method: "GET", token: token)
+    public func fetchSnapshot(
+        baseURL: URL,
+        token: String,
+        etag: String?,
+        transportMode: SyncHubTransportMode = .auto
+    ) async throws -> SyncHubSnapshotFetchResult {
+        var req = try buildRequest(
+            baseURL: baseURL,
+            path: "v1/snapshot",
+            method: "GET",
+            token: token,
+            timeout: Self.fastTimeoutSeconds
+        )
         if let etag, !etag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             req.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         let started = Date()
-        let (data, http) = try await perform(req)
+        let (data, http) = try await perform(req, transportMode: transportMode, bypassCircuit: false)
         let latencyMs = max(0, Int((Date().timeIntervalSince(started) * 1000.0).rounded()))
         let responseETag = http.value(forHTTPHeaderField: "ETag") ?? etag
         if http.statusCode == 304 {
+            circuitBreaker.recordSuccess()
             return .notModified(etag: responseETag)
         }
         try validateHTTP(http, data: data)
+        circuitBreaker.recordSuccess()
         do {
             let snapshot = try decoder.decode(SyncHubSnapshot.self, from: data)
             return .snapshot(snapshot, etag: responseETag, latencyMs: latencyMs)
@@ -617,12 +742,23 @@ public final class SyncHubClient: @unchecked Sendable {
         }
     }
 
-    public func triggerRefresh(baseURL: URL, token: String) async throws -> (snapshot: SyncHubSnapshot, etag: String?, latencyMs: Int) {
-        let req = try buildRequest(baseURL: baseURL, path: "v1/refresh", method: "POST", token: token)
+    public func triggerRefresh(
+        baseURL: URL,
+        token: String,
+        transportMode: SyncHubTransportMode = .auto
+    ) async throws -> (snapshot: SyncHubSnapshot, etag: String?, latencyMs: Int) {
+        let req = try buildRequest(
+            baseURL: baseURL,
+            path: "v1/refresh",
+            method: "POST",
+            token: token,
+            timeout: Self.refreshTimeoutSeconds
+        )
         let started = Date()
-        let (data, http) = try await perform(req)
+        let (data, http) = try await perform(req, transportMode: transportMode, bypassCircuit: true)
         let latencyMs = max(0, Int((Date().timeIntervalSince(started) * 1000.0).rounded()))
         try validateHTTP(http, data: data)
+        circuitBreaker.recordSuccess()
         let responseETag = http.value(forHTTPHeaderField: "ETag")
         do {
             let snapshot = try decoder.decode(SyncHubSnapshot.self, from: data)
@@ -632,17 +768,24 @@ public final class SyncHubClient: @unchecked Sendable {
         }
     }
 
-    public func fetchChanges(baseURL: URL, token: String, limit: Int = 200) async throws -> [GradeChangeEvent] {
+    public func fetchChanges(
+        baseURL: URL,
+        token: String,
+        limit: Int = 200,
+        transportMode: SyncHubTransportMode = .auto
+    ) async throws -> [GradeChangeEvent] {
         let clampedLimit = max(1, min(500, limit))
         let req = try buildRequest(
             baseURL: baseURL,
             path: "v1/changes",
             queryItems: [URLQueryItem(name: "limit", value: String(clampedLimit))],
             method: "GET",
-            token: token
+            token: token,
+            timeout: Self.fastTimeoutSeconds
         )
-        let (data, http) = try await perform(req)
+        let (data, http) = try await perform(req, transportMode: transportMode, bypassCircuit: false)
         try validateHTTP(http, data: data)
+        circuitBreaker.recordSuccess()
         do {
             let env = try decoder.decode(SyncHubChangesEnvelope.self, from: data)
             return env.gradeChanges.map { $0.toGradeChangeEvent() }
@@ -656,7 +799,8 @@ public final class SyncHubClient: @unchecked Sendable {
         path: String,
         queryItems: [URLQueryItem]? = nil,
         method: String,
-        token: String
+        token: String,
+        timeout: TimeInterval
     ) throws -> URLRequest {
         let cleanedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedToken.isEmpty else {
@@ -677,18 +821,39 @@ public final class SyncHubClient: @unchecked Sendable {
         var req = URLRequest(url: finalURL)
         req.httpMethod = method
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = timeout
         req.setValue("Bearer \(cleanedToken)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
         return req
     }
 
-    private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    private func perform(
+        _ request: URLRequest,
+        transportMode: SyncHubTransportMode,
+        bypassCircuit: Bool
+    ) async throws -> (Data, HTTPURLResponse) {
+        if transportMode == .directOnly {
+            throw SyncHubError.notConfigured
+        }
+        if transportMode == .auto, !bypassCircuit, circuitBreaker.isOpen() {
+            throw SyncHubError.circuitOpen
+        }
         do {
-            return try await transport.perform(request)
+            let (data, http) = try await transport.perform(request)
+            if http.statusCode >= 500, transportMode == .auto {
+                circuitBreaker.recordFailure()
+            }
+            return (data, http)
         } catch let err as SyncHubError {
+            if case .transport = err, transportMode == .auto {
+                circuitBreaker.recordFailure()
+            }
             throw err
         } catch {
+            if transportMode == .auto {
+                circuitBreaker.recordFailure()
+            }
             throw SyncHubError.transport(error.localizedDescription)
         }
     }
@@ -738,9 +903,12 @@ private struct SyncHubProxyResponsePayload: Decodable, Sendable {
     }
 }
 
-/// Forwards portal requests (`dnevnik2.petersburgedu.ru` / `esa.petersburgedu.ru`) through `POST <hub>/v1/proxy`
-/// with automatic fallback to `directTransport` on hub network/5xx errors (never swallowing 401).
+/// Forwards portal requests (`dnevnik2.petersburgedu.ru` / `esa.petersburgedu.ru`) through `POST <hub>/v1/proxy`.
+/// - In `.auto` mode: uses `SyncHubCircuitBreaker` (skips unreachable VPS in 0ms for 120s and falls back to `directTransport`).
+/// - In `.syncHubOnly` mode: NEVER falls back to direct `dnevnik2` (avoids 20s dead timeout under VPN); surfaces Sync Hub error immediately.
 public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendable {
+    public static let proxyTimeoutSeconds: TimeInterval = 12
+
     private static let allowedHosts: Set<String> = [
         "dnevnik2.petersburgedu.ru",
         "esa.petersburgedu.ru"
@@ -749,6 +917,8 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
     private let baseURL: URL
     private let token: String
     private let useServerSession: Bool
+    private let transportMode: SyncHubTransportMode
+    private let circuitBreaker: SyncHubCircuitBreaker
     private let hubTransport: any DiaryHTTPTransport
     private let directTransport: any DiaryHTTPTransport
 
@@ -756,12 +926,16 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
         baseURL: URL,
         token: String,
         useServerSession: Bool = true,
+        transportMode: SyncHubTransportMode = .auto,
+        circuitBreaker: SyncHubCircuitBreaker = SyncHubCircuitBreaker(),
         hubTransport: any DiaryHTTPTransport,
         directTransport: any DiaryHTTPTransport
     ) {
         self.baseURL = baseURL
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         self.useServerSession = useServerSession
+        self.transportMode = transportMode
+        self.circuitBreaker = circuitBreaker
         self.hubTransport = hubTransport
         self.directTransport = directTransport
     }
@@ -770,6 +944,8 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
         baseURL: URL,
         token: String,
         useServerSession: Bool = true,
+        transportMode: SyncHubTransportMode = .auto,
+        circuitBreaker: SyncHubCircuitBreaker = SyncHubCircuitBreaker(),
         hubSession: URLSession? = nil,
         directSession: URLSession? = nil
     ) {
@@ -782,8 +958,8 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
             cfg.urlCache = nil
             cfg.httpMaximumConnectionsPerHost = 6
-            cfg.timeoutIntervalForRequest = 20
-            cfg.timeoutIntervalForResource = 45
+            cfg.timeoutIntervalForRequest = Self.proxyTimeoutSeconds
+            cfg.timeoutIntervalForResource = 25
             resolvedHubSession = URLSession(configuration: cfg)
         }
         let resolvedDirectSession: URLSession
@@ -803,9 +979,19 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
             baseURL: baseURL,
             token: token,
             useServerSession: useServerSession,
+            transportMode: transportMode,
+            circuitBreaker: circuitBreaker,
             hubTransport: URLSessionDiaryTransport(session: resolvedHubSession),
             directTransport: URLSessionDiaryTransport(session: resolvedDirectSession)
         )
+    }
+
+    public var isCircuitOpen: Bool {
+        circuitBreaker.isOpen()
+    }
+
+    public func resetCircuitBreaker() {
+        circuitBreaker.reset()
     }
 
     public func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -813,6 +999,14 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
               let host = targetURL.host?.lowercased(),
               Self.allowedHosts.contains(host),
               !token.isEmpty else {
+            return try await directTransport.perform(request)
+        }
+
+        if transportMode == .directOnly {
+            return try await directTransport.perform(request)
+        }
+
+        if transportMode == .auto, circuitBreaker.isOpen() {
             return try await directTransport.perform(request)
         }
 
@@ -840,6 +1034,7 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
         var proxyReq = URLRequest(url: proxyEndpoint)
         proxyReq.httpMethod = "POST"
         proxyReq.cachePolicy = .reloadIgnoringLocalCacheData
+        proxyReq.timeoutInterval = Self.proxyTimeoutSeconds
         proxyReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         proxyReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
         proxyReq.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -851,6 +1046,10 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
         do {
             (hubData, hubHTTP) = try await hubTransport.perform(proxyReq)
         } catch {
+            if transportMode == .syncHubOnly {
+                throw SyncHubError.transport(error.localizedDescription)
+            }
+            circuitBreaker.recordFailure()
             return try await directTransport.perform(request)
         }
 
@@ -858,16 +1057,28 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
             throw SyncHubError.unauthorized
         }
         if hubHTTP.statusCode >= 500 || !(200...299).contains(hubHTTP.statusCode) {
+            if transportMode == .syncHubOnly {
+                let text = String(data: hubData, encoding: .utf8)
+                throw SyncHubError.httpStatus(hubHTTP.statusCode, text?.prefix(200).description)
+            }
+            circuitBreaker.recordFailure()
             return try await directTransport.perform(request)
         }
 
         guard let decoded = try? JSONDecoder().decode(SyncHubProxyResponsePayload.self, from: hubData) else {
+            if transportMode == .syncHubOnly {
+                throw SyncHubError.decodingFailed("v1/proxy")
+            }
+            circuitBreaker.recordFailure()
             return try await directTransport.perform(request)
         }
 
         let bodyData: Data
         if let b64 = decoded.bodyBase64, !b64.isEmpty {
             guard let raw = Data(base64Encoded: b64) else {
+                if transportMode == .syncHubOnly {
+                    throw SyncHubError.decodingFailed("v1/proxy body_base64")
+                }
                 return try await directTransport.perform(request)
             }
             bodyData = raw
@@ -882,8 +1093,12 @@ public final class SyncHubProxyTransport: DiaryHTTPTransport, @unchecked Sendabl
             httpVersion: "HTTP/1.1",
             headerFields: responseHeaders
         ) else {
+            if transportMode == .syncHubOnly {
+                throw SyncHubError.decodingFailed("v1/proxy HTTPURLResponse")
+            }
             return try await directTransport.perform(request)
         }
+        circuitBreaker.recordSuccess()
         return (bodyData, reconstructed)
     }
 }
@@ -893,18 +1108,25 @@ public final class RoutedDiaryHTTPTransport: DiaryHTTPTransport, @unchecked Send
     private let lock = NSLock()
     private let directTransport: any DiaryHTTPTransport
     private let hubTransport: any DiaryHTTPTransport
+    private let circuitBreaker: SyncHubCircuitBreaker
     private var proxyTransport: SyncHubProxyTransport?
     private var serverSessionActive: Bool = false
+    private var activeTransportMode: SyncHubTransportMode = .auto
 
     public init(
         directTransport: any DiaryHTTPTransport,
-        hubTransport: (any DiaryHTTPTransport)? = nil
+        hubTransport: (any DiaryHTTPTransport)? = nil,
+        circuitBreaker: SyncHubCircuitBreaker = SyncHubCircuitBreaker()
     ) {
         self.directTransport = directTransport
         self.hubTransport = hubTransport ?? directTransport
+        self.circuitBreaker = circuitBreaker
     }
 
-    public convenience init(session: URLSession? = nil) {
+    public convenience init(
+        session: URLSession? = nil,
+        circuitBreaker: SyncHubCircuitBreaker = SyncHubCircuitBreaker()
+    ) {
         let resolvedSession: URLSession
         if let session {
             resolvedSession = session
@@ -919,13 +1141,25 @@ public final class RoutedDiaryHTTPTransport: DiaryHTTPTransport, @unchecked Send
             resolvedSession = URLSession(configuration: cfg)
         }
         let base = URLSessionDiaryTransport(session: resolvedSession)
-        self.init(directTransport: base, hubTransport: base)
+        self.init(directTransport: base, hubTransport: base, circuitBreaker: circuitBreaker)
+    }
+
+    public var isCircuitOpen: Bool {
+        circuitBreaker.isOpen()
+    }
+
+    public func resetCircuitBreaker() {
+        circuitBreaker.reset()
     }
 
     public var isProxyingWithServerSession: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return proxyTransport != nil && serverSessionActive
+        guard proxyTransport != nil && serverSessionActive else { return false }
+        if activeTransportMode == .auto && circuitBreaker.isOpen() {
+            return false
+        }
+        return true
     }
 
     public var isProxyEnabled: Bool {
@@ -942,7 +1176,9 @@ public final class RoutedDiaryHTTPTransport: DiaryHTTPTransport, @unchecked Send
         lock.lock()
         defer { lock.unlock() }
         let cleanedToken = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.activeTransportMode = config.transportMode
         if config.isEnabled,
+           config.transportMode != .directOnly,
            config.proxyInteractiveRequests,
            let baseURL = config.normalizedBaseURL,
            !cleanedToken.isEmpty {
@@ -950,6 +1186,8 @@ public final class RoutedDiaryHTTPTransport: DiaryHTTPTransport, @unchecked Send
                 baseURL: baseURL,
                 token: cleanedToken,
                 useServerSession: useServerSession,
+                transportMode: config.transportMode,
+                circuitBreaker: circuitBreaker,
                 hubTransport: hubTransport,
                 directTransport: directTransport
             )
@@ -965,6 +1203,7 @@ public final class RoutedDiaryHTTPTransport: DiaryHTTPTransport, @unchecked Send
         defer { lock.unlock() }
         self.proxyTransport = nil
         self.serverSessionActive = false
+        self.activeTransportMode = .directOnly
     }
 
     private func activeTransport() -> any DiaryHTTPTransport {

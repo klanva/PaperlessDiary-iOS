@@ -345,6 +345,11 @@ struct MoreAndSettingsView: View {
                     if path != [.notifications] {
                         path = [.notifications]
                     }
+                } else if vm.openSyncHubOnSettingsAppear {
+                    vm.openSyncHubOnSettingsAppear = false
+                    if path != [.syncHub] {
+                        path = [.syncHub]
+                    }
                 }
             }
             .onChange(of: vm.openNotificationsOnSettingsAppear) { _, shouldOpen in
@@ -352,6 +357,14 @@ struct MoreAndSettingsView: View {
                     vm.openNotificationsOnSettingsAppear = false
                     if path != [.notifications] {
                         path = [.notifications]
+                    }
+                }
+            }
+            .onChange(of: vm.openSyncHubOnSettingsAppear) { _, shouldOpen in
+                if shouldOpen {
+                    vm.openSyncHubOnSettingsAppear = false
+                    if path != [.syncHub] {
+                        path = [.syncHub]
                     }
                 }
             }

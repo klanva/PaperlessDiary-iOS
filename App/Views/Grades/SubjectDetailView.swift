@@ -45,6 +45,12 @@ struct SubjectDetailView: View {
         vm.gradeChanges(forSubject: summary.subjectName, periodKey: vm.currentPeriodKey)
     }
 
+    private var finalSubjectRow: FinalReportRow? {
+        guard isFinalMode else { return nil }
+        let card = FinalReportCard.build(from: summary.marks, periods: vm.periods)
+        return card.rows.first
+    }
+
     private var currentAverage: Double? {
         summary.displayedAverage(useWeights: useWeights)
     }
@@ -77,27 +83,17 @@ struct SubjectDetailView: View {
         let accent = GradeColorPalette.color(for: displayedAvg, thresholds: thresholds)
 
         return List {
-            Section {
-                VStack(alignment: .leading, spacing: 14) {
-                    heroHeader(displayedAvg: displayedAvg, accent: accent, activePoint: isFinalMode ? nil : activePoint)
+            if isFinalMode {
+                finalGradesSections
+            } else {
+                Section {
+                    VStack(alignment: .leading, spacing: 14) {
+                        heroHeader(displayedAvg: displayedAvg, accent: accent, activePoint: activePoint)
 
-                    if !isFinalMode && trendPoints.count >= 2 {
-                        interactiveStocksChart(accent: accent, points: trendPoints, selected: activePoint)
-                    }
-
-                    if isFinalMode {
-                        if !vm.periods.isEmpty {
-                            Button {
-                                vm.openCurrentPeriodFromFinalGrades(subjectName: summary.subjectName)
-                            } label: {
-                                Text("Открыть текущую четверть")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 32)
-                            }
-                            .adaptiveGlassButton(prominent: true)
-                            .padding(.top, 2)
+                        if trendPoints.count >= 2 {
+                            interactiveStocksChart(accent: accent, points: trendPoints, selected: activePoint)
                         }
-                    } else {
+
                         Button {
                             vm.haptics.trigger(.tap)
                             showCalculator = true
@@ -110,110 +106,110 @@ struct SubjectDetailView: View {
                         .adaptiveZoomTransitionSource("calcSheet", in: sheetMorphNamespace)
                         .padding(.top, 2)
                     }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
-            }
 
-            // Section 2: Quick Action Plan to Reach Target Grade
-            if !isFinalMode, let avg = currentAverage, avg + 1e-6 < thresholds.minForFive, !summary.evaluatedMarks.isEmpty {
-                Section {
-                    quickTargetPlanCard(currentAvg: avg)
-                }
-            }
-
-            // Section 3: Apple Health Proportional Grade Breakdown
-            if !isFinalMode && summary.evaluatedMarks.count > 1 && gradeDistribution.filter({ $0.count > 0 }).count > 1 {
-                Section("Распределение оценок") {
-                    distributionCard
-                }
-            }
-
-            // Section 3.5: Grade Change & Removal History for this Subject
-            if !isFinalMode && !subjectChanges.isEmpty {
-                Section("История изменений") {
-                    ForEach(Array(subjectChanges.prefix(3))) { event in
-                        GradeChangeEventRow(
-                            event: event,
-                            thresholds: thresholds,
-                            highlightMarks: vm.preferences.highlightMarks,
-                            showSubject: false,
-                            showDateInTimestamp: true,
-                            referenceToday: vm.today
-                        )
+                // Section 2: Quick Action Plan to Reach Target Grade
+                if let avg = currentAverage, avg + 1e-6 < thresholds.minForFive, !summary.evaluatedMarks.isEmpty {
+                    Section {
+                        quickTargetPlanCard(currentAvg: avg)
                     }
-                    if subjectChanges.count > 3 {
-                        Button {
-                            vm.haptics.trigger(.tap)
-                            showAllSubjectChanges = true
-                        } label: {
-                            HStack {
-                                Text("Показать все изменения (\(subjectChanges.count))")
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(.tertiary)
-                            }
+                }
+
+                // Section 3: Apple Health Proportional Grade Breakdown
+                if summary.evaluatedMarks.count > 1 && gradeDistribution.filter({ $0.count > 0 }).count > 1 {
+                    Section("Распределение оценок") {
+                        distributionCard
+                    }
+                }
+
+                // Section 3.5: Grade Change & Removal History for this Subject
+                if !subjectChanges.isEmpty {
+                    Section("История изменений") {
+                        ForEach(Array(subjectChanges.prefix(3))) { event in
+                            GradeChangeEventRow(
+                                event: event,
+                                thresholds: thresholds,
+                                highlightMarks: vm.preferences.highlightMarks,
+                                showSubject: false,
+                                showDateInTimestamp: true,
+                                referenceToday: vm.today
+                            )
                         }
-                    }
-                }
-            }
-
-            // Section 4: Chronological Marks History
-            Section(isFinalMode ? "Итоговые оценки (\(summary.evaluatedMarks.count))" : "Оценки (\(summary.evaluatedMarks.count))") {
-                if summary.evaluatedMarks.isEmpty {
-                    Text("Оценок по предмету пока нет")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(summary.evaluatedMarks) { item in
-                        let focused = focusedMarkID != nil && item.sourceID == focusedMarkID
-                        HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(item.workTypeName)
+                        if subjectChanges.count > 3 {
+                            Button {
+                                vm.haptics.trigger(.tap)
+                                showAllSubjectChanges = true
+                            } label: {
+                                HStack {
+                                    Text("Показать все изменения (\(subjectChanges.count))")
                                         .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
-
-                                    if !isFinalMode && useWeights {
-                                        let isElevated = item.weight > 1.001
-                                        Text("×\(GradeCalculator.formatCoefficient(item.weight, alwaysShowDecimal: true))")
-                                            .font(.caption2.monospacedDigit().weight(isElevated ? .bold : .medium))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(
-                                                (isElevated ? Color.accentColor : Color.secondary).opacity(isElevated ? 0.12 : 0.10),
-                                                in: Capsule()
-                                            )
-                                            .foregroundStyle(isElevated ? Color.accentColor : Color.secondary)
-                                            .fixedSize()
-                                    }
-                                }
-
-                                HStack(spacing: 6) {
-                                    Text(shortRuDate(item.dateText))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-
-                                    if !item.comment.isEmpty {
-                                        Text("· \(item.comment)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
-                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.tertiary)
                                 }
                             }
-
-                            Spacer(minLength: 8)
-
-                            GradeBadgePill(valueText: "\(item.numericValue)", highlight: vm.preferences.highlightMarks)
                         }
-                        .padding(.vertical, 2)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(focused ? .isSelected : [])
-                        .accessibilityIdentifier(focused ? "grade.focused" : "grade.work.\(item.id)")
-                        .listRowBackground(focused ? Color.accentColor.opacity(0.13) : Color(.secondarySystemGroupedBackground))
-                        .id(item.id)
+                    }
+                }
+
+                // Section 4: Chronological Marks History
+                Section("Оценки (\(summary.evaluatedMarks.count))") {
+                    if summary.evaluatedMarks.isEmpty {
+                        Text("Оценок по предмету пока нет")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(summary.evaluatedMarks) { item in
+                            let focused = focusedMarkID != nil && item.sourceID == focusedMarkID
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(item.workTypeName)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
+
+                                        if useWeights {
+                                            let isElevated = item.weight > 1.001
+                                            Text("×\(GradeCalculator.formatCoefficient(item.weight, alwaysShowDecimal: true))")
+                                                .font(.caption2.monospacedDigit().weight(isElevated ? .bold : .medium))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    (isElevated ? Color.accentColor : Color.secondary).opacity(isElevated ? 0.12 : 0.10),
+                                                    in: Capsule()
+                                                )
+                                                .foregroundStyle(isElevated ? Color.accentColor : Color.secondary)
+                                                .fixedSize()
+                                        }
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        Text(shortRuDate(item.dateText))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+
+                                        if !item.comment.isEmpty {
+                                            Text("· \(item.comment)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(focused || typeSize.isAccessibilitySize ? nil : 2)
+                                        }
+                                    }
+                                }
+
+                                Spacer(minLength: 8)
+
+                                GradeBadgePill(valueText: "\(item.numericValue)", highlight: vm.preferences.highlightMarks)
+                            }
+                            .padding(.vertical, 2)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(focused ? .isSelected : [])
+                            .accessibilityIdentifier(focused ? "grade.focused" : "grade.work.\(item.id)")
+                            .listRowBackground(focused ? Color.accentColor.opacity(0.13) : Color(.secondarySystemGroupedBackground))
+                            .id(item.id)
+                        }
                     }
                 }
             }
@@ -249,6 +245,91 @@ struct SubjectDetailView: View {
         .sheet(isPresented: $showAllSubjectChanges) {
             GradeChangesView(vm: vm, initialSubjectFilter: summary.subjectName)
                 .adaptiveSheetChrome(detents: [.large])
+        }
+    }
+
+    // MARK: - Clean Final Report Sections (Zero charts, zero blended average)
+
+    @ViewBuilder
+    private var finalGradesSections: some View {
+        let row = finalSubjectRow
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    if typeSize < .xxLarge {
+                        SubjectIconBadge(subjectName: summary.subjectName, size: 42)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(summary.subjectName)
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Итоговые оценки по периодам")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if let delta = row?.trendDelta, delta != 0 {
+                        let up = delta > 0
+                        let color: Color = up ? GradeColorPalette.color(forGrade: 5) : .red
+                        Label(up ? "Выросла на +\(delta)" : "Снизилась на \(delta)", systemImage: up ? "arrow.up.right" : "arrow.down.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(color)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(color.opacity(0.13), in: Capsule())
+                            .fixedSize()
+                    }
+                }
+
+                if !vm.periods.isEmpty {
+                    Button {
+                        vm.openCurrentPeriodFromFinalGrades(subjectName: summary.subjectName)
+                    } label: {
+                        Text("Открыть текущую четверть")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .adaptiveGlassButton(prominent: true)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+
+        Section("По четвертям и периодам") {
+            if let cells = row?.orderedCells, !cells.isEmpty {
+                ForEach(cells, id: \.column) { cell in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(cell.column.fullTitle)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                            if !cell.mark.date.isEmpty {
+                                Text(shortRuDate(cell.mark.date))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        GradeBadgePill(valueText: cell.displayText, highlight: vm.preferences.highlightMarks)
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                }
+            } else if !summary.evaluatedMarks.isEmpty {
+                ForEach(summary.evaluatedMarks) { item in
+                    HStack(spacing: 12) {
+                        Text(item.workTypeName)
+                            .font(.body.weight(.medium))
+                        Spacer(minLength: 8)
+                        GradeBadgePill(valueText: "\(item.numericValue)", highlight: vm.preferences.highlightMarks)
+                    }
+                    .padding(.vertical, 2)
+                }
+            } else {
+                Text("Итоговых оценок пока нет")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

@@ -18,12 +18,16 @@ struct GradesTabView: View {
 
     @State private var calculatorSubject: SubjectGradesSummary?
     @State private var showGradeChanges = false
+    @State private var reportCardShareItem: ReportCardImageShareItem?
     @State private var searchText = ""
     @State private var sortOrder: GradesSortOrder = .alphabetical
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var thresholds: GradeThresholds { vm.preferences.gradeThresholds }
     private var isFinalMode: Bool { vm.selectedGradeMode == .finalGrades }
+    private var finalReportCard: FinalReportCard {
+        isFinalMode ? FinalReportCard.build(from: vm.marks, periods: vm.periods) : FinalReportCard(columns: [], rows: [], activeSummaryColumn: nil, activeSummary: nil)
+    }
 
     private var sortedSubjects: [SubjectGradesSummary] {
         let useW = vm.preferences.isUsedWeight
@@ -112,7 +116,17 @@ struct GradesTabView: View {
         .navigationBarTitleDisplayMode(embedInNavigationStack ? .large : .inline)
         .searchable(text: $searchText, prompt: "Поиск предмета")
         .toolbar {
-            if !vm.gradeChangeJournal.isEmpty {
+            if isFinalMode && !finalReportCard.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        vm.haptics.trigger(.tap)
+                        shareReportCard(selectedColumn: finalReportCard.activeSummaryColumn)
+                    } label: {
+                        Label("Поделиться табелем", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("grades.shareReportToolbar")
+                }
+            } else if !vm.gradeChangeJournal.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     let hasRemoved = vm.gradeChangeJournal.events.contains { $0.kind == .removed }
                     Button {
@@ -191,6 +205,16 @@ struct GradesTabView: View {
             }
             .adaptiveSheetChrome(detents: [.large])
         }
+#if canImport(UIKit)
+        .sheet(item: $reportCardShareItem, onDismiss: {
+            if let old = reportCardShareItem {
+                try? FileManager.default.removeItem(at: old.fileURL)
+            }
+        }) { item in
+            ActivityShareSheet(items: [item.fileURL])
+                .ignoresSafeArea()
+        }
+#endif
         .alert(
             "Уточнить порог оценок?",
             isPresented: Binding(
@@ -272,20 +296,51 @@ struct GradesTabView: View {
         }
     }
 
+    private func shareReportCard(selectedColumn: FinalPeriodColumn?) {
+        let card = finalReportCard
+        guard !card.isEmpty else { return }
+        if let item = FinalReportCardRenderer.renderPNGFile(
+            card: card,
+            selectedColumn: selectedColumn,
+            studentName: vm.selectedStudent?.shortName,
+            groupName: vm.selectedStudent?.groupName,
+            highlightMarks: vm.preferences.highlightMarks
+        ) {
+            reportCardShareItem = item
+        }
+    }
+
     // MARK: - Apple Health + Stocks List
 
     private var gradesList: some View {
         let subjects = filteredSubjects
+        let reportCard = finalReportCard
         return Group {
-            if vm.isLoadingMarks && vm.subjectGrades.isEmpty {
+            if vm.isLoadingMarks && vm.subjectGrades.isEmpty && reportCard.isEmpty {
                 ProgressView("Загрузка оценок…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = vm.marksError, vm.subjectGrades.isEmpty {
+            } else if let error = vm.marksError, vm.subjectGrades.isEmpty && reportCard.isEmpty {
                 ContentUnavailableView {
                     Label("Оценки недоступны", systemImage: "wifi.exclamationmark")
                 } description: { Text(error) } actions: {
-                    Button("Повторить") { Task { await vm.refreshAll() } }.adaptiveGlassButton()
+                    Button("Повторить") { Task { await vm.refreshAll() } }.adaptiveGlassButton(prominent: true)
+                    if !vm.isSyncHubActive {
+                        Button("Настроить сервер (для VPN)") {
+                            vm.haptics.trigger(.tap)
+                            vm.openSyncHubSettings()
+                        }
+                        .adaptiveGlassButton()
+                    }
                 }
+            } else if isFinalMode && !reportCard.isEmpty {
+                FinalGradesReportView(
+                    vm: vm,
+                    card: reportCard,
+                    searchText: searchText,
+                    onShare: { column in
+                        shareReportCard(selectedColumn: column)
+                    }
+                )
             } else if !searchText.isEmpty && subjects.isEmpty {
                 ContentUnavailableView.search(text: searchText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

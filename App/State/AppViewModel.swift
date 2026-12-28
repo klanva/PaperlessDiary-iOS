@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import DiaryCore
+#if canImport(Network)
+import Network
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -51,9 +54,14 @@ public final class AppViewModel {
     public let liveActivity = LessonLiveActivityController()
     public let biometricLock = BiometricLockManager()
     public let notifications = DiaryNotificationManager()
+    @ObservationIgnored private let syncHubCircuitBreaker: SyncHubCircuitBreaker
     @ObservationIgnored private let syncHubTokenStorage: any SecretStringStorage
     @ObservationIgnored private let cache: LocalCacheStore
     @ObservationIgnored private let scopeGuard = StudentScopeGuard()
+#if canImport(Network)
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var lastNetworkSignature: String?
+#endif
 
     // Auth & Root Navigation
     public var isAuthenticated = false
@@ -63,6 +71,7 @@ public final class AppViewModel {
     public var diaryViewMode: DiaryViewMode = .day
     public var showSettingsSheet = false
     public var openNotificationsOnSettingsAppear = false
+    public var openSyncHubOnSettingsAppear = false
     public var globalBannerError: String?
     public var isRefreshingAll = false
     public var presentedTab: DiaryTabID?
@@ -341,8 +350,27 @@ public final class AppViewModel {
         preferences.syncHub.isConfigured(token: syncHubTokenStorage.load())
     }
 
+    public var isSyncHubCircuitOpen: Bool {
+        syncHubClient.isCircuitOpen || api.isSyncHubCircuitOpen
+    }
+
+    public func resetSyncHubCircuitBreakers() {
+        syncHubClient.resetCircuitBreaker()
+        api.resetSyncHubCircuitBreaker()
+    }
+
+    public func openSyncHubSettings() {
+        showGatewayHistory = false
+        openNotificationsOnSettingsAppear = false
+        openSyncHubOnSettingsAppear = true
+        showSettingsSheet = true
+    }
+
     public var syncHubStatusLabel: String {
         guard isSyncHubActive else {
+            if preferences.syncHub.transportMode == .directOnly && preferences.syncHub.isEnabled {
+                return "Напрямую"
+            }
             return preferences.syncHub.isEnabled ? "Настроить" : "Выкл"
         }
         if let ms = lastSyncHubLatencyMs {
@@ -359,6 +387,7 @@ public final class AppViewModel {
     public func reconfigureSyncHubProxy() {
         let token = syncHubTokenValue()
         hasSyncHubToken = (token != nil)
+        resetSyncHubCircuitBreakers()
         api.configureSyncHubProxy(config: preferences.syncHub, token: token, useServerSession: true)
     }
 
@@ -406,8 +435,10 @@ public final class AppViewModel {
             lastSyncHubError = SyncHubError.notConfigured.localizedDescription
             return .failure(.notConfigured)
         }
+        resetSyncHubCircuitBreakers()
+        let mode: SyncHubTransportMode = preferences.syncHub.transportMode == .directOnly ? .auto : preferences.syncHub.transportMode
         do {
-            let res = try await syncHubClient.checkHealth(baseURL: baseURL, token: token)
+            let res = try await syncHubClient.checkHealth(baseURL: baseURL, token: token, transportMode: mode)
             lastSyncHubHealth = res.health
             lastSyncHubLatencyMs = res.latencyMs
             lastSyncHubError = res.health.lastError
@@ -430,8 +461,10 @@ public final class AppViewModel {
               let token = syncHubTokenValue() else {
             return .failure(.notConfigured)
         }
+        resetSyncHubCircuitBreakers()
+        let mode: SyncHubTransportMode = preferences.syncHub.transportMode == .directOnly ? .auto : preferences.syncHub.transportMode
         do {
-            let res = try await syncHubClient.triggerRefresh(baseURL: baseURL, token: token)
+            let res = try await syncHubClient.triggerRefresh(baseURL: baseURL, token: token, transportMode: mode)
             lastSyncHubETag = res.etag
             lastSyncHubLatencyMs = res.latencyMs
             lastSyncHubError = nil
@@ -498,9 +531,12 @@ public final class AppViewModel {
         let storage = InMemoryTokenStorage()
 #endif
         let tm = SessionTokenManager(storage: storage)
+        let sharedBreaker = SyncHubCircuitBreaker()
+        let routedTransport = RoutedDiaryHTTPTransport(circuitBreaker: sharedBreaker)
         self.tokenManager = tm
-        self.api = DiaryAPIClient(tokenManager: tm)
-        self.syncHubClient = SyncHubClient()
+        self.syncHubCircuitBreaker = sharedBreaker
+        self.api = DiaryAPIClient(tokenManager: tm, transport: routedTransport)
+        self.syncHubClient = SyncHubClient(circuitBreaker: sharedBreaker)
         self.syncHubTokenStorage = hubSecretStorage
         self.cache = LocalCacheStore()
         let horizon = prefs.diaryHorizonDays
@@ -509,6 +545,32 @@ public final class AppViewModel {
         self.reconfigureSyncHubProxy()
         // Set the notification delegate at application creation, before SwiftUI mounts the first window.
         notifications.configure { [weak self] url in self?.handleDeepLink(url) }
+        startNetworkPathMonitoring()
+    }
+
+    private func startNetworkPathMonitoring() {
+#if canImport(Network)
+#if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { return }
+#endif
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let interfaces = path.availableInterfaces
+                .map { "\($0.name):\($0.type)" }
+                .sorted()
+                .joined(separator: ",")
+            let signature = "\(path.status)|\(path.isExpensive)|\(path.isConstrained)|\(interfaces)"
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let prev = self.lastNetworkSignature, prev != signature {
+                    self.resetSyncHubCircuitBreakers()
+                }
+                self.lastNetworkSignature = signature
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.andrewbpc.paperlessdiary.netpath", qos: .utility))
+        self.pathMonitor = monitor
+#endif
     }
 
     public func bootstrap() async {
@@ -618,6 +680,7 @@ public final class AppViewModel {
         selectedStudent = nil
         showSettingsSheet = false
         openNotificationsOnSettingsAppear = false
+        openSyncHubOnSettingsAppear = false
         presentedTab = nil
         deferredRoute = nil
         activeTab = .diary
@@ -648,6 +711,7 @@ public final class AppViewModel {
         presentedTab = nil
         showSettingsSheet = false
         openNotificationsOnSettingsAppear = false
+        openSyncHubOnSettingsAppear = false
         projectionID = UUID()
         marksID = UUID()
         foodID = UUID()
@@ -720,9 +784,13 @@ public final class AppViewModel {
         defer { if refreshID == request { isRefreshingAll = false } }
 
         // Fast path: Sync Hub v3 (<150ms cached snapshot / 304 Not Modified, or single-round-trip forced refresh).
+        if forceNetwork {
+            resetSyncHubCircuitBreakers()
+        }
         if isSyncHubActive,
            let baseURL = preferences.syncHub.normalizedBaseURL,
            let token = syncHubTokenValue() {
+            let mode = preferences.syncHub.transportMode
             let handled = await refreshViaSyncHub(baseURL: baseURL, token: token, force: forceNetwork, request: request)
             if handled {
                 guard refreshID == request, !Task.isCancelled else { return }
@@ -731,6 +799,13 @@ public final class AppViewModel {
                     if forceNetwork {
                         haptics.trigger(.refreshSnap)
                     }
+                }
+                return
+            }
+            if mode == .syncHubOnly {
+                guard refreshID == request, !Task.isCancelled else { return }
+                if globalBannerError == nil {
+                    globalBannerError = lastSyncHubError ?? "Нет связи с сервером синхронизации."
                 }
                 return
             }
@@ -852,8 +927,14 @@ public final class AppViewModel {
         if isSyncHubActive,
            let baseURL = preferences.syncHub.normalizedBaseURL,
            let token = syncHubTokenValue() {
+            let mode = preferences.syncHub.transportMode
             do {
-                let result = try await syncHubClient.fetchSnapshot(baseURL: baseURL, token: token, etag: lastSyncHubETag)
+                let result = try await syncHubClient.fetchSnapshot(
+                    baseURL: baseURL,
+                    token: token,
+                    etag: lastSyncHubETag,
+                    transportMode: mode
+                )
                 guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
                 switch result {
                 case .notModified(let etag):
@@ -871,8 +952,10 @@ public final class AppViewModel {
                 }
             } catch SyncHubError.unauthorized {
                 lastSyncHubError = SyncHubError.unauthorized.localizedDescription
+                if mode == .syncHubOnly { return }
             } catch {
                 lastSyncHubError = error.localizedDescription
+                if mode == .syncHubOnly { return }
             }
         }
 
@@ -880,17 +963,23 @@ public final class AppViewModel {
     }
 
     private func refreshViaSyncHub(baseURL: URL, token: String, force: Bool, request: UUID) async -> Bool {
+        let mode = preferences.syncHub.transportMode
         do {
             let snapshot: SyncHubSnapshot?
             let etag: String?
             let latencyMs: Int?
             if force {
-                let res = try await syncHubClient.triggerRefresh(baseURL: baseURL, token: token)
+                let res = try await syncHubClient.triggerRefresh(baseURL: baseURL, token: token, transportMode: mode)
                 snapshot = res.snapshot
                 etag = res.etag
                 latencyMs = res.latencyMs
             } else {
-                let res = try await syncHubClient.fetchSnapshot(baseURL: baseURL, token: token, etag: lastSyncHubETag)
+                let res = try await syncHubClient.fetchSnapshot(
+                    baseURL: baseURL,
+                    token: token,
+                    etag: lastSyncHubETag,
+                    transportMode: mode
+                )
                 switch res {
                 case .notModified(let newTag):
                     if let newTag { lastSyncHubETag = newTag }
@@ -898,7 +987,12 @@ public final class AppViewModel {
                     if selectedStudent != nil {
                         return true
                     }
-                    let forced = try await syncHubClient.fetchSnapshot(baseURL: baseURL, token: token, etag: nil)
+                    let forced = try await syncHubClient.fetchSnapshot(
+                        baseURL: baseURL,
+                        token: token,
+                        etag: nil,
+                        transportMode: mode
+                    )
                     if case .snapshot(let snap, let tag, let ms) = forced {
                         snapshot = snap
                         etag = tag
@@ -936,6 +1030,53 @@ public final class AppViewModel {
         }
     }
 
+    private func backfillRegIdIfNeeded(from snap: SyncHubSnapshot) async {
+        let incomingRegId = snap.regId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !incomingRegId.isEmpty else { return }
+        var updatedStudents = students
+        var changed = false
+
+        if let cur = selectedStudent,
+           (snap.educationId == 0 || cur.educationId == snap.educationId),
+           cur.regId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let patched = StudentProfile(
+                educationId: cur.educationId,
+                groupId: cur.groupId > 0 ? cur.groupId : snap.groupId,
+                groupName: cur.groupName,
+                institutionName: cur.institutionName,
+                firstName: cur.firstName,
+                surname: cur.surname,
+                middleName: cur.middleName,
+                regId: incomingRegId
+            )
+            selectedStudent = patched
+            if let idx = updatedStudents.firstIndex(where: { $0.educationId == patched.educationId }) {
+                updatedStudents[idx] = patched
+            }
+            changed = true
+        } else if snap.educationId > 0,
+                  let idx = updatedStudents.firstIndex(where: { $0.educationId == snap.educationId }),
+                  updatedStudents[idx].regId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cur = updatedStudents[idx]
+            updatedStudents[idx] = StudentProfile(
+                educationId: cur.educationId,
+                groupId: cur.groupId > 0 ? cur.groupId : snap.groupId,
+                groupName: cur.groupName,
+                institutionName: cur.institutionName,
+                firstName: cur.firstName,
+                surname: cur.surname,
+                middleName: cur.middleName,
+                regId: incomingRegId
+            )
+            changed = true
+        }
+
+        if changed {
+            students = updatedStudents
+            await cache.saveStudents(updatedStudents)
+        }
+    }
+
     private func hydrateFromSyncHubSnapshot(_ snap: SyncHubSnapshot, allowSynthesizedProfile: Bool) async {
         // Resolve student profile: prefer existing/cached or proxied `fetchStudents()`, with graceful fallback from snapshot IDs.
         if selectedStudent == nil || students.isEmpty {
@@ -944,6 +1085,7 @@ public final class AppViewModel {
                 students = fetched
             }
         }
+        await backfillRegIdIfNeeded(from: snap)
         let targetProfile: StudentProfile?
         if let existing = selectedStudent, (snap.educationId == 0 || existing.educationId == snap.educationId) {
             targetProfile = existing
@@ -972,12 +1114,16 @@ public final class AppViewModel {
         if selectedStudent?.educationId != profile.educationId {
             await activateStudent(profile, fetchRemote: false)
         }
+        await backfillRegIdIfNeeded(from: snap)
+        let resolvedProfile = selectedStudent ?? profile
         let ticket = scopeGuard.epoch
-        await applySyncHubSnapshot(snap, for: profile, ticket: ticket)
+        await applySyncHubSnapshot(snap, for: resolvedProfile, ticket: ticket)
     }
 
     private func applySyncHubSnapshot(_ snap: SyncHubSnapshot, for profile: StudentProfile, ticket: UInt64) async {
         let id = profile.educationId
+        guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
+        await backfillRegIdIfNeeded(from: snap)
         guard scopeGuard.isCurrent(educationId: id, ticketEpoch: ticket), !Task.isCancelled else { return }
 
         diaryError = nil
@@ -1908,7 +2054,11 @@ public final class AppViewModel {
 
     public func selectGradeMode(_ mode: GradesSelectionMode) async {
 #if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil { selectedGradeMode = mode; return }
+        if ProcessInfo.processInfo.environment["DIARY_PREVIEW"] != nil {
+            selectedGradeMode = mode
+            applyPreviewMarks(for: mode)
+            return
+        }
 #endif
         guard let profile = selectedStudent else { return }
         if selectedGradeMode != mode { haptics.trigger(.navigation) }
@@ -1953,6 +2103,48 @@ public final class AppViewModel {
         }
 
         guard request == marksID else { return }
+        if isFinal && isSyncHubActive,
+           let baseURL = preferences.syncHub.normalizedBaseURL,
+           let token = syncHubTokenValue() {
+            let mode = preferences.syncHub.transportMode
+            do {
+                let res = try await syncHubClient.fetchSnapshot(
+                    baseURL: baseURL,
+                    token: token,
+                    etag: nil,
+                    transportMode: mode
+                )
+                guard request == marksID, !Task.isCancelled else { return }
+                if case .snapshot(let snap, let etag, let latencyMs) = res,
+                   (snap.educationId == 0 || snap.educationId == profile.educationId),
+                   !snap.finalGrades.isEmpty {
+                    lastSyncHubETag = etag
+                    lastSyncHubLatencyMs = latencyMs
+                    lastSyncHubError = nil
+                    let weightConfig = preferences.workWeights
+                    let grouped = await Task.detached(priority: .userInitiated) {
+                        GradeCalculator.groupBySubject(snap.finalGrades, excludePeriodSummaries: false, weightConfig: weightConfig)
+                    }.value
+                    guard request == marksID, !Task.isCancelled else { return }
+                    marks = snap.finalGrades
+                    subjectGrades = grouped
+                    await cache.saveMarks(snap.finalGrades, educationId: profile.educationId, periodKey: "final")
+                    return
+                }
+            } catch SyncHubError.unauthorized {
+                lastSyncHubError = SyncHubError.unauthorized.localizedDescription
+                if mode == .syncHubOnly {
+                    marksError = SyncHubError.unauthorized.localizedDescription
+                    return
+                }
+            } catch {
+                lastSyncHubError = error.localizedDescription
+                if mode == .syncHubOnly {
+                    marksError = error.localizedDescription
+                    return
+                }
+            }
+        }
         do {
             let fetched: [MarkItemDTO]
             switch mode {
@@ -2114,6 +2306,49 @@ public final class AppViewModel {
     public func refreshFoodNow() async {
         guard let profile = selectedStudent else { return }
         guard !isLoadingFood, !isTransferring else { return }
+        if isSyncHubActive,
+           let baseURL = preferences.syncHub.normalizedBaseURL,
+           let token = syncHubTokenValue() {
+            let ticket = scopeGuard.epoch
+            let request = UUID()
+            foodID = request
+            isLoadingFood = true
+            foodError = nil
+            resetSyncHubCircuitBreakers()
+            let mode = preferences.syncHub.transportMode
+            do {
+                let res = try await syncHubClient.triggerRefresh(baseURL: baseURL, token: token, transportMode: mode)
+                guard request == foodID, scopeGuard.isCurrent(educationId: profile.educationId, ticketEpoch: ticket), !Task.isCancelled else {
+                    if request == foodID { isLoadingFood = false }
+                    return
+                }
+                if res.snapshot.educationId == 0 || res.snapshot.educationId == profile.educationId {
+                    lastSyncHubETag = res.etag
+                    lastSyncHubLatencyMs = res.latencyMs
+                    lastSyncHubError = nil
+                    isLoadingFood = false
+                    await applySyncHubSnapshot(res.snapshot, for: profile, ticket: ticket)
+                    lastRefresh = Date()
+                    haptics.trigger(.refreshSnap)
+                    return
+                }
+            } catch SyncHubError.unauthorized {
+                if request == foodID { isLoadingFood = false }
+                lastSyncHubError = SyncHubError.unauthorized.localizedDescription
+                if mode == .syncHubOnly {
+                    foodError = SyncHubError.unauthorized.localizedDescription
+                    return
+                }
+            } catch {
+                if request == foodID { isLoadingFood = false }
+                lastSyncHubError = error.localizedDescription
+                if mode == .syncHubOnly {
+                    foodError = error.localizedDescription
+                    return
+                }
+            }
+            if request == foodID { isLoadingFood = false }
+        }
         await loadFoodAndGateway(for: profile, ticket: scopeGuard.epoch)
         haptics.trigger(.refreshSnap)
     }

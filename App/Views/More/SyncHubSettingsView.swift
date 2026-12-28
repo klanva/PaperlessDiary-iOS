@@ -51,15 +51,28 @@ struct SyncHubSettingsView: View {
                 .accessibilityIdentifier("synchub.toggle")
 
                 if config.isEnabled {
-                    Toggle(isOn: $prefs.syncHub.proxyInteractiveRequests) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Проксировать запросы (работа под VPN)")
-                            Text("История уроков, вложения и переводы идут через ваш сервер")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    Picker("Режим подключения", selection: $prefs.syncHub.transportMode) {
+                        ForEach(SyncHubTransportMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
                         }
                     }
-                    .accessibilityIdentifier("synchub.proxy.toggle")
+                    .accessibilityIdentifier("synchub.transportMode")
+
+                    if config.transportMode != .directOnly {
+                        Toggle(isOn: $prefs.syncHub.proxyInteractiveRequests) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Проксировать запросы (работа под VPN)")
+                                Text("История уроков, вложения и переводы идут через ваш сервер")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("synchub.proxy.toggle")
+                    }
+                }
+            } footer: {
+                if config.isEnabled {
+                    Text("«Авто» использует сервер под VPN и пропускает его за 0 мс, если без VPN он недоступен. «Только через сервер» принудительно направляет все запросы через сервер при включённом VPN.")
                 }
             }
 
@@ -220,6 +233,10 @@ struct SyncHubSettingsView: View {
         }
         .onChange(of: prefs.syncHub.proxyInteractiveRequests) { _, enabled in
             vm.haptics.trigger(enabled ? .toggleOn : .toggleOff)
+            vm.reconfigureSyncHubProxy()
+        }
+        .onChange(of: prefs.syncHub.transportMode) { _, _ in
+            vm.haptics.trigger(.navigation)
             vm.reconfigureSyncHubProxy()
         }
         .alert("Сбросить токен доступа?", isPresented: $showResetTokenAlert) {

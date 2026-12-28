@@ -195,6 +195,66 @@ extension AppViewModel {
             selectedGradeMode = .period(schoolPeriods[0])
             handleDeepLink(link)
         }
+        if screen == "final-grades" {
+            activeTab = .grades
+            selectedGradeMode = .finalGrades
+            applyPreviewMarks(for: .finalGrades)
+        }
+    }
+
+    func applyPreviewMarks(for mode: GradesSelectionMode) {
+        let currentID = selectedStudent?.educationId ?? 42
+        let names = [currentID == 43 ? "Биология" : "Алгебра", "Русский язык", "Физика", "История", "Геометрия", "Литература"]
+        let defaultDay = today.weekStart.addingDays(today.isoWeekday > 5 ? 7 : 0)
+        switch mode {
+        case .finalGrades:
+            let q1Grades = [4, 4, 4, 5, 4, 5]
+            let q2Grades = [5, 4, 5, 5, 5, 5]
+            var finalItems: [MarkItemDTO] = []
+            for (idx, name) in names.enumerated() {
+                finalItems.append(MarkItemDTO(
+                    id: 9000 + idx * 10 + 1,
+                    subjectId: idx + 1,
+                    subjectName: name,
+                    date: defaultDay.addingDays(-65).ruShortString,
+                    estimateValueCode: String(q1Grades[idx]),
+                    estimateValueName: String(q1Grades[idx]),
+                    estimateTypeCode: "3002",
+                    estimateTypeName: "1 четверть"
+                ))
+                finalItems.append(MarkItemDTO(
+                    id: 9000 + idx * 10 + 2,
+                    subjectId: idx + 1,
+                    subjectName: name,
+                    date: defaultDay.addingDays(-5).ruShortString,
+                    estimateValueCode: String(q2Grades[idx]),
+                    estimateValueName: String(q2Grades[idx]),
+                    estimateTypeCode: "3003",
+                    estimateTypeName: "2 четверть"
+                ))
+            }
+            marks = finalItems
+            subjectGrades = GradeCalculator.groupBySubject(finalItems, excludePeriodSummaries: false)
+        case .period:
+            let scores = [5, 4, 5, 4, 5, 4, 5, 5, 5, 3, 4, 5]
+            var periodItems: [MarkItemDTO] = []
+            for (idx, name) in names.enumerated() {
+                for n in 0..<7 {
+                    let score = String(scores[(idx * 2 + n) % scores.count])
+                    periodItems.append(MarkItemDTO(
+                        id: 10 * idx + n,
+                        subjectId: idx + 1,
+                        subjectName: name,
+                        date: defaultDay.addingDays(-n * 2).ruShortString,
+                        estimateValueCode: score,
+                        estimateValueName: score,
+                        estimateTypeName: n == 2 ? "Контрольная работа" : "Работа на уроке"
+                    ))
+                }
+            }
+            marks = periodItems
+            subjectGrades = GradeCalculator.groupBySubject(periodItems, excludePeriodSummaries: true)
+        }
     }
 }
 #endif

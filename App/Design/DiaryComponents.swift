@@ -199,6 +199,13 @@ struct DiaryLoadStatus<Content: View>: View {
                     if let message = vm.diaryError { Text(message) }
                 } actions: {
                     retry.adaptiveGlassButton(prominent: true)
+                    if vm.diaryError != nil && !vm.isSyncHubActive {
+                        Button("Настроить сервер (для VPN)") {
+                            vm.haptics.trigger(.tap)
+                            vm.openSyncHubSettings()
+                        }
+                        .adaptiveGlassButton()
+                    }
                 }
             }
         } else {
